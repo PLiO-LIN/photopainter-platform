@@ -1,7 +1,7 @@
 # PhotoPainter 平台 — 实施进度（PROGRESS）
 
 **最后更新**：2026-12-22 03:55（Asia/Shanghai）  
-**当前状态**：Phase 0→4 已实现并部署至独立生产入口 `https://<cred.host>:11400`；本地初始 git 快照已生成。  
+**当前状态**：Phase 0→4 已实现并部署至独立生产入口 `https://<cred.host>:11400`；初始 git 快照已推送到 GitHub `PLiO-LIN/photopainter-platform` 的 `main`。  
 **最终证据**：`MORNING_REPORT.md`、`docs/evidence/live-acceptance-2026-12-22.json`、`docs/evidence/ui/`。
 
 ## 阶段时间线（2026-12-21 晚 → 2026-12-22 凌晨）

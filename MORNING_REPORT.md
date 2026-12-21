@@ -3,7 +3,7 @@
 **快照时间**：2026-12-22 03:55（Asia/Shanghai）  
 **生产 release**：`20261222-034417`  
 **生产地址**：`https://<cred.host>:11400`（真实主机名/凭据不写入仓库）  
-**仓库**：`photopainter-platform`（本地 `main`，本快照为初始提交）  
+**仓库**：`photopainter-platform`（`main` 已推送至 GitHub `PLiO-LIN/photopainter-platform`，初始交付提交，无历史可泄露）  
 **结论**：Phase 0→4 的代码、前端、Cloud 固件、文档与独立 `:11400` 部署已落地；后端 87/87 线上验收、设备协议全链路、WebSocket、Celery 清理、浏览器 UI 54/54 + 相册回归 11/11、38 个离线单测、固件 131 个 host 测试 + IDF 构建均通过。**没有真实 ESP32 硬件测试，也没有真实付费 AI 供应商联调**；其余边界见 §7。
 
 ---
@@ -102,7 +102,7 @@
 
 - 管理员邮箱/密码、服务器 SSH、数据库/Redis 密码、`APP_ENCRYPTION_KEY`、Setup Token、Webhook/API/Device token、OTA 私钥只存在于仓库外私有运维目录或服务端；本仓库与报告只保留占位符 `<cred.host>`、`<USERPROFILE>`、`<WORKSPACE>` 与 OTA 公钥。
 - `.gitignore` 排除 `.env*`、私钥、`web/dist`、`firmware/build`、`node_modules`、运行数据、日志与构建产物；交付的 `web/dist` 已构建并部署，但不入 git（可 `npm ci && npm run build` 复现）。
-- 本地初始提交与远端推送状态以交付消息为准；若未配置 GitHub 认证，保留本地提交并提供 `git remote add origin ... && git push -u origin main` 指令，不伪造 push。
+- 首次交付提交已成功推送到 `https://github.com/PLiO-LIN/photopainter-platform` 的 `main`（新分支，无 force push）；提交说明见 `git log`，后续如追加文档提交以远端 HEAD 为准。历史从零开始，推送前已扫描确认无真实主机/IP、私钥、凭据、设备/分享 token、Windows 用户路径与 COM 口。
 
 ## 9. 交付自检命令（可复跑）
 
