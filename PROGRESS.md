@@ -1,0 +1,60 @@
+# PhotoPainter 平台 — 实施进度（PROGRESS）
+
+**最后更新**：2026-12-22 03:55（Asia/Shanghai）  
+**当前状态**：Phase 0→4 已实现并部署至独立生产入口 `https://<cred.host>:11400`；本地初始 git 快照已生成。  
+**最终证据**：`MORNING_REPORT.md`、`docs/evidence/live-acceptance-2026-12-22.json`、`docs/evidence/ui/`。
+
+## 阶段时间线（2026-12-21 晚 → 2026-12-22 凌晨）
+
+| 时间（+08） | 阶段 | 完成内容 |
+|---|---|---|
+| 12-21 深夜 | Phase 0 — 规格与架构 | 架构评审、设备协议 v1、数据模型 v1、7 篇 ADR（栈/内存、网络入口与时间、分区 OTA 回滚、存储配额、AI 路由、无 Key 诚实态、设计系统）；密钥与仓库边界规划。 |
+| 12-22 00:15–01:30 | Phase 1 — 后端/数据/部署骨架 | FastAPI 1.1.0 全部路由与服务、SQLAlchemy 模型（用户/设备/媒体/相册/配置/计划/命令/同步/告警/公告/提醒/takeover/分享/集成/webhook/AI/MCP/审计/OTA）；独立 DB/Redis；Nginx `:11400`；systemd api/worker/beat + MemoryMax；私有 deploy.py 打通。 |
+| 01:30–02:15 | Phase 2 — Cloud 固件 | 新增 Cloud 模式组件与入口：enrollment/认领/sync/ack、E6R1、配置子集、音频、命令、SD 缓存、NVS、ES256 OTA（DER→raw64、双槽）、Wi-Fi/时间/配网；host 测试与 IDF 6.1 构建；`CLOUD_MODE.md`、`cloud_flash.py`。 |
+| 01:30–03:00 | Phase 3 — 前端 | React 19 + Vite + TS 全路由：认证/初始化、首页、图库、相册、创作台、设备四标签、配对、账户四标签、AI 三标签、管理后台六标签、公开上传/展示页、404；自托管字体、响应式 1440/390、API 类型与错误态；修复相册路由参数、连接状态显示。 |
+| 02:00–03:10 | Phase 4 — AI/MCP/集成/OTA/管理 | AI LLM/图像/TTS 适配器 + 加密配置 + 诚实 NOT_CONFIGURED + 任务队列 + SSE 路由；MCP 14 工具白名单/绑定设备/写权限/审计；API Token、Webhook HMAC、公开访客上传、集成、Admin 全路由、OTA 发布/灰度/撤销 admin UI 与 API。 |
+| 03:10–03:45 | 验收、修复、交付 | 87/87 live 功能验收；设备全链路 + WS + Celery 清理；运行 38 个后端单测；浏览器 54 步 QA（1440/390）+ 相册删除回归；TLS 到期监控；全树脱敏扫描；git 初始提交；晨报。 |
+
+## 验收快照（最终 release `20261222-034417`）
+
+| 项 | 最终结果 |
+|---|---|
+| 功能/管理/内容/Webhook/OTA live 验收 | **87/87 PASS** |
+| 设备协议全链路（enroll→sync→E6 帧→ack→MCP→config→revoke） | **exit 0，全通过** |
+| WebSocket `/device/v1/ws`（auth/ping/sync_now hint） | **通过** |
+| Celery `cleanup_expired`（worker 真跑） | **ok=true**，清理 1 条过期命令 |
+| 后端离线单测 | **38 passed / 0 failed** |
+| 浏览器 UI QA（desktop 1440 + mobile 390） | **54/54 步**，0 console/page/http error，60 张截图 |
+| 相册非空删除 UI 回归 | **11/11 checks**，DELETE 200→GET 404，清理完成 |
+| 固件 host 测试 | **131 passed** |
+| 固件 IDF 6.1 构建 | **成功**，xiaozhi.bin 4,123,968 B，2,101,952 B（34%）槽位余量 |
+| 生产服务 | api/worker/beat/tls timer/nginx 全部 **active**；healthz db/redis ok，1.1.0 |
+| TLS 到期监控 | timer active，health 显示 `readable=true`、约 5.82 天 |
+
+## 关键修复记录
+
+- **路由/导入**：`main.py` 显式 include 全部 router；补 `media.py select`、`device_sync.py DeviceCommand`；`/mcp` 不落 SPA；CSP。
+- **Webhook**：`ppwh_` token 19 字符匹配列宽；`sha256_hex(...encode())`；quote 源 refresh 重导入；带 asset 的签名 takeover 正常 show；消息-only takeover 不再卡 queued（sync 置 displayed，语音-only 等 audio ack 收口）。
+- **播放/设备**：修复 `/playback/{action}` 动态路由吞掉 favorite/lock/unlock；设备列表/状态/遥测/配置/资产/分享等接口全链路验证。
+- **OTA**：注册型号 `PhotoPainter` 兼容 `esp32s3-photopainter-e6`；目标为非运行槽（upload 默认 `ota_1`）；canary 默认 100；槽位/model/版本资格门；预发布 SemVer 排序（`-cloud.10 > -cloud.2 > -cloud.1 > 正式版`）；ES256 占位发布验签 SHA/大小/ack/rollout 全通过。
+- **相册**：DELETE 非空相册 FK 500 → 先 flush 子表删除；live 与 UI 双回归。
+- **账户/AI**：`PATCH /api/v1/auth/me`、`profile:write` scope；未配置 503 诚实态；SSE nginx 不缓冲。
+- **运维**：TLS expiry oneshot + admin health 回退；`check_tls.py`、systemd service/timer、`deploy.py` 自动安装；阈值按短周期 IP 证书设为 2 天。
+- **隐私**：全树清掉真实主机/IP、本地用户路径、默认运维目录路径、COM 端口示例；迁移清单本地路径替换为占位符；OTA 公钥保留，私钥绝不入库。
+
+## 当前已知限制（不伪造）
+
+- 真实 ESP32 硬件尚未验证（显示/音频/PMIC/Wi-Fi/配网/TLS/NVS/真实 OTA 回滚）；未烧录；固件不连接 WebSocket（`wss_hint=false`）。
+- 真实 AI 供应商未配置（LLM/图像/TTS）；仅适配器、加密配置、队列、诚实 503/NOT_CONFIGURED 与 MCP 保护已实测；SSE delta 是文本切片。
+- OTA 发布验收用 `0xE9` 占位镜像，非可启动固件；真实 `2.6.0-cloud.1` 未走生产 OTA。
+- TLS 为约 6 天短周期 IP 证书；验收使用忽略校验的 HTTPS，未验证公网信任链；宿主机既有 distro certbot 2.9.0 续期失败（历史问题，不属本次配置），既有自定义较新 certbot 续期未由本次改动/验证；需负责人确认续期。
+- 无自动 DB 备份/恢复演练、无压测/渗透测试；浏览器 QA 未逐项提交所有管理/AI 表单；Playwright 移动端为视口模拟。
+- 完整说明见 `MORNING_REPORT.md` §7。
+
+## 后续建议（按优先级）
+
+1. 在真实硬件上按 `firmware/CLOUD_MODE.md` 先完整备份 Flash/SD，再 USB 烧录分区表与 Cloud 固件；验证显示/音频/Wi-Fi/NVS/OTA 回滚并补硬件证据。
+2. 确认宿主机短周期 TLS 证书续期（下个续期窗口），并决定是否让 `:11400` 使用独立可自动续期证书；检查到期监控是否触发。
+3. 配置真实 LLM/图像/TTS 供应商做端到端联调；若供应商支持 token 级 SSE 再替换当前文本切片；补 `run_generation_job` 真实任务验收。
+4. 用真实构建的 `2.6.0-cloud.1` 做一次生产签名 OTA 灰度→成功→回滚演练。
+5. 增加数据库/对象存储自动备份与恢复演练、内存上限压测、定期安全扫描；扩展浏览器写操作 UI 回归。

@@ -1,0 +1,458 @@
+{
+  "captured_at": "2026-12-21T19:55:46.964719+00:00",
+  "release": "20261222-034417",
+  "target": "https://<cred.host>:11400 (production, TLS cert with short-lived IP profile at capture time)",
+  "feature_acceptance": {
+    "passed": 87,
+    "total": 87,
+    "checks": [
+      {
+        "name": "GET /api/v1/admin/usage",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/system/health",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/users",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/invites",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/settings",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/integrations",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/storage-backends",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/audits?limit=5",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/alerts",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/firmware/releases",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/firmware/rollouts",
+        "ok": true
+      },
+      {
+        "name": "GET /api/v1/admin/public-materials",
+        "ok": true
+      },
+      {
+        "name": "PATCH device config",
+        "ok": true
+      },
+      {
+        "name": "config version conflict 409",
+        "ok": true
+      },
+      {
+        "name": "config revisions",
+        "ok": true
+      },
+      {
+        "name": "sync delivers config",
+        "ok": true
+      },
+      {
+        "name": "push-frame",
+        "ok": true
+      },
+      {
+        "name": "sync after push-frame",
+        "ok": true
+      },
+      {
+        "name": "airdrop create",
+        "ok": true
+      },
+      {
+        "name": "sync shows airdrop",
+        "ok": true
+      },
+      {
+        "name": "takeover displayed",
+        "ok": true
+      },
+      {
+        "name": "announcement create due",
+        "ok": true
+      },
+      {
+        "name": "sync delivers announcement text",
+        "ok": true
+      },
+      {
+        "name": "announcement status sent",
+        "ok": true
+      },
+      {
+        "name": "announcement cancel",
+        "ok": true
+      },
+      {
+        "name": "command queue",
+        "ok": true
+      },
+      {
+        "name": "command idempotent",
+        "ok": true
+      },
+      {
+        "name": "sync delivers command",
+        "ok": true
+      },
+      {
+        "name": "playback next",
+        "ok": true
+      },
+      {
+        "name": "playback previous",
+        "ok": true
+      },
+      {
+        "name": "playback favorite",
+        "ok": true
+      },
+      {
+        "name": "playback lock",
+        "ok": true
+      },
+      {
+        "name": "playback unlock",
+        "ok": true
+      },
+      {
+        "name": "share f create",
+        "ok": true
+      },
+      {
+        "name": "public f info",
+        "ok": true
+      },
+      {
+        "name": "public guest upload",
+        "ok": true
+      },
+      {
+        "name": "sync shows guest/nfc upload",
+        "ok": true
+      },
+      {
+        "name": "public f uses counted",
+        "ok": true
+      },
+      {
+        "name": "share d create",
+        "ok": true
+      },
+      {
+        "name": "public d gallery",
+        "ok": true
+      },
+      {
+        "name": "public d no secret fields",
+        "ok": true
+      },
+      {
+        "name": "share f revoke",
+        "ok": true
+      },
+      {
+        "name": "revoked f rejected",
+        "ok": true
+      },
+      {
+        "name": "webhook create",
+        "ok": true
+      },
+      {
+        "name": "webhook signed delivery",
+        "ok": true
+      },
+      {
+        "name": "webhook replay rejected",
+        "ok": true
+      },
+      {
+        "name": "webhook bad signature rejected",
+        "ok": true
+      },
+      {
+        "name": "sync shows webhook takeover",
+        "ok": true
+      },
+      {
+        "name": "webhook deliveries log",
+        "ok": true
+      },
+      {
+        "name": "webhook delete",
+        "ok": true
+      },
+      {
+        "name": "deleted webhook rejects",
+        "ok": true
+      },
+      {
+        "name": "content source create",
+        "ok": true
+      },
+      {
+        "name": "content source refresh",
+        "ok": true
+      },
+      {
+        "name": "content sources list",
+        "ok": true
+      },
+      {
+        "name": "content source delete",
+        "ok": true
+      },
+      {
+        "name": "admin invite create",
+        "ok": true
+      },
+      {
+        "name": "admin invites list",
+        "ok": true
+      },
+      {
+        "name": "admin invite delete",
+        "ok": true
+      },
+      {
+        "name": "admin settings patch roundtrip",
+        "ok": true
+      },
+      {
+        "name": "admin integration create",
+        "ok": true
+      },
+      {
+        "name": "integration secret masked",
+        "ok": true
+      },
+      {
+        "name": "integration test unconfigured/disabled",
+        "ok": true
+      },
+      {
+        "name": "integration list never reveals key",
+        "ok": true
+      },
+      {
+        "name": "integration delete",
+        "ok": true
+      },
+      {
+        "name": "test integration disabled/removed from active config",
+        "ok": true
+      },
+      {
+        "name": "admin public material create",
+        "ok": true
+      },
+      {
+        "name": "admin public material delete",
+        "ok": true
+      },
+      {
+        "name": "storage backends list",
+        "ok": true
+      },
+      {
+        "name": "storage backend test",
+        "ok": true
+      },
+      {
+        "name": "admin users list",
+        "ok": true
+      },
+      {
+        "name": "admin cannot disable self",
+        "ok": true
+      },
+      {
+        "name": "firmware rejects non-ESP image",
+        "ok": true
+      },
+      {
+        "name": "firmware upload wrong-slot test image",
+        "ok": true
+      },
+      {
+        "name": "rollout create wrong-slot",
+        "ok": true
+      },
+      {
+        "name": "rollout start wrong-slot",
+        "ok": true
+      },
+      {
+        "name": "wrong-slot firmware NOT offered",
+        "ok": true
+      },
+      {
+        "name": "firmware upload ota_1 image",
+        "ok": true
+      },
+      {
+        "name": "firmware manifest fields",
+        "ok": true
+      },
+      {
+        "name": "rollout create ota_1",
+        "ok": true
+      },
+      {
+        "name": "rollout start ota_1",
+        "ok": true
+      },
+      {
+        "name": "sync offers ota_1 to ota_0 device",
+        "ok": true
+      },
+      {
+        "name": "ota download sha & size",
+        "ok": true
+      },
+      {
+        "name": "ota manifest ES256 signature valid",
+        "ok": true
+      },
+      {
+        "name": "ota ack downloading",
+        "ok": true
+      },
+      {
+        "name": "ota ack success",
+        "ok": true
+      },
+      {
+        "name": "rollout records success",
+        "ok": true
+      },
+      {
+        "name": "E2E placeholder releases all revoked",
+        "ok": true
+      }
+    ],
+    "notes": "Live HTTP calls against the deployed API as admin/session/device/API token. Raw responses/secrets omitted. 87/87 after final deploy."
+  },
+  "device_protocol_probe": {
+    "script_exit": 0,
+    "steps": [
+      "templates 200 (12 items)",
+      "unconfigured /ai/chat 503 LLM_NOT_CONFIGURED",
+      "unconfigured /ai/generate 503 IMAGE_NOT_CONFIGURED",
+      "unconfigured /ai/tts 503 TTS_NOT_CONFIGURED",
+      "API token created (201), MCP initialize 200, tools/list 14 tools, MCP unbound call DEVICE_BINDING_REQUIRED, no-auth 401",
+      "device enroll 201 -> pending -> owner resolve -> accept -> claimed+token rotation; enrollment token rejected as device token (401)",
+      "first sync 200 display show first_sync; E6R1 frame download 192032 bytes sha256 match; duplicate sync idempotent same plan; ack plan 200; state applied; telemetry 200",
+      "bound MCP token: tools/list 14, pp.get_device_status ok, pp.set_volume -> config version 2",
+      "unconfigured tools pp.generate_card / pp.speak return honest IMAGE_NOT_CONFIGURED / TTS_NOT_CONFIGURED; unknown tool -32602",
+      "second sync receives config version 2 (waiting); ack config 200; unbound token revoked 200"
+    ]
+  },
+  "websocket_probe": {
+    "unauth": "AUTH_INVALID then close 4401",
+    "ping": "pong ts=12345",
+    "command": "queue delivered_hint=true",
+    "hint": "sync_now reason=command_queued"
+  },
+  "celery_cleanup_probe": {
+    "dispatch": "cleanup_expired.delay().get(timeout=45) via worker",
+    "result_ok": true,
+    "commands_expired": 1,
+    "note": "Live one-shot invocation of the registered task; beat schedule is active."
+  },
+  "tls_monitor": {
+    "timer": "photopainter-tls-check.timer active",
+    "service": "oneshot exit 0",
+    "admin_health": {
+      "configured": true,
+      "readable": true,
+      "days_remaining": 5.82,
+      "expiring_soon": false
+    },
+    "notes": "Short-lived IP certificate (~6 day profile); pre-existing host renewal timer uses a newer certbot in another project venv. The distro certbot 2.9.0 timer fails to parse that config and is pre-existing/unrelated; monitor reflects actual expiry only."
+  },
+  "unit_tests": {
+    "command": "python -m pytest backend/tests -q",
+    "passed": 38,
+    "failed": 0,
+    "duration_s": 4.5,
+    "notes": "Network-free: E6R1 encode/decode header+palette, all 12 templates render 800x480 RGB, palette, netguard SSRF blocks, OTA binary/semver helpers incl prerelease ordering, DND window, MCP registry (14 tools, no device_id arg), auth validation."
+  },
+  "frontend_qa": {
+    "status": "passed",
+    "summary": {
+      "stepsTotal": 54,
+      "stepsOk": 54,
+      "stepsFailed": 0,
+      "screenshots": 54,
+      "consoleErrors": 0,
+      "pageErrors": 0,
+      "httpErrors": 0,
+      "expectedAuthProbes": 2,
+      "requestFailures": 0,
+      "cleanupActions": 6,
+      "cleanupFailures": 0,
+      "overflowViolations": [],
+      "stepsWithIssues": []
+    },
+    "album_journey": {
+      "checks": 11,
+      "passed": 11,
+      "non_empty_delete_http": 200,
+      "after_delete_get": 404
+    },
+    "bundle": "assets/index-BgcFsUWo.js (855821 bytes, sha256 9C00A3FF319AAAE7...)",
+    "artifacts": "docs/evidence/ui/ (60 PNG screenshots, qa-report.json, journey-album-report.json, UI_QA.md)"
+  },
+  "regressions_verified_live": [
+    {
+      "name": "DELETE non-empty album",
+      "result": "201 create -> 200 add 2 items -> 200 {\"ok\":true} delete -> 404 get; also verified through browser UI journey (200->404).",
+      "fixed_in": "20261222-033505"
+    },
+    {
+      "name": "Webhook signed sync takeover",
+      "result": "HMAC accepted, queued priority 80, sync returned show/airdrop_next plan, ack applied.",
+      "fixed_in": "20261222-0318"
+    },
+    {
+      "name": "TLS expiry monitor",
+      "result": "GET /admin/system/health tls.readable=true with days_remaining and checked_at from JSON summary.",
+      "fixed_in": "20261222-0322"
+    }
+  ],
+  "firmware_evidence_from_lead": {
+    "host_tests_passed": 131,
+    "idf_build_exit": 0,
+    "xiaozhi_bin_bytes": 4123968,
+    "sha256": "59cd03b865e328df91f06a6b35594d859f4b038b4d83bcbb391e2973b65b89f8",
+    "slot_free_bytes": 2101952,
+    "slot_free_percent": 34,
+    "hardware_tested": false,
+    "notes": "ESP-IDF 6.1 build passed; only host tests. No real display/audio/Wi-Fi/NVS/OTA hardware validation; cloud_flash helper refusal/dry-run path only."
+  }
+}

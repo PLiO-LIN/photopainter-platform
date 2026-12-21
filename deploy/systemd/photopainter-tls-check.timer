@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh PhotoPainter TLS expiry summary daily and shortly after boot
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* 04:17:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+AccuracySec=1min
+Unit=photopainter-tls-check.service
+
+[Install]
+WantedBy=timers.target

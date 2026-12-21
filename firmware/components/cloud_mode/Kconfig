@@ -1,0 +1,24 @@
+menu "PhotoPainter Cloud"
+
+    config CLOUD_DEFAULT_BASE_URL
+        string "Optional default HTTPS cloud base URL"
+        default ""
+        help
+            Optional factory default, for example https://photos.example.com:11400.
+            Leave empty to require the server URL through the local setup portal.
+            The URL is stored in NVS after the first successful provisioning.
+
+    config CLOUD_FIRMWARE_VERSION
+        string "Semantic version reported by this firmware build"
+        default "2.6.0-cloud.1"
+        help
+            Must exactly equal the version of the matching published OTA
+            release manifest when this image is uploaded. The running image
+            compares its compiled version with offered manifests; a mismatch
+            causes repeated offers or a rejection. Update this for every build.
+
+    config CLOUD_FIRMWARE_BUILD
+        string "Human-readable firmware build identifier"
+        default "20261222.1"
+
+endmenu

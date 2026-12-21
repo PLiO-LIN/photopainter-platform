@@ -1,0 +1,87 @@
+import { useEffect, type ReactNode } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Shell } from './components/Shell'
+import { PageLoader } from './components/ui'
+import { useAuth } from './context/AuthContext'
+import AccountPage from './pages/AccountPage'
+import AdminPage from './pages/AdminPage'
+import AiPage from './pages/AiPage'
+import AlbumDetailPage from './pages/AlbumDetailPage'
+import AlbumsPage from './pages/AlbumsPage'
+import DeviceDetailPage from './pages/DeviceDetailPage'
+import DevicesPage from './pages/DevicesPage'
+import GalleryPage from './pages/GalleryPage'
+import GuestUploadPage from './pages/GuestUploadPage'
+import HomePage from './pages/HomePage'
+import LoginPage from './pages/LoginPage'
+import NotFoundPage from './pages/NotFoundPage'
+import PairPage from './pages/PairPage'
+import PublicDevicePage from './pages/PublicDevicePage'
+import RegisterPage from './pages/RegisterPage'
+import SetupPage from './pages/SetupPage'
+import StudioPage from './pages/StudioPage'
+
+/** Bounce unauthenticated visitors to the login page, preserving the intended destination. */
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, booting } = useAuth()
+  const location = useLocation()
+  if (booting) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-canvas">
+        <PageLoader label="正在确认登录状态…" />
+      </div>
+    )
+  }
+  if (!user) {
+    const next = encodeURIComponent(location.pathname + location.search)
+    return <Navigate to={`/login?next=${next}`} replace />
+  }
+  return <>{children}</>
+}
+
+/** Scroll to the top whenever the route path changes (tab changes keep their position). */
+function ScrollToTop() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+  }, [pathname])
+  return null
+}
+
+export default function App() {
+  return (
+    <>
+      <ScrollToTop />
+      <Routes>
+        {/* Standalone auth + public pages: no app shell, no login required. */}
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/setup" element={<SetupPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/f/:token" element={<GuestUploadPage />} />
+        <Route path="/d/:token" element={<PublicDevicePage />} />
+
+        {/* Authenticated application shell. */}
+        <Route
+          element={
+            <RequireAuth>
+              <Shell />
+            </RequireAuth>
+          }
+        >
+          <Route path="/" element={<HomePage />} />
+          <Route path="/gallery" element={<GalleryPage />} />
+          <Route path="/albums" element={<AlbumsPage />} />
+          <Route path="/albums/:id" element={<AlbumDetailPage />} />
+          <Route path="/studio" element={<StudioPage />} />
+          <Route path="/devices" element={<DevicesPage />} />
+          <Route path="/devices/:id" element={<DeviceDetailPage />} />
+          <Route path="/pair" element={<PairPage />} />
+          <Route path="/account" element={<AccountPage />} />
+          <Route path="/ai" element={<AiPage />} />
+          <Route path="/admin" element={<AdminPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
+    </>
+  )
+}

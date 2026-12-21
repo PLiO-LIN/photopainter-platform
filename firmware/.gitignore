@@ -1,0 +1,28 @@
+tmp/
+managed_components/
+build/
+.vscode/
+.devcontainer/
+sdkconfig.old
+sdkconfig
+dependencies.lock
+.env
+releases/
+main/assets/lang_config.h
+main/mmap_generate_emoji.h
+.DS_Store
+.cache
+*.pyc
+*.bin
+mmap_generate_*.h
+
+# IDF 6.1 build and local migration verification outputs
+build-idf61/
+migration/host-tests/
+migration/upstream-v2.5.2/
+migration/*.log
+
+# Host-test caches and temporary fixtures (never commit build output/backups)
+tests/.build/
+__pycache__/
+*.bin.json

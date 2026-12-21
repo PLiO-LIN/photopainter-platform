@@ -1,0 +1,25 @@
+[Unit]
+Description=PhotoPainter scheduler (Celery beat)
+After=network-online.target redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=photopainter
+Group=photopainter
+WorkingDirectory=/srv/photopainter/current/backend
+EnvironmentFile=/etc/photopainter/env
+ExecStart=/srv/photopainter/venv/bin/celery -A app.celery_app:celery_app beat --loglevel=INFO --schedule=/srv/photopainter/data/celerybeat-schedule
+Restart=always
+RestartSec=5
+MemoryHigh=96M
+MemoryMax=160M
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/photopainter/data /srv/photopainter/backups /srv/photopainter/releases
+
+[Install]
+WantedBy=multi-user.target

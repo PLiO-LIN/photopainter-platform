@@ -1,0 +1,39 @@
+# PhotoPainter Cloud mode: protocol client, ePaper UI, offline cache, OTA and setup portal.
+idf_component_register(
+    SRCS
+        "cloud_config.cpp"
+        "cloud_crypto.cpp"
+        "cloud_http.cpp"
+        "cloud_ota.cpp"
+        "cloud_display.cpp"
+        "cloud_audio.cpp"
+        "cloud_wifi.cpp"
+        "cloud_app.cpp"
+        "qrcodegen/qrcodegen.c"
+    INCLUDE_DIRS
+        "include"
+        "qrcodegen"
+    REQUIRES
+        cloud_core
+        espressif__cjson
+        espressif__esp_audio_codec
+        port_bsp
+        codec_board
+        pmicpower
+        user_app_bsp
+        nvs_flash
+        esp_wifi
+        esp_netif
+        esp_event
+        esp_http_client
+        esp_http_server
+        esp_timer
+        esp_hw_support
+        esp_driver_gpio
+        app_update
+        esp_partition
+        esp_app_format
+        mbedtls
+        fatfs
+        driver
+)

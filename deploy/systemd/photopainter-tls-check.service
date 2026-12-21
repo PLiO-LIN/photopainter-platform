@@ -1,0 +1,17 @@
+[Unit]
+Description=PhotoPainter TLS certificate expiry summary (public cert only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/photopainter/env
+User=root
+ExecStart=/srv/photopainter/venv/bin/python /srv/photopainter/current/deploy/scripts/check_tls.py
+Nice=10
+NoNewPrivileges=no
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/etc/letsencrypt /etc/photopainter /srv/photopainter
+ReadWritePaths=/srv/photopainter/data

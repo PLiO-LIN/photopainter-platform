@@ -1,0 +1,191 @@
+{
+  "generatedAt": "2026-12-21T19:45:36.134Z",
+  "target": "live deployment (origin read from PP_QA_BASE, intentionally not persisted here)",
+  "browser": "Chromium 161.0.8219.4",
+  "viewport": "desktop 1440×1000",
+  "result": "passed",
+  "checks": [
+    {
+      "name": "login: UI form establishes an authenticated session",
+      "ok": true,
+      "detail": "GET /api/v1/auth/me → 200"
+    },
+    {
+      "name": "create album: POST /api/v1/albums returns 201",
+      "ok": true,
+      "detail": "status 201, album id captured=true"
+    },
+    {
+      "name": "album detail route renders (no /api/v1/albums/ 404)",
+      "ok": true,
+      "detail": "URL /albums/975b0c3a-07b3-4047-9527-4a9247dc98c3"
+    },
+    {
+      "name": "photo picker lists candidate photos",
+      "ok": true,
+      "detail": "6 candidates"
+    },
+    {
+      "name": "photo picker: 2 photos selected and confirm enabled",
+      "ok": true,
+      "detail": "button label: 加入相册（2）"
+    },
+    {
+      "name": "add photos: POST /albums/{id}/items returns 200 and item_count=2",
+      "ok": true,
+      "detail": "status 200, item_count 2"
+    },
+    {
+      "name": "album detail shows 2 photos persisted",
+      "ok": true,
+      "detail": "GET /albums/{id} → 200, item_count 2"
+    },
+    {
+      "name": "delete non-empty album: DELETE /api/v1/albums/{id} returns 200 (was 500 before backend fix)",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "UI navigates back to /albums after deletion",
+      "ok": true,
+      "detail": "URL /albums"
+    },
+    {
+      "name": "album is really gone: GET /api/v1/albums/{id} returns 404",
+      "ok": true,
+      "detail": "status 404"
+    },
+    {
+      "name": "album no longer appears in GET /api/v1/albums",
+      "ok": true,
+      "detail": "status 200, stillListed=false"
+    }
+  ],
+  "steps": [
+    {
+      "name": "open albums page",
+      "ok": true,
+      "screenshot": "docs/evidence/ui/journey-album-01-list-before.png"
+    },
+    {
+      "name": "open create-album modal and fill name/description",
+      "ok": true,
+      "screenshot": "docs/evidence/ui/journey-album-02-create-modal.png"
+    },
+    {
+      "name": "photo picker: select 2 photos",
+      "ok": true,
+      "screenshot": "docs/evidence/ui/journey-album-03-picker.png"
+    },
+    {
+      "name": "non-empty album detail (2 photos, ready to delete)",
+      "ok": true,
+      "screenshot": "docs/evidence/ui/journey-album-04-two-photos.png",
+      "detail": "photos: 访客的明信片 / 访客的明信片"
+    },
+    {
+      "name": "confirm dialog for deleting a non-empty album",
+      "ok": true,
+      "screenshot": "docs/evidence/ui/journey-album-05-confirm.png"
+    },
+    {
+      "name": "redirected to /albums after deletion",
+      "ok": true,
+      "screenshot": "docs/evidence/ui/journey-album-06-deleted.png"
+    }
+  ],
+  "network": [
+    {
+      "method": "GET",
+      "path": "/api/v1/albums",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/albums",
+      "status": 201
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/albums/975b0c3a-07b3-4047-9527-4a9247dc98c3",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/albums/975b0c3a-07b3-4047-9527-4a9247dc98c3/items",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/albums/975b0c3a-07b3-4047-9527-4a9247dc98c3",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/albums",
+      "status": 200
+    }
+  ],
+  "httpErrors": [],
+  "expectedHttpErrors": [
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "status": 401,
+      "note": "logged-out /auth/me probe before UI login (the designed 401, excluded from errors)"
+    }
+  ],
+  "consoleErrors": [],
+  "expectedConsoleErrors": [
+    {
+      "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "location": "<origin>/api/v1/auth/me"
+    }
+  ],
+  "pageErrors": [],
+  "requestFailures": [],
+  "cleanup": [
+    {
+      "action": "journey album removed by the UI delete under test",
+      "ok": true
+    },
+    {
+      "action": "verify no journey album remains (GET 404)",
+      "ok": true,
+      "status": 404
+    },
+    {
+      "action": "verify no leftover \"海边的傍晚\" QA album",
+      "ok": true,
+      "detail": "albums count now 0"
+    }
+  ],
+  "notes": [
+    "Expected responses excluded from errors: the logged-out GET /api/v1/auth/me 401 probe before login (recorded under expectedHttpErrors), and the post-delete GET /api/v1/albums/{id} 404 verification.",
+    "Toast/body after delete contained 相册已删除: true"
+  ],
+  "finishedAt": "2026-12-21T19:45:48.729Z",
+  "durationMs": 12595,
+  "screenshots": [
+    "docs/evidence/ui/journey-album-01-list-before.png",
+    "docs/evidence/ui/journey-album-02-create-modal.png",
+    "docs/evidence/ui/journey-album-03-picker.png",
+    "docs/evidence/ui/journey-album-04-two-photos.png",
+    "docs/evidence/ui/journey-album-05-confirm.png",
+    "docs/evidence/ui/journey-album-06-deleted.png"
+  ],
+  "summary": {
+    "checks": 11,
+    "checksPassed": 11,
+    "checksFailed": 0,
+    "consoleErrors": 0,
+    "pageErrors": 0,
+    "httpErrors": 0,
+    "requestFailures": 0,
+    "cleanupOk": true,
+    "keyResult": {
+      "nonEmptyAlbumDeleteStatus": 200,
+      "albumAfterDeleteStatus": 404
+    }
+  }
+}

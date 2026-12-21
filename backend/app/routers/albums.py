@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..audit import audit
+from ..db import get_db
+from ..deps import Actor, client_ip, get_current_actor, iso
+from ..errors import APIError, not_found
+from ..models import Album, AlbumItem, DeviceAlbum, MediaAsset
+from .media import asset_summary
+
+router = APIRouter(prefix="/api/v1/albums", tags=["albums"])
+
+
+def _owned_album(db: Session, actor: Actor, album_id: str) -> Album:
+    album = db.get(Album, album_id)
+    if album is None or (album.owner_user_id != actor.user.id and actor.user.role != "super_admin"):
+        raise not_found("Album")
+    return album
+
+
+def album_public(db: Session, album: Album, include_items: bool = False) -> dict:
+    items = list(db.scalars(select(AlbumItem).where(AlbumItem.album_id == album.id).order_by(AlbumItem.position, AlbumItem.added_at)))
+    assets = []
+    for it in items:
+        a = db.get(MediaAsset, it.asset_id)
+        if a is not None and a.status == "active":
+            assets.append(a)
+    cover_id = album.cover_asset_id or (assets[0].id if assets else None)
+    data = {
+        "id": album.id, "name": album.name, "description": album.description,
+        "cover_asset_id": cover_id, "is_system": album.is_system,
+        "item_count": len(assets), "created_at": iso(album.created_at), "updated_at": iso(album.updated_at),
+        "cover_url": f"/api/v1/media/{cover_id}/preview" if cover_id else None,
+    }
+    if include_items:
+        data["items"] = [asset_summary(a) for a in assets]
+    return data
+
+
+class AlbumIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=1000)
+
+
+class AlbumPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
+    cover_asset_id: str | None = None
+
+
+class AlbumItemsIn(BaseModel):
+    asset_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.get("")
+def list_albums(actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    rows = list(db.scalars(select(Album).where(Album.owner_user_id == actor.user.id).order_by(Album.created_at.desc())))
+    # include albums shared via linked devices where the actor is an active collaborator
+    from ..models import DeviceCollaborator
+    shared_ids = [c.device_id for c in db.scalars(select(DeviceCollaborator).where(DeviceCollaborator.user_id == actor.user.id, DeviceCollaborator.status == "active"))]
+    if shared_ids:
+        linked = list(db.scalars(select(Album).join(DeviceAlbum, DeviceAlbum.album_id == Album.id).where(DeviceAlbum.device_id.in_(shared_ids), Album.owner_user_id != actor.user.id).distinct()))
+        seen = {a.id for a in rows}
+        rows.extend([a for a in linked if a.id not in seen])
+    return {"items": [album_public(db, a) for a in rows]}
+
+
+@router.post("", status_code=201)
+def create_album(payload: AlbumIn, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    album = Album(owner_user_id=actor.user.id, name=payload.name.strip(), description=(payload.description or "").strip())
+    db.add(album); db.flush()
+    audit(db, action="album.create", resource_type="album", resource_id=album.id, user_id=actor.user.id, ip=client_ip(request))
+    db.commit(); db.refresh(album)
+    return album_public(db, album, include_items=True)
+
+
+@router.get("/{album_id}")
+def get_album(album_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    return album_public(db, _owned_album(db, actor, album_id), include_items=True)
+
+
+@router.patch("/{album_id}")
+def patch_album(album_id: str, payload: AlbumPatch, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    album = _owned_album(db, actor, album_id)
+    if payload.name is not None:
+        album.name = payload.name.strip()
+    if payload.description is not None:
+        album.description = payload.description.strip()
+    if payload.cover_asset_id is not None:
+        if payload.cover_asset_id == "":
+            album.cover_asset_id = None
+        else:
+            a = db.get(MediaAsset, payload.cover_asset_id)
+            if a is None or a.owner_user_id != actor.user.id:
+                raise APIError(422, "INVALID_COVER", "Cover asset must be your active photo")
+            album.cover_asset_id = a.id
+    audit(db, action="album.update", resource_type="album", resource_id=album.id, user_id=actor.user.id, ip=client_ip(request))
+    db.commit(); db.refresh(album)
+    return album_public(db, album, include_items=True)
+
+
+@router.delete("/{album_id}")
+def delete_album(album_id: str, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    album = _owned_album(db, actor, album_id)
+    for it in list(db.scalars(select(AlbumItem).where(AlbumItem.album_id == album.id))):
+        db.delete(it)
+    for link in list(db.scalars(select(DeviceAlbum).where(DeviceAlbum.album_id == album.id))):
+        db.delete(link)
+    # The models intentionally have no ORM relationship/cascade; flush child DELETEs before
+    # deleting the album row, otherwise PostgreSQL's album_items FK rejects the parent delete.
+    db.flush()
+    audit(db, action="album.delete", resource_type="album", resource_id=album.id, user_id=actor.user.id, ip=client_ip(request))
+    db.delete(album)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/{album_id}/items")
+def add_album_items(album_id: str, payload: AlbumItemsIn, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    album = _owned_album(db, actor, album_id)
+    existing = list(db.scalars(select(AlbumItem).where(AlbumItem.album_id == album.id)))
+    by_asset = {i.asset_id: i for i in existing}
+    pos = max([i.position for i in existing], default=-1) + 1
+    added = 0
+    for aid in payload.asset_ids:
+        a = db.get(MediaAsset, aid)
+        if a is None or a.owner_user_id != actor.user.id or a.status != "active":
+            raise APIError(422, "INVALID_ASSET", "Only your active assets can be added", details={"asset_id": aid})
+        if aid in by_asset:
+            continue
+        db.add(AlbumItem(album_id=album.id, asset_id=aid, position=pos, added_by_user_id=actor.user.id))
+        pos += 1; added += 1
+    audit(db, action="album.items.add", resource_type="album", resource_id=album.id, user_id=actor.user.id, details={"added": added}, ip=client_ip(request))
+    db.commit()
+    return album_public(db, album, include_items=True)
+
+
+@router.delete("/{album_id}/items/{asset_id}")
+def remove_album_item(album_id: str, asset_id: str, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    album = _owned_album(db, actor, album_id)
+    item = db.scalar(select(AlbumItem).where(AlbumItem.album_id == album.id, AlbumItem.asset_id == asset_id))
+    if item is None:
+        raise not_found("Album item")
+    db.delete(item)
+    if album.cover_asset_id == asset_id:
+        album.cover_asset_id = None
+    audit(db, action="album.items.remove", resource_type="album", resource_id=album.id, user_id=actor.user.id, details={"asset_id": asset_id}, ip=client_ip(request))
+    db.commit()
+    return album_public(db, album, include_items=True)

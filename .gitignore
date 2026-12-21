@@ -1,0 +1,63 @@
+# Local secrets and operator state — never commit
+.env
+.env.*
+!.env.example
+secrets/
+.local/
+*.pem
+!deploy/keys/*.pem
+*.key
+!web/package-lock.json
+*.sqlite3
+*.db
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Node / web
+node_modules/
+web/dist/
+web/.vite/
+playwright-report/
+test-results/
+coverage/
+*.tsbuildinfo
+
+# Firmware / ESP-IDF build artifacts
+firmware/build/
+firmware/**/build/
+firmware/managed_components/
+firmware/.idf/
+**/sdkconfig.old
+**/*.bin
+**/*.elf
+**/*.map
+firmware/.espressif/
+firmware/idf/
+!firmware/tests/fixtures/*.json
+!firmware/keys/*.pem
+
+# Runtime data, logs, backups
+data/
+backups/
+logs/
+*.log
+*.log.*
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
+
+# Evidence binaries that shouldn't bloat git
+docs/evidence/**/*.webm
+docs/evidence/**/*.zip
+docs/evidence/**/*.tar.gz

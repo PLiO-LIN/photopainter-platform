@@ -1,0 +1,817 @@
+"""Device sync engine: telemetry, acks, playback selection, plans, audio, OTA offers."""
+from __future__ import annotations
+
+import hashlib
+import logging
+import random
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..audit import audit
+from ..config import settings
+from ..errors import APIError
+from ..models import (
+    AudioDelivery, Device, DeviceAlert, DeviceCollaborator, DeviceCommand, DeviceConfig, DevicePlayHistory,
+    DeviceState, DeviceSyncCache, DeviceSyncLog, DeviceTelemetry, DeviceTelemetryHourly,
+    DisplayPlan, FirmwareRelease, FirmwareRollout, FirmwareRolloutDevice, Frame, MediaAsset,
+    ScheduledAnnouncement, StorageObject, TakeoverEvent, VoiceClip, utcnow,
+)
+from . import render as render_service
+from .ota import HARDWARE_MODEL, compare_versions, is_downgrade
+from .schedule import compute_next_sync, in_dnd
+from .settings import default_device_settings, get_setting
+from .storage import issue_object_url
+
+logger = logging.getLogger("photopainter.sync")
+
+
+def iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def parse_dt(value: Any) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    try:
+        s = str(value).strip().replace("Z", "+00:00")
+        dt = datetime.fromisoformat(s)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def ensure_device_config_state(db: Session, device: Device) -> tuple[DeviceConfig, DeviceState]:
+    cfg = db.get(DeviceConfig, device.id)
+    if cfg is None:
+        cfg = DeviceConfig(device_id=device.id, version=1, schema_version=1, settings=default_device_settings(db))
+        db.add(cfg); db.flush()
+    state = db.get(DeviceState, device.id)
+    if state is None:
+        state = DeviceState(device_id=device.id, connection_state="unknown")
+        db.add(state); db.flush()
+    return cfg, state
+
+
+def _num(value, cast=float):
+    if value is None or value == "":
+        return None
+    try:
+        return cast(value)
+    except Exception:
+        return None
+
+
+def record_telemetry(db: Session, device_id: str, sample: dict, *, source: str = "sync", received_at: datetime | None = None, clock_estimated: bool = False) -> DeviceTelemetry:
+    now = received_at or utcnow()
+    recorded = parse_dt(sample.get("recorded_at"))
+    estimated = bool(clock_estimated or sample.get("clock_estimated"))
+    if recorded is None:
+        recorded = now
+        estimated = True
+    # Clamp far-future timestamps to receipt time to keep hourly aggregation sane.
+    if recorded > now + timedelta(minutes=5):
+        recorded = now; estimated = True
+    row = DeviceTelemetry(
+        device_id=device_id, recorded_at=recorded, received_at=now, source=source,
+        battery_percent=_num(sample.get("battery_percent"), int),
+        battery_mv=_num(sample.get("battery_mv"), int),
+        charging=sample.get("charging") if isinstance(sample.get("charging"), bool) else None,
+        power_source=sample.get("power_source") or sample.get("source"),
+        temperature_c=_num(sample.get("temperature_c")), humidity_rh=_num(sample.get("humidity_rh")),
+        wifi_rssi=_num(sample.get("wifi_rssi"), int), uptime_s=_num(sample.get("uptime_s"), int),
+        free_heap_bytes=_num(sample.get("free_heap_bytes"), int), clock_estimated=estimated,
+    )
+    row.recorded_at = recorded
+    db.add(row)
+    hour_start = recorded.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    agg = db.scalar(select(DeviceTelemetryHourly).where(DeviceTelemetryHourly.device_id == device_id, DeviceTelemetryHourly.hour_start == hour_start))
+    metrics = {
+        "battery_percent": row.battery_percent, "temperature_c": row.temperature_c,
+        "humidity_rh": row.humidity_rh, "wifi_rssi": row.wifi_rssi, "battery_mv": row.battery_mv,
+    }
+    if agg is None:
+        agg = DeviceTelemetryHourly(device_id=device_id, hour_start=hour_start, sample_count=1, aggregates={k: {"min": v, "max": v, "avg": v} for k, v in metrics.items() if v is not None})
+        db.add(agg)
+    else:
+        a = dict(agg.aggregates or {})
+        n = agg.sample_count
+        for k, v in metrics.items():
+            if v is None:
+                continue
+            cur = a.get(k)
+            if cur is None:
+                a[k] = {"min": v, "max": v, "avg": v, "last": v}
+            else:
+                cur["min"] = min(cur["min"], v); cur["max"] = max(cur["max"], v)
+                cur["avg"] = round((cur.get("avg", v) * n + v) / (n + 1), 2); cur["last"] = v
+        agg.aggregates = a
+        agg.sample_count = n + 1
+    db.flush()
+    return row
+
+
+def _apply_telemetry_to_state(state: DeviceState, payload: dict, now: datetime) -> None:
+    power = payload.get("power") or {}
+    env = payload.get("environment") or {}
+    net = payload.get("network") or {}
+    fw = payload.get("firmware") or {}
+    st = payload.get("state") or {}
+    if power:
+        state.power_source = power.get("source") or state.power_source
+        state.battery_percent = _num(power.get("battery_percent"), int) if power.get("battery_percent") is not None else state.battery_percent
+        state.battery_mv = _num(power.get("battery_mv"), int) if power.get("battery_mv") is not None else state.battery_mv
+        state.charging = power.get("charging") if isinstance(power.get("charging"), bool) else state.charging
+    if env:
+        state.temperature_c = _num(env.get("temperature_c")) if env.get("temperature_c") is not None else state.temperature_c
+        state.humidity_rh = _num(env.get("humidity_rh")) if env.get("humidity_rh") is not None else state.humidity_rh
+    if net:
+        state.wifi_rssi = _num(net.get("wifi_rssi"), int) if net.get("wifi_rssi") is not None else state.wifi_rssi
+    if fw:
+        if fw.get("version"):
+            state.firmware_version = str(fw["version"])[:60]
+        if fw.get("partition"):
+            state.running_partition = str(fw["partition"])[:20]
+    if st.get("uptime_s") is not None:
+        state.uptime_s = _num(st.get("uptime_s"), int)
+    if st.get("free_heap_bytes") is not None:
+        state.free_heap_bytes = _num(st.get("free_heap_bytes"), int)
+    caps = payload.get("capabilities") or {}
+    if caps.get("ota_slot_bytes") is not None:
+        state.ota_slot_bytes = _num(caps.get("ota_slot_bytes"), int)
+    state.telemetry_recorded_at = now
+    state.updated_at = now
+
+
+def process_ota_ack(db: Session, device: Device, state: DeviceState, ack: dict) -> None:
+    release_id = ack.get("release_id")
+    new_state = str(ack.get("state") or ack.get("status") or "")
+    if not release_id or not new_state:
+        return
+    rd = db.scalar(select(FirmwareRolloutDevice).join(FirmwareRollout, FirmwareRollout.id == FirmwareRolloutDevice.rollout_id).where(
+        FirmwareRolloutDevice.device_id == device.id, FirmwareRelease.id == release_id
+    ).order_by(FirmwareRolloutDevice.updated_at.desc()))
+    if rd is None:
+        rel = db.get(FirmwareRelease, release_id)
+        rollout = db.scalar(select(FirmwareRollout).where(FirmwareRollout.release_id == release_id, FirmwareRollout.status.in_(("active", "paused"))).order_by(FirmwareRollout.started_at.desc()))
+        if rollout is None:
+            return
+        rd = FirmwareRolloutDevice(rollout_id=rollout.id, device_id=device.id, state="pending")
+        db.add(rd)
+    rd.state = new_state[:24]
+    if ack.get("progress") is not None:
+        try:
+            rd.progress = max(0, min(100, int(ack["progress"])))
+        except Exception:
+            pass
+    if ack.get("version"):
+        rd.version = str(ack["version"])[:60]
+    if ack.get("error_code"):
+        rd.last_error = str(ack["error_code"])[:120]
+    rd.updated_at = utcnow()
+    if new_state in ("success", "trial_ok", "failed", "rolled_back"):
+        rd.completed_at = utcnow()
+    if new_state in ("failed", "rolled_back"):
+        db.add(DeviceAlert(device_id=device.id, kind="ota_failed", severity="warning", title="固件升级未完成", message=f"设备 {device.name} 的 OTA 状态为 {new_state}，已停止自动重试该版本。", details={"release_id": release_id, "state": new_state, "error_code": ack.get("error_code")}))
+    audit(db, action="ota.device_ack", resource_type="firmware_release", resource_id=release_id, actor_type="device", actor_id=device.id, details={"state": new_state, "progress": rd.progress, "version": ack.get("version")})
+
+
+def handle_acks(db: Session, device: Device, state: DeviceState, acks: list, now: datetime) -> int:
+    count = 0
+    for ack in (acks or [])[:100]:
+        if not isinstance(ack, dict):
+            continue
+        kind = ack.get("kind")
+        count += 1
+        if kind == "config":
+            ver = _num(ack.get("version"), int)
+            if ver is None:
+                continue
+            status = ack.get("status")
+            if status == "applied":
+                if ver > state.config_applied_version:
+                    state.config_applied_version = ver
+                state.config_apply_error = None
+            elif status == "failed":
+                err = str(ack.get("error_code") or "CONFIG_FAILED")[:60]
+                state.config_apply_error = f"{err}@{ver}"[:120]
+        elif kind == "plan":
+            plan_id = ack.get("plan_id")
+            plan = db.get(DisplayPlan, plan_id) if plan_id else None
+            if plan is None or plan.device_id != device.id:
+                continue
+            if ack.get("frame_id") and plan.frame_id and ack["frame_id"] != plan.frame_id:
+                continue
+            status = ack.get("status")
+            if plan.status in ("applied", "failed", "superseded", "cancelled"):
+                continue
+            if status == "applied":
+                plan.status = "applied"; plan.acked_at = now
+                if not plan.delivered_at:
+                    plan.delivered_at = now
+                state.current_plan_id = plan.id
+                state.current_frame_id = plan.frame_id
+                state.current_asset_id = plan.asset_id
+                state.current_source = plan.source
+                state.last_refresh_at = now
+                state.last_refresh_ms = _num(ack.get("refresh_ms"), int)
+                state.error_code = None
+                asset = db.get(MediaAsset, plan.asset_id) if plan.asset_id else None
+                db.add(DevicePlayHistory(
+                    device_id=device.id, asset_id=plan.asset_id, frame_id=plan.frame_id, plan_id=plan.id,
+                    title_snapshot=(asset.title if asset else None), story_snapshot=(asset.story_text if asset else None),
+                    source=plan.source, started_at=parse_dt(ack.get("started_at")) or now,
+                    ended_at=parse_dt(ack.get("completed_at")) or now,
+                ))
+                if plan.takeover_id:
+                    ev = db.get(TakeoverEvent, plan.takeover_id)
+                    if ev is not None and ev.status in ("queued", "delivering"):
+                        ev.status = "displayed"; ev.updated_at = now
+            elif status == "failed":
+                plan.status = "failed"; plan.acked_at = now
+                plan.error_code = str(ack.get("error_code") or "PLAN_FAILED")[:80]
+                state.error_code = plan.error_code
+                if state.current_plan_id == plan.id:
+                    state.current_plan_id = None
+                if plan.takeover_id:
+                    ev = db.get(TakeoverEvent, plan.takeover_id)
+                    if ev is not None:
+                        ev.status = "failed"; ev.updated_at = now
+                db.add(DeviceAlert(device_id=device.id, kind="plan_failed", severity="warning", title="画面更新失败", message=f"设备 {device.name} 未能应用画面：{plan.error_code}", details={"plan_id": plan.id, "frame_id": plan.frame_id, "error_code": plan.error_code}))
+        elif kind == "audio":
+            ad = db.get(AudioDelivery, ack.get("delivery_id")) if ack.get("delivery_id") else None
+            if ad is None or ad.device_id != device.id or ad.status in ("played", "failed", "skipped"):
+                continue
+            st = ack.get("status")
+            if st in ("played", "failed", "skipped"):
+                ad.status = st; ad.acked_at = now
+                ad.error_code = str(ack.get("error_code"))[:80] if ack.get("error_code") else None
+                if ad.takeover_id:
+                    ev = db.get(TakeoverEvent, ad.takeover_id)
+                    if ev is not None and ev.status in ("queued", "delivering"):
+                        ev.status = "displayed" if st == "played" else "failed"
+                        ev.updated_at = now
+        elif kind == "command":
+            cmd = db.get(DeviceCommand, ack.get("command_id")) if ack.get("command_id") else None
+            if cmd is None or cmd.device_id != device.id:
+                continue
+            if cmd.status in ("done", "failed", "expired"):
+                continue
+            st = ack.get("status")
+            if st == "ok":
+                cmd.status = "done"; cmd.acked_at = now; cmd.result = ack.get("result") or {}
+            elif st in ("failed", "expired"):
+                cmd.status = st; cmd.acked_at = now; cmd.error_code = str(ack.get("error_code") or st)[:80]
+        elif kind == "ota":
+            process_ota_ack(db, device, state, ack)
+    db.flush()
+    return count
+
+
+def _build_ota_object(db: Session, device: Device, state: DeviceState, now: datetime) -> dict | None:
+    rollouts = list(db.scalars(select(FirmwareRollout).where(FirmwareRollout.status == "active").order_by(FirmwareRollout.started_at.asc())))
+    current_fw = state.firmware_version or device.firmware_version
+    for rollout in rollouts:
+        if rollout.target_group_ids and device.group_id not in (rollout.target_group_ids or []):
+            continue
+        bucket = int(hashlib.sha256(f"{device.id}:{rollout.id}".encode()).hexdigest()[:8], 16) % 100
+        if bucket >= (rollout.canary_percent or 0):
+            continue
+        rel = db.get(FirmwareRelease, rollout.release_id)
+        if rel is None or rel.status != "published" or rel.revoked_at is not None:
+            continue
+        # Enrollment stores the generic product model ("PhotoPainter") while signed firmware
+        # targets the concrete hardware model constant. Accept both spellings for the known board.
+        dev_model = (device.model or "").strip()
+        if rel.hardware_model != HARDWARE_MODEL:
+            continue
+        if dev_model not in (HARDWARE_MODEL, "PhotoPainter", ""):
+            continue
+        # OTA must write to the inactive slot. A device running ota_0 must receive an ota_1 image
+        # and vice versa; the firmware independently rejects manifest.partition != next slot.
+        running_slot = state.running_partition if state.running_partition in ("ota_0", "ota_1") else "ota_0"
+        target_slot = "ota_1" if running_slot == "ota_0" else "ota_0"
+        if rel.partition != target_slot:
+            continue
+        existing = db.scalar(select(FirmwareRolloutDevice).where(FirmwareRolloutDevice.rollout_id == rollout.id, FirmwareRolloutDevice.device_id == device.id))
+        if existing is not None and existing.state in ("failed", "rolled_back", "success"):
+            continue
+        if existing is not None and existing.state in ("failed",):
+            continue
+        if current_fw:
+            if is_downgrade(rel.version, current_fw) and not rel.force:
+                continue
+            try:
+                cmp = compare_versions(rel.version, current_fw)
+            except ValueError:
+                cmp = 1
+            if cmp == 0 and not rel.force:
+                continue
+            if cmp == 0 and existing is not None and existing.state in ("success", "trial_ok"):
+                continue
+        obj = db.get(StorageObject, rel.object_id)
+        if obj is None or obj.state != "active":
+            continue
+        if state.ota_slot_bytes is not None and rel.byte_size > state.ota_slot_bytes:
+            continue
+        if existing is None:
+            existing = FirmwareRolloutDevice(rollout_id=rollout.id, device_id=device.id, state="offered", version=rel.version, progress=0)
+            db.add(existing)
+        else:
+            existing.state = "offered"; existing.updated_at = now; existing.offered_at = now
+        existing.offered_at = existing.offered_at or now
+        url_info = issue_object_url(obj, ttl_seconds=1800, audience="ota")
+        audit(db, action="ota.offered", resource_type="firmware_release", resource_id=rel.id, actor_type="device", actor_id=device.id, details={"rollout_id": rollout.id, "version": rel.version})
+        return {
+            "format": "photopainter-ota-v1", "release_id": rel.id, "rollout_id": rollout.id,
+            "version": rel.version, "hardware_model": rel.hardware_model, "partition": rel.partition,
+            "url": url_info["url"], "expires_at": url_info["expires_at"], "byte_size": rel.byte_size,
+            "sha256": rel.sha256, "manifest_b64": rel.manifest_b64,
+            "signature_alg": "ES256", "signature_b64": rel.signature_b64,
+            "min_battery_percent": rel.min_battery_percent, "require_charging": rel.require_charging,
+            "force": rel.force, "release_notes": rel.release_notes,
+        }
+    return None
+
+
+def _frame_descriptor(db: Session, frame: Frame, asset: MediaAsset | None) -> dict | None:
+    obj = db.get(StorageObject, frame.object_id)
+    if obj is None or obj.state != "active":
+        return None
+    url = issue_object_url(obj, ttl_seconds=settings.device_signed_url_ttl_seconds, audience="frame")
+    return {
+        "frame_id": frame.id, "asset_id": frame.media_id, "format": "E6R1", "width": 800, "height": 480,
+        "bpp": 4, "byte_size": frame.byte_size, "sha256": frame.sha256, "url": url["url"],
+        "expires_at": url["expires_at"], "template": frame.template, "is_dynamic": bool(frame.is_dynamic),
+        "caption": (asset.title if asset else "") or "", "caption_style": "story" if (asset and asset.story_text) else "title",
+    }
+
+
+def _is_refresh_due(last_refresh: datetime | None, now: datetime, cfg: dict, power_source: str) -> bool:
+    if last_refresh is None:
+        return True
+    if last_refresh.tzinfo is None:
+        last_refresh = last_refresh.replace(tzinfo=timezone.utc)
+    refresh = cfg.get("refresh") or {}
+    channel = "usb" if power_source == "usb" else "battery"
+    rc = refresh.get(channel) or refresh.get("battery") or {}
+    mode = rc.get("mode") or "interval"
+    if mode == "manual":
+        return False
+    if mode == "interval":
+        interval = max(15, int(rc.get("interval_minutes") or 360))
+        return last_refresh + timedelta(minutes=interval) <= now
+    try:
+        tz = ZoneInfo(refresh.get("timezone") or "Asia/Shanghai")
+    except Exception:
+        tz = ZoneInfo("Asia/Shanghai")
+    local_now = now.astimezone(tz)
+    local_last = last_refresh.astimezone(tz)
+    latest_slot = None
+    days = [local_now.date(), (local_now - timedelta(days=1)).date()]
+    for d in days:
+        for tstr in rc.get("daily_times") or []:
+            try:
+                hh, mm = [int(x) for x in tstr.split(":")[:2]]
+                cand = datetime.combine(d, datetime.min.time().replace(hour=hh, minute=mm), tzinfo=tz)
+                if cand <= local_now and (latest_slot is None or cand > latest_slot):
+                    latest_slot = cand
+            except Exception:
+                continue
+    return latest_slot is not None and local_last < latest_slot
+
+
+def _active_takeover(db: Session, device: Device, now: datetime, state: DeviceState) -> TakeoverEvent | None:
+    events = list(db.scalars(select(TakeoverEvent).where(TakeoverEvent.device_id == device.id, TakeoverEvent.status.in_(("queued", "delivering"))).order_by(TakeoverEvent.priority.desc(), TakeoverEvent.created_at.asc())))
+    for ev in events:
+        if ev.start_at and ev.start_at > now:
+            continue
+        if ev.end_at and ev.end_at < now:
+            ev.status = "expired"; continue
+        if ev.asset_id:
+            asset = db.get(MediaAsset, ev.asset_id)
+            if asset is None or asset.status != "active":
+                ev.status = "cancelled"; continue
+            # Removed collaborators' assets cannot be delivered.
+            if asset.owner_user_id != device.owner_user_id:
+                collab = db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset.owner_user_id, DeviceCollaborator.status == "active"))
+                if collab is None:
+                    ev.status = "cancelled"; continue
+        # If a plan already exists for this takeover and is still pending, reuse it.
+        plan = db.scalar(select(DisplayPlan).where(DisplayPlan.takeover_id == ev.id, DisplayPlan.device_id == device.id, DisplayPlan.status.in_(("planned", "delivered"))).order_by(DisplayPlan.created_at.desc()))
+        if plan is not None:
+            continue
+        # Avoid duplicate takeover if already displayed by another plan.
+        old = db.scalar(select(DisplayPlan).where(DisplayPlan.takeover_id == ev.id, DisplayPlan.device_id == device.id, DisplayPlan.status.in_(("applied", "failed", "superseded", "cancelled"))))
+        if old is not None and old.status in ("applied", "cancelled", "failed"):
+            ev.status = "displayed" if old.status == "applied" else ev.status
+            continue
+        return ev
+    return None
+
+
+def _eligible_assets(db: Session, device: Device, cfg: dict) -> list[MediaAsset]:
+    owner_id = device.owner_user_id
+    collab_ids = [c.user_id for c in db.scalars(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.status == "active"))]
+    if collab_ids:
+        assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "active", MediaAsset.media_type == "image", ((MediaAsset.owner_user_id == owner_id) | ((MediaAsset.owner_user_id.in_(collab_ids)) & (MediaAsset.source_device_id == device.id))))))
+    else:
+        assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "active", MediaAsset.media_type == "image", MediaAsset.owner_user_id == owner_id)))
+    sources = ((cfg.get("playback") or {}).get("sources") or [])
+    album_ids = [s.get("album_id") for s in sources if isinstance(s, dict) and s.get("album_id")]
+    if album_ids:
+        from ..models import AlbumItem, DeviceAlbum
+        linked = {d.album_id for d in db.scalars(select(DeviceAlbum).where(DeviceAlbum.device_id == device.id))}
+        allowed_albums = [aid for aid in album_ids if aid in linked]
+        if not allowed_albums:
+            return []
+        asset_ids = {i.asset_id for i in db.scalars(select(AlbumItem).where(AlbumItem.album_id.in_(allowed_albums)))}
+        assets = [a for a in assets if a.id in asset_ids]
+    return assets
+
+
+def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, assets: list[MediaAsset], now: datetime) -> tuple[MediaAsset | None, list[MediaAsset]]:
+    if not assets:
+        return None, []
+    pb = cfg.get("playback") or {}
+    no_repeat = max(0, int(pb.get("no_repeat_last") or 5))
+    recent_rows = list(db.scalars(select(DevicePlayHistory).where(DevicePlayHistory.device_id == device.id).order_by(DevicePlayHistory.started_at.desc()).limit(max(no_repeat, 20))))
+    recent_ids = [r.asset_id for r in recent_rows if r.asset_id]
+    recent_set = set(recent_ids[:no_repeat]) if no_repeat else set()
+    if state.current_asset_id:
+        recent_set.add(state.current_asset_id)
+    pool = [a for a in assets if a.id not in recent_set]
+    if not pool:
+        pool = [a for a in assets if a.id != state.current_asset_id] or assets[:]
+    if pb.get("history_today_first", True):
+        try:
+            tz = ZoneInfo((cfg.get("refresh") or {}).get("timezone") or "Asia/Shanghai")
+        except Exception:
+            tz = ZoneInfo("Asia/Shanghai")
+        today = now.astimezone(tz).date()
+        today_ids = {r.asset_id for r in db.scalars(select(DevicePlayHistory).where(DevicePlayHistory.device_id == device.id, DevicePlayHistory.asset_id.is_not(None))).all() if r.started_at and r.started_at.astimezone(tz).date() == today}
+        fresh = [a for a in pool if a.id not in today_ids]
+        if fresh:
+            pool = fresh
+    order = pb.get("order") or "weighted"
+    chosen = None
+    if order == "recent":
+        pool.sort(key=lambda a: (a.created_at, a.id), reverse=True)
+        chosen = pool[0]
+    elif order == "sequential":
+        ordered = sorted(assets, key=lambda a: (a.created_at, a.id))
+        ids = [a.id for a in ordered]
+        cur_idx = ids.index(state.current_asset_id) if state.current_asset_id in ids else -1
+        for step in range(1, len(ordered) + 1):
+            cand = ordered[(cur_idx + step) % len(ordered)]
+            if cand in pool:
+                chosen = cand; break
+        chosen = chosen or pool[0]
+    else:
+        seed = hashlib.sha256(f"{device.id}:{state.current_asset_id}:{int(now.timestamp() // 60)}".encode()).hexdigest()
+        rng = random.Random(int(seed[:16], 16))
+        if order == "weighted":
+            boost = max(1, int(pb.get("favorites_boost") or 2))
+            weights = [boost if a.is_favorite else 1 for a in pool]
+            chosen = rng.choices(pool, weights=weights, k=1)[0]
+        else:
+            chosen = rng.choice(pool)
+    extras = [a for a in pool if a.id != chosen.id][:3]
+    return chosen, extras
+
+
+def _audio_descriptor(db: Session, ad: AudioDelivery, frame_id: str | None = None) -> dict | None:
+    clip = db.get(VoiceClip, ad.voice_clip_id) if ad.voice_clip_id else None
+    if clip is None or clip.deleted_at is not None or clip.status != "ready" or not clip.object_id:
+        return None
+    if clip.asset_id:
+        asset = db.get(MediaAsset, clip.asset_id)
+        if asset is None or asset.status != "active":
+            return None
+    obj = db.get(StorageObject, clip.object_id)
+    if obj is None or obj.state != "active":
+        return None
+    url = issue_object_url(obj, ttl_seconds=settings.device_signed_url_ttl_seconds, audience="audio")
+    return {
+        "delivery_id": ad.id, "clip_id": clip.id, "url": url["url"], "expires_at": url["expires_at"],
+        "format": "ogg_opus", "sample_rate_hz": clip.sample_rate_hz or 16000, "channels": clip.channels or 1,
+        "duration_ms": clip.duration_ms, "byte_size": clip.byte_size, "sha256": clip.sha256,
+        "play_when": ad.play_when or "after_display", "attach_frame_id": frame_id,
+        "text": clip.text or clip.title or "",
+    }
+
+
+def _make_plan(db: Session, device: Device, state: DeviceState, asset: MediaAsset, cfg: dict, now: datetime, reason: str, source: str, *, takeover: TakeoverEvent | None = None, template: str | None = None, extra_assets: list[MediaAsset] | None = None) -> DisplayPlan | None:
+    from ..routers.studio import persist_frame
+    try:
+        result = render_service.render_composition(
+            db, asset=asset, owner_user_id=asset.owner_user_id, config=cfg,
+            template=template or cfg.get("display", {}).get("template"), extra_assets=extra_assets or [],
+        )
+        frame = persist_frame(db, asset=asset, owner_user_id=asset.owner_user_id, result=result)
+    except APIError as exc:
+        logger.warning("render skipped for device %s: %s", device.id, exc.code)
+        return None
+    except Exception:
+        logger.exception("render failed for device %s", device.id)
+        return None
+    plan = DisplayPlan(
+        device_id=device.id, frame_id=frame.id, asset_id=asset.id, action="show", reason=reason,
+        locked=bool(state.locked_asset_id), source=source, takeover_id=takeover.id if takeover else None,
+        template=frame.template, status="planned", delivered_at=now,
+    )
+    db.add(plan); db.flush()
+    state.current_plan_id = plan.id
+    state.current_source = source
+    if takeover is not None:
+        takeover.plan_id = plan.id; takeover.status = "delivering"; takeover.updated_at = now
+    # Auto-play a bound voice clip once when this photo is planned, subject to user config and DND.
+    audio_cfg = cfg.get("audio") or {}
+    if audio_cfg.get("speaker_enabled", True) and audio_cfg.get("auto_play_photo_voice", True) and not in_dnd(now.astimezone(ZoneInfo((cfg.get("refresh") or {}).get("timezone") or "Asia/Shanghai")), cfg.get("dnd") or {}):
+        clip = db.scalar(select(VoiceClip).where(VoiceClip.asset_id == asset.id, VoiceClip.status == "ready", VoiceClip.deleted_at.is_(None)).order_by(VoiceClip.created_at.desc()))
+        if clip is not None:
+            existing = db.scalar(select(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.voice_clip_id == clip.id, AudioDelivery.status.in_(("queued", "delivered"))))
+            if existing is None:
+                db.add(AudioDelivery(device_id=device.id, voice_clip_id=clip.id, asset_id=asset.id, play_when="after_display", status="queued"))
+    if takeover is not None and takeover.voice_clip_id:
+        clip = db.get(VoiceClip, takeover.voice_clip_id)
+        if clip is not None and clip.status == "ready":
+            db.add(AudioDelivery(device_id=device.id, voice_clip_id=clip.id, asset_id=asset.id, takeover_id=takeover.id, play_when="after_display", status="queued"))
+    return plan
+
+
+def _due_announcements(db: Session, device: Device, cfg: dict, now: datetime) -> list[ScheduledAnnouncement]:
+    rows = list(db.scalars(select(ScheduledAnnouncement).where(ScheduledAnnouncement.device_id == device.id, ScheduledAnnouncement.enabled == True, ScheduledAnnouncement.status == "pending", ScheduledAnnouncement.run_at <= now).order_by(ScheduledAnnouncement.run_at.asc()).limit(10)))  # noqa: E712
+    return rows
+
+
+def _sync_config_for_response(db: Session, device: Device, state: DeviceState, cfg: DeviceConfig) -> tuple[dict | None, str | None]:
+    if cfg.version <= state.config_applied_version:
+        return None, None
+    if state.config_apply_error and "@" in state.config_apply_error:
+        err, ver = state.config_apply_error.rsplit("@", 1)
+        if err == "CONFIG_UNSUPPORTED" and ver == str(cfg.version):
+            return None, "config_unsupported_skipped"
+    return {"version": cfg.version, "schema_version": cfg.schema_version, "settings": cfg.settings}, None
+
+
+def build_sync_response(db: Session, device: Device, payload: dict, *, request_ip: str | None = None) -> dict:
+    now = utcnow()
+    ensure_device_config_state(db, device)
+    cfg_row: DeviceConfig = db.get(DeviceConfig, device.id)
+    state: DeviceState = db.get(DeviceState, device.id)
+    state = db.scalar(select(DeviceState).where(DeviceState.device_id == device.id).with_for_update())
+    cfg = cfg_row.settings or {}
+
+    # First authenticated sync activates the device and closes enrollment atomically.
+    if device.status == "pending":
+        device.status = "active"
+        device.activated_at = now
+        from ..models import DeviceEnrollment
+        enr = db.scalar(select(DeviceEnrollment).where(DeviceEnrollment.device_id == device.id).order_by(DeviceEnrollment.created_at.desc()))
+        if enr is not None:
+            enr.state = "active"; enr.activated_at = now; enr.enrollment_token_hash = None
+
+    applied_from_device = _num((payload.get("state") or {}).get("config_applied_version"), int)
+    if applied_from_device is not None and applied_from_device > state.config_applied_version:
+        state.config_applied_version = applied_from_device
+        if applied_from_device >= cfg_row.version:
+            state.config_apply_error = None
+
+    _apply_telemetry_to_state(state, payload, now)
+    state.last_sync_at = now; state.last_seen_at = now; state.last_sync_ip = request_ip
+    state.connection_state = "online"
+    device.last_seen_at = now
+    if (payload.get("firmware") or {}).get("version"):
+        device.firmware_version = str(payload["firmware"]["version"])[:60]
+    if payload.get("state"):
+        st = payload["state"]
+        # Accept device-reported current frame/asset when we have no pending local plan.
+        local_plan = db.get(DisplayPlan, state.current_plan_id) if state.current_plan_id else None
+        if local_plan is None or local_plan.status not in ("planned", "delivered"):
+            if st.get("current_plan_id"):
+                p = db.get(DisplayPlan, st["current_plan_id"])
+                if p is not None and p.device_id == device.id:
+                    state.current_plan_id = p.id
+            if st.get("current_frame_id") and db.get(Frame, st["current_frame_id"]) is not None:
+                state.current_frame_id = st["current_frame_id"]
+            if st.get("current_asset_id") and db.get(MediaAsset, st["current_asset_id"]) is not None:
+                state.current_asset_id = st["current_asset_id"]
+    power_source = (payload.get("power") or {}).get("source") or state.power_source or "battery"
+    if power_source not in ("battery", "usb"):
+        power_source = "battery"
+    state.power_source = power_source
+
+    acks = payload.get("acks") or []
+    handle_acks(db, device, state, acks, now)
+
+    # Telemetry snapshot + optional batch samples.
+    if payload.get("power") or payload.get("environment") or payload.get("network"):
+        snap = {}
+        for src_k in ("power", "environment", "network"):
+            snap.update(payload.get(src_k) or {})
+        snap["recorded_at"] = payload.get("recorded_at") or now.isoformat()
+        try:
+            record_telemetry(db, device.id, snap, source="sync", received_at=now)
+        except Exception:
+            logger.exception("telemetry snapshot failed")
+    for sample in (payload.get("telemetry") or [])[:240]:
+        if isinstance(sample, dict):
+            try:
+                record_telemetry(db, device.id, sample, source="sync", received_at=now, clock_estimated=not bool(sample.get("recorded_at")))
+            except Exception:
+                logger.exception("telemetry batch row failed")
+
+    notices: list[str] = []
+    timezone_name = ((cfg.get("refresh") or {}).get("timezone") or "Asia/Shanghai")
+    try:
+        tz = ZoneInfo(timezone_name)
+    except Exception:
+        tz = ZoneInfo("Asia/Shanghai")
+    dnd_active = in_dnd(now.astimezone(tz), cfg.get("dnd") or {})
+
+    # 1) Re-offer an unacknowledged pending plan (before deciding a new image).
+    display: dict = {"plan_id": None, "action": "keep", "reason": "no_content", "locked": False, "frame": None, "render_job": None, "poll_after_ms": None}
+    pending_plan = db.get(DisplayPlan, state.current_plan_id) if state.current_plan_id else None
+    valid_pending = None
+    if pending_plan is not None and pending_plan.device_id == device.id and pending_plan.status in ("planned", "delivered"):
+        asset_p = db.get(MediaAsset, pending_plan.asset_id) if pending_plan.asset_id else None
+        if asset_p is None or asset_p.status != "active":
+            pending_plan.status = "cancelled"
+        elif asset_p.owner_user_id != device.owner_user_id and db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset_p.owner_user_id, DeviceCollaborator.status == "active")) is None:
+            pending_plan.status = "cancelled"
+            if pending_plan.takeover_id:
+                ev = db.get(TakeoverEvent, pending_plan.takeover_id)
+                if ev: ev.status = "cancelled"
+        else:
+            valid_pending = pending_plan
+
+    if valid_pending is not None and not dnd_active:
+        frame = db.get(Frame, valid_pending.frame_id) if valid_pending.frame_id else None
+        descriptor = _frame_descriptor(db, frame, db.get(MediaAsset, valid_pending.asset_id)) if frame else None
+        if descriptor:
+            display = {"plan_id": valid_pending.id, "action": "show", "reason": valid_pending.reason, "locked": bool(state.locked_asset_id), "frame": descriptor, "render_job": None, "poll_after_ms": None}
+        else:
+            valid_pending.status = "failed"; valid_pending.error_code = "FRAME_MISSING"
+            state.current_plan_id = None
+    elif dnd_active:
+        display["reason"] = "dnd"
+
+    if display["action"] == "keep" and not dnd_active:
+        # 2) Lock, then takeover, then scheduled refresh / first sync.
+        selected = None; source = ""; reason = ""; takeover = None; extras: list[MediaAsset] = []
+        locked_asset = None
+        if state.locked_asset_id:
+            lock_valid = state.lock_expires_at is None or state.lock_expires_at > now
+            a = db.get(MediaAsset, state.locked_asset_id)
+            if lock_valid and a is not None and a.status == "active":
+                locked_asset = a
+            else:
+                state.locked_asset_id = None; state.lock_expires_at = None; state.lock_mode = None
+        if locked_asset is not None:
+            # Only re-plan when we have no current displayed frame, or the current is not the locked one.
+            if state.current_asset_id != locked_asset.id or not state.current_plan_id:
+                selected, source, reason = locked_asset, "locked", "locked"
+        if selected is None:
+            takeover = _active_takeover(db, device, now, state)
+            if takeover is not None and takeover.asset_id:
+                a = db.get(MediaAsset, takeover.asset_id)
+                if a is not None and a.status == "active":
+                    selected, source, reason = a, ("airdrop" if takeover.kind in ("airdrop", "webhook") else takeover.kind), ("airdrop_next" if takeover.kind in ("airdrop", "webhook") else "takeover")
+        if selected is None and takeover is None:
+            assets = _eligible_assets(db, device, cfg)
+            if assets:
+                if state.current_asset_id is None and state.current_frame_id is None:
+                    selected, extras = _pick_asset(db, device, state, cfg, assets, now)
+                    source, reason = "library", "first_sync"
+                elif _is_refresh_due(state.last_refresh_at, now, cfg, power_source):
+                    selected, extras = _pick_asset(db, device, state, cfg, assets, now)
+                    source, reason = "library", "scheduled_refresh"
+                else:
+                    display["reason"] = "waiting"
+            else:
+                display["reason"] = "no_content"
+        if selected is not None:
+            extra_assets = extras if (takeover is None and not state.locked_asset_id) else []
+            if takeover and takeover.template == "grid_4_v1" and not extra_assets:
+                pool = [a for a in _eligible_assets(db, device, cfg) if a.id != selected.id]
+                extra_assets = pool[:3]
+            plan = _make_plan(db, device, state, selected, cfg, now, reason, source, takeover=takeover, template=(takeover.template if takeover else None), extra_assets=extra_assets)
+            if plan is not None:
+                frame = db.get(Frame, plan.frame_id)
+                descriptor = _frame_descriptor(db, frame, selected)
+                display = {"plan_id": plan.id, "action": "show", "reason": reason, "locked": bool(state.locked_asset_id), "frame": descriptor, "render_job": None, "poll_after_ms": None}
+            else:
+                display["reason"] = "render_failed"
+                notices.append("画面生成失败，已保留当前画面，稍后重试。")
+        elif takeover is not None:
+            # A voice/message-only takeover: no frame plan, but audio/text can still be delivered.
+            if takeover.voice_clip_id:
+                clip = db.get(VoiceClip, takeover.voice_clip_id)
+                if clip is not None and clip.status == "ready":
+                    existing = db.scalar(select(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.takeover_id == takeover.id, AudioDelivery.status.in_(("queued", "delivered"))))
+                    if existing is None:
+                        db.add(AudioDelivery(device_id=device.id, voice_clip_id=clip.id, takeover_id=takeover.id, play_when="now", status="queued"))
+                takeover.status = "delivering"; takeover.updated_at = now
+            if takeover.message_text:
+                notices.append(takeover.message_text[:160])
+            # A message/voice-only takeover has no frame plan to acknowledge. Close it once
+            # the text has been included in this sync (voice-only events close on audio ack).
+            if takeover.voice_clip_id:
+                takeover.status = "delivering"; takeover.updated_at = now
+            else:
+                takeover.status = "displayed"; takeover.updated_at = now
+
+    # 3) Due reminders/announcements.
+    due = _due_announcements(db, device, cfg, now)
+    for ann in due:
+        if dnd_active:
+            break
+        created_ad = None
+        if ann.voice_clip_id:
+            clip = db.get(VoiceClip, ann.voice_clip_id)
+            if clip is not None and clip.status == "ready" and clip.deleted_at is None:
+                ad = AudioDelivery(device_id=device.id, voice_clip_id=clip.id, asset_id=ann.asset_id, announcement_id=ann.id, play_when="now", status="queued")
+                db.add(ad); db.flush()
+                ann.audio_delivery_id = ad.id; created_ad = ad
+        ann.status = "sent"; ann.sent_at = now
+        if created_ad is None and ann.text:
+            notices.append(f"{ann.title}: {ann.text}"[:200])
+            audit(db, action="announcement.text_delivered", resource_type="scheduled_announcement", resource_id=ann.id, actor_type="device", actor_id=device.id, details={"title": ann.title})
+
+    # 4) Queued audio deliveries.
+    audio_clips: list[dict] = []
+    if not dnd_active and ((cfg.get("audio") or {}).get("speaker_enabled", True)):
+        ads = list(db.scalars(select(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.status.in_(("queued", "delivered"))).order_by(AudioDelivery.created_at.asc()).limit(5)))
+        for ad in ads:
+            if ad.status == "delivered" and ad.delivered_at and (now - ad.delivered_at) > timedelta(minutes=10):
+                # Do not indefinitely re-offer unacked audio that the device has moved past.
+                ad.status = "failed"; ad.error_code = "AUDIO_ACK_TIMEOUT"
+                continue
+            desc = _audio_descriptor(db, ad, frame_id=display.get("plan_id") and display.get("frame", {}).get("frame_id") if display.get("frame") else None)
+            if desc is None:
+                ad.status = "failed"; ad.error_code = "AUDIO_UNAVAILABLE"
+                continue
+            if display.get("frame"):
+                desc["attach_frame_id"] = display["frame"]["frame_id"]
+            audio_clips.append(desc)
+            ad.status = "delivered"; ad.delivered_at = ad.delivered_at or now
+        # Expire stale queued audio (>24h)
+        for ad in db.scalars(select(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.status == "queued", AudioDelivery.created_at < now - timedelta(hours=24))):
+            ad.status = "failed"; ad.error_code = "AUDIO_OFFER_EXPIRED"
+
+    # 5) Commands.
+    commands_out = []
+    for cmd in db.scalars(select(DeviceCommand).where(DeviceCommand.device_id == device.id, DeviceCommand.status == "queued", DeviceCommand.expires_at > now).order_by(DeviceCommand.created_at.asc()).limit(10)):
+        commands_out.append({"id": cmd.id, "type": cmd.type, "payload": cmd.payload or {}, "expires_at": iso(cmd.expires_at), "idempotency_key": cmd.idempotency_key})
+        cmd.status = "delivered"; cmd.delivered_at = now
+
+    # 6) OTA.
+    ota = _build_ota_object(db, device, state, now)
+
+    # 7) Config only if newer than applied version.
+    config_out, config_skip = _sync_config_for_response(db, device, state, cfg_row)
+    if config_skip:
+        notices.append("设备报告不支持当前配置，已暂停下发；管理员可修改后重试。")
+
+    # 8) next_sync_at.
+    pending_audio = db.scalar(select(func.count()).select_from(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.status.in_(("queued", "delivered")))) or 0
+    pending_takeover = db.scalar(select(func.count()).select_from(TakeoverEvent).where(TakeoverEvent.device_id == device.id, TakeoverEvent.status.in_(("queued", "delivering")))) or 0
+    pending_cmd = db.scalar(select(func.count()).select_from(DeviceCommand).where(DeviceCommand.device_id == device.id, DeviceCommand.status == "queued")) or 0
+    pending_plan_now = bool(display.get("plan_id")) and display.get("action") == "show"
+    reminders = [a.run_at for a in db.scalars(select(ScheduledAnnouncement).where(ScheduledAnnouncement.device_id == device.id, ScheduledAnnouncement.enabled == True, ScheduledAnnouncement.status == "pending"))] if (cfg.get("delivery") or {}).get("wake_for_reminders") else []  # noqa: E712
+    min_refresh = int(get_setting(db, "min_refresh_minutes") or 15)
+    next_at, next_reason = compute_next_sync(
+        now, cfg, power_source=power_source,
+        pending_action=bool(pending_plan_now or pending_audio or pending_takeover or pending_cmd),
+        reminders=reminders, min_refresh_minutes=min_refresh,
+    )
+    state.next_sync_at = next_at; state.next_sync_reason = next_reason
+
+    response = {
+        "protocol": 1, "request_id": payload.get("request_id") or "srv-" + now.strftime("%Y%m%d%H%M%S"),
+        "server_time": iso(now), "next_sync_at": iso(next_at), "next_sync_reason": next_reason,
+        "config": config_out, "display": display, "audio_clips": audio_clips, "commands": commands_out,
+        "prefetch": {"cache_count": int((cfg.get("offline") or {}).get("cache_count") or 8), "frames": []},
+        "ota": ota, "notices": notices,
+    }
+    # 9) Audit, sync log and idempotency cache.
+    req_id = payload.get("request_id") or response["request_id"]
+    audit(db, action="device.sync", resource_type="device", resource_id=device.id, actor_type="device", actor_id=device.id,
+          details={"request_id": req_id, "action": display["action"], "reason": display["reason"], "config_version": cfg_row.version, "next_reason": next_reason})
+    db.add(DeviceSyncLog(device_id=device.id, request_id=str(req_id)[:64], http_status=200, result="ok", action=display["action"],
+                         plan_id=display.get("plan_id"), config_version=(config_out or {}).get("version"),
+                         next_sync_at=next_at, client_ip=request_ip))
+    cache = DeviceSyncCache(device_id=device.id, request_id=str(req_id)[:64], response_json=response, expires_at=now + timedelta(minutes=10))
+    db.add(cache)
+    db.flush()
+    return response
