@@ -198,7 +198,10 @@ def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(ge
         include_original=payload.include_original, device_state=device_state,
         author=actor.user.display_name or None,
     )
-    if payload.save_caption_to_asset and asset is not None and isinstance(params.get("texts"), dict):
+    frame = persist_frame(db, asset=asset, owner_user_id=actor.user.id, result=result, device_id=payload.device_id) if payload.save else None
+    # Read-only previews must never mutate the source asset; caption writeback is
+    # part of saving a frame, not of rendering one.
+    if frame is not None and payload.save_caption_to_asset and asset is not None and isinstance(params.get("texts"), dict):
         texts = params["texts"]
         new_title = next((str(texts[k]).strip() for k in ("title", "headline", "motto", "event_title", "photo_caption") if k in texts and str(texts[k]).strip()), None)
         new_story = next((str(texts[k]).strip() for k in ("story", "message", "body", "subnote", "caption", "subtitle") if k in texts and texts[k] is not None), None)
@@ -206,7 +209,6 @@ def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(ge
             asset.title = new_title[:120]
         if new_story is not None:
             asset.story_text = new_story[:1000]
-    frame = persist_frame(db, asset=asset, owner_user_id=actor.user.id, result=result, device_id=payload.device_id) if payload.save else None
     audit(db, action="studio.render", resource_type="frame", resource_id=frame.id if frame else None, user_id=actor.user.id,
           details={"asset_id": asset.id if asset else None, "template": template, "dither": result["dither"], "palette_id": result["palette_id"], "saved": bool(frame)}, ip=client_ip(request))
     db.commit()
