@@ -384,6 +384,8 @@ def render_composition(
     edit_out = {k: recipe.get(k) for k in ("crop", "rotate", "flip_h", "flip_v", "brightness", "contrast", "saturation", "sharpness", "orientation_deg") if k in recipe}
     edit_out["palette_id"] = pal_id
     edit_out["auto_enhance"] = auto_enh
+    edit_out["strength"] = str_value
+    edit_out["extra_asset_ids"] = [a.id for a in (extra_assets or [])]
     return {
         "frame_bytes": frame,
         "preview_png": preview,

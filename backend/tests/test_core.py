@@ -69,6 +69,20 @@ def test_e6_white_margin_no_error_blowup():
         assert black_ratio >= 0.70, f"{algo} suffered dark-edge washout: {black_ratio:.2f}"
 
 
+def test_blue_noise_preserves_tone_average():
+    """Ordered blue-noise mixing must not tint flat mid-greys green or crush highlights."""
+    _, pal_lin, _ = e6._palette_table("e6_default")
+    for v in (64, 128, 180, 224):
+        rgb = np.full((e6.HEIGHT, e6.WIDTH, 3), v, dtype=np.uint8)
+        codes = e6.quantize(rgb, dither="blue_noise", strength=1.0)
+        target = e6._gamut_map_linear(rgb, pal_lin).mean(axis=(0, 1))
+        idx = np.searchsorted(e6.ALLOWED_CODES_ARR, codes)
+        got = pal_lin[idx].mean(axis=(0, 1))
+        assert float(np.max(np.abs(got - target))) < 0.02, f"tone {v}: got {got}, want {target}"
+    assert (e6.quantize(np.full((e6.HEIGHT, e6.WIDTH, 3), 255, dtype=np.uint8), dither="blue_noise") == 1).all()
+    assert (e6.quantize(np.zeros((e6.HEIGHT, e6.WIDTH, 3), dtype=np.uint8), dither="blue_noise") == 0).all()
+
+
 def test_e6_portrait_hardware_rotation_dimensions():
     portrait = np.full((800, 480), 1, dtype=np.uint8)
     portrait[0, 0] = 3  # red top-left marker
@@ -186,6 +200,19 @@ def test_scene_time_window_matching():
     assert device_sync._active_scene(cfg, late_night)["template"] == "museum_v1"
     assert device_sync._active_scene(cfg, after_midnight)["template"] == "museum_v1"
     assert device_sync._active_scene(cfg, noon) is None
+    friday_only = {
+        "playback": {"scenes": [
+            {"name": "周五夜读", "enabled": True, "days": [4], "start": "22:00", "end": "02:00", "template": "minimal_v1"},
+        ]}
+    }
+    fri_night = datetime(2026, 12, 25, 23, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    sat_early = datetime(2026, 12, 26, 1, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    sat_night = datetime(2026, 12, 26, 23, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    sun_early = datetime(2026, 12, 27, 1, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    assert device_sync._active_scene(friday_only, fri_night)["template"] == "minimal_v1"
+    assert device_sync._active_scene(friday_only, sat_early)["template"] == "minimal_v1"
+    assert device_sync._active_scene(friday_only, sat_night) is None
+    assert device_sync._active_scene(friday_only, sun_early) is None
 
 
 def test_unknown_template_rejected():

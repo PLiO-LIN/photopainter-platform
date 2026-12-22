@@ -313,17 +313,42 @@ def _dither_codes(
     lin = _gamut_map_linear(rgb, pal_lin, auto_enhance=auto_enhance)
 
     if dither == "blue_noise":
-        # Vectorized OKLab blue-noise ordered dithering (~25-35ms on 800x480).
-        # Apply perturbation in sqrt(linear) perceptual space so shadows and highlights
-        # receive uniform threshold modulation without speckling dark tones.
-        sl = np.sqrt(np.clip(lin, 0.0, 1.0))
-        noise = _tiled_noise(h, w)[:, :, None] * (0.14 * strength)
-        pert = np.clip(sl + noise, 0.0, 1.0)
-        ir = (pert[..., 0] * 63.999).astype(np.int32)
-        ig = (pert[..., 1] * 63.999).astype(np.int32)
-        ib = (pert[..., 2] * 63.999).astype(np.int32)
-        idx = lut[(ir << 12) | (ig << 6) | ib]
-        return ALLOWED_CODES_ARR[idx]
+        # Ordered two-colour blue-noise mixing in linear RGB. For each pixel we
+        # pick the palette segment that best approximates the target, then choose
+        # one endpoint with a blue-noise threshold whose probability equals the
+        # mixing ratio. Unlike a fixed RGB perturbation, this keeps the local
+        # average faithful for a sparse six-ink palette (plain RGB jitter mapped
+        # mid-greys almost entirely to green).
+        noise = _tiled_noise(h, w) + 0.5  # uniform ranks in (0, 1)
+        best_err = np.full((h, w), np.inf, dtype=np.float32)
+        best_i = np.zeros((h, w), dtype=np.uint8)
+        best_j = np.zeros((h, w), dtype=np.uint8)
+        best_t = np.zeros((h, w), dtype=np.float32)
+        for i in range(len(ALLOWED_CODES)):
+            a = pal_lin[i]
+            for j in range(i + 1, len(ALLOWED_CODES)):
+                d = pal_lin[j] - a
+                denom = float(np.dot(d, d))
+                if denom <= 1e-8:
+                    continue
+                t = np.clip(((lin - a) * d).sum(-1) / denom, 0.0, 1.0).astype(np.float32)
+                err = ((lin - (a + t[..., None] * d)) ** 2).sum(-1)
+                m = err < best_err
+                best_err[m] = err[m]
+                best_i[m] = i
+                best_j[m] = j
+                best_t[m] = t[m]
+        if strength <= 0.0:
+            choose_j = best_t >= 0.5
+        elif strength < 1.0:
+            # Reduce grain while keeping the expected mix unbiased relative to the
+            # nearest endpoint (strength=0 collapses to non-dithered nearest endpoint).
+            p = np.where(best_t >= 0.5, 1.0 - (1.0 - best_t) * strength, best_t * strength)
+            choose_j = noise < p
+        else:
+            p = np.clip(0.5 + (best_t - 0.5) * min(strength, 2.0), 0.0, 1.0)
+            choose_j = noise < p
+        return ALLOWED_CODES_ARR[np.where(choose_j, best_j, best_i)]
 
     stride, taps = _KERNELS[dither]
     pad_x = 2

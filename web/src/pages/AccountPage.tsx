@@ -1174,7 +1174,7 @@ function DeveloperTab() {
           <div className="mt-4 space-y-3 rounded-[22px] bg-canvas p-4 text-[12px] leading-6 text-muted">
             <ol className="list-decimal space-y-2 pl-5">
               <li>
-                在上方「API 令牌」创建一个包含 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">media:write</code> 与 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">devices:control</code> 权限的个人令牌，复制保存。
+                在上方「API 令牌」创建一个包含 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">media:write</code> 与 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">takeover:write</code> 权限的个人令牌，复制保存。
               </li>
               <li>
                 打开 iPhone「快捷指令」App，新建快捷指令，开启「在共享表单中显示」，接受「图像」。
@@ -1182,11 +1182,11 @@ function DeveloperTab() {
               <li>
                 添加动作「获取 URL 内容」→ 方法选 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">POST</code> → 请求头填写 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">Authorization: Bearer 你的令牌</code> → 表单字段 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">file</code> 设为「快捷指令输入」，先上传到：
                 <div className="mt-1.5">
-                  <CopyField value={`${origin}/api/v1/media/upload`} mono />
+                  <CopyField value={`${origin}/api/v1/media`} mono />
                 </div>
               </li>
               <li>
-                再添加第二个「获取 URL 内容」（JSON），取上一步返回的 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">id</code> 发送到相框空投接口（仅发文字留言时可跳过第 3 步，直接传 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">message</code> 与 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">template: &quot;note_card_v1&quot;</code>）：
+                再添加第二个「获取 URL 内容」（JSON），把上一步返回的 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">asset.id</code> 作为 JSON 字段 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">asset_id</code> 发送到相框空投接口（仅发文字留言时可跳过第 3 步，直接传 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">message</code> 与 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">template: &quot;note_card_v1&quot;</code>）：
                 <div className="mt-1.5">
                   <CopyField value={`${origin}/api/v1/devices/<设备ID>/airdrop`} mono />
                 </div>

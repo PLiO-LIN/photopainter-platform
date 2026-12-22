@@ -430,27 +430,42 @@ def _active_scene(cfg: dict, local_now: datetime) -> dict | None:
         if not isinstance(sc, dict) or not sc.get("enabled", True):
             continue
         days = sc.get("days")
-        if isinstance(days, list) and days and wd not in days:
-            continue
         start = str(sc.get("start") or "")
         end = str(sc.get("end") or "")
         if not start or not end or start == end:
             continue
-        matched = (start <= hhmm < end) if start < end else (hhmm >= start or hhmm < end)
-        if matched:
-            return sc
+        # Overnight windows belong to the weekday on which they start: a Friday
+        # 22:00–02:00 scene also covers Saturday 00:00–02:00, but not Saturday night.
+        if start < end:
+            if not (start <= hhmm < end):
+                continue
+            active_wd = wd
+        else:
+            if hhmm >= start:
+                active_wd = wd
+            elif hhmm < end:
+                active_wd = (wd - 1) % 7
+            else:
+                continue
+        if isinstance(days, list) and days and active_wd not in days:
+            continue
+        return sc
     return None
 
 
 def _pick_content_item(db: Session, device: Device, cfg: dict) -> dict | None:
     source_ids = ((cfg.get("content") or {}).get("source_ids") or [])
     sources: list[ContentSource] = []
+    visible = ((ContentSource.is_builtin == True) | (ContentSource.created_by_user_id == device.owner_user_id))  # noqa: E712
     if source_ids:
-        sources = list(db.scalars(select(ContentSource).where(ContentSource.id.in_(source_ids), ContentSource.enabled == True)))  # noqa: E712
+        # Explicit IDs must obey the same ownership rule as the default list;
+        # otherwise a device config could leak another tenant's private quote/RSS.
+        sources = list(db.scalars(select(ContentSource).where(
+            ContentSource.id.in_(source_ids), ContentSource.enabled == True, visible,  # noqa: E712
+        )))
     else:
         sources = list(db.scalars(select(ContentSource).where(
-            ContentSource.enabled == True,  # noqa: E712
-            ((ContentSource.is_builtin == True) | (ContentSource.created_by_user_id == device.owner_user_id)),  # noqa: E712
+            ContentSource.enabled == True, visible,  # noqa: E712
         ).limit(10)))
     if not sources:
         return None
@@ -478,11 +493,12 @@ def _eligible_assets(db: Session, device: Device, cfg: dict, *, scene_album_id: 
     if scene_album_id:
         from ..models import AlbumItem, DeviceAlbum
         linked = db.get(DeviceAlbum, (device.id, scene_album_id))
-        if linked is not None:
-            sc_ids = {i.asset_id for i in db.scalars(select(AlbumItem).where(AlbumItem.album_id == scene_album_id))}
-            sc_assets = [a for a in assets if a.id in sc_ids]
-            if sc_assets:
-                return sc_assets
+        if linked is None:
+            return []
+        sc_ids = {i.asset_id for i in db.scalars(select(AlbumItem).where(AlbumItem.album_id == scene_album_id))}
+        # A scene tied to an album is intentionally scoped: an empty album must
+        # not silently fall back to the wider photo pool.
+        return [a for a in assets if a.id in sc_ids]
     sources = ((cfg.get("playback") or {}).get("sources") or [])
     album_ids = [s.get("album_id") for s in sources if isinstance(s, dict) and s.get("album_id")]
     if album_ids:
@@ -599,6 +615,7 @@ def _make_plan(
     message_override: str | None = None,
     content_item: dict | None = None,
     on_this_day_years: int | None = None,
+    template_params: dict | None = None,
 ) -> DisplayPlan | None:
     from ..routers.studio import persist_frame
     owner_uid = asset.owner_user_id if asset is not None else device.owner_user_id
@@ -608,7 +625,7 @@ def _make_plan(
     try:
         result = render_service.render_composition(
             db, asset=asset, owner_user_id=owner_uid, config=cfg,
-            template=tpl_id, palette_id=palette_id, extra_assets=extra_assets or [],
+            template=tpl_id, template_params=template_params, palette_id=palette_id, extra_assets=extra_assets or [],
             device_state=state, message_override=message_override,
             content_item=content_item, on_this_day_years=on_this_day_years,
         )
@@ -833,7 +850,11 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
                 note_tpl = takeover.template if (takeover.template in TEMPLATE_MAP and TEMPLATE_MAP[takeover.template].supports_no_photo) else "note_card_v1"
                 plan = _make_plan(
                     db, device, state, None, cfg, now, "airdrop_note", "airdrop",
-                    takeover=takeover, template=note_tpl, message_override=msg_text, content_item=content_item,
+                    takeover=takeover, template=note_tpl, message_override=msg_text,
+                    # Replace (not merge) the editable text map so a saved note-card
+                    # body or another template's title can never shadow the airdrop.
+                    template_params={"texts": {"body": msg_text, "title": ""}},
+                    content_item=None,
                 )
                 if plan is not None:
                     frame = db.get(Frame, plan.frame_id)

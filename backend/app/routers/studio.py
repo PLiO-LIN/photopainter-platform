@@ -12,6 +12,7 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import Actor, client_ip, get_current_actor, iso
 from ..errors import APIError, not_found
+from ..ratelimit import enforce as rl_enforce
 from ..models import (
     Device, DeviceConfig, DevicePlayHistory, DeviceState, DisplayPlan, Frame, MediaAsset,
     SpecialDate, StorageObject, utcnow,
@@ -233,17 +234,18 @@ def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(ge
 
 
 class AiCaptionIn(BaseModel):
-    asset_id: str | None = None
-    template: str = "museum_v1"
-    current_title: str = ""
-    current_story: str = ""
-    location: str = ""
+    asset_id: str | None = Field(default=None, max_length=64)
+    template: str = Field(default="museum_v1", max_length=64)
+    current_title: str = Field(default="", max_length=120)
+    current_story: str = Field(default="", max_length=1000)
+    location: str = Field(default="", max_length=100)
 
 
 @router.post("/studio/ai-caption")
-def studio_ai_caption(payload: AiCaptionIn, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+def studio_ai_caption(payload: AiCaptionIn, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     """Generate concise gallery caption / seal text via configured LLM provider (honest 503 if unconfigured)."""
     import json as _json
+    rl_enforce(f"ai_caption:{actor.user.id}", 15, 300, "AI 帮写请求过于频繁，请稍后再试")
     asset = get_owned_asset(db, actor, payload.asset_id, allow_trashed=False) if payload.asset_id else None
     tpl = TEMPLATE_MAP.get(payload.template)
     tpl_name = tpl.name if tpl else payload.template

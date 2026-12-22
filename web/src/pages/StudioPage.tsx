@@ -289,6 +289,44 @@ function computeCropSpec(
   }
 }
 
+interface CropControlsState {
+  aspect: CropAspect
+  zoom: number
+  focusX: number
+  focusY: number
+}
+
+/** Invert computeCropSpec so loading a saved frame can restore its exact crop. */
+function inferCropControls(spec: CropSpec, imgW?: number | null, imgH?: number | null): CropControlsState | null {
+  if (!(spec.w > 0 && spec.h > 0 && spec.w <= 1 && spec.h <= 1 && spec.x >= 0 && spec.y >= 0)) return null
+  if (spec.x + spec.w > 1.001 || spec.y + spec.h > 1.001) return null
+  const srcRatio = imgW && imgH && imgH > 0 ? imgW / imgH : 4 / 3
+  for (const a of CROP_ASPECTS) {
+    const targetRatio = a.ratio ?? srcRatio
+    let baseW = 1
+    let baseH = 1
+    if (targetRatio > srcRatio) baseH = Math.max(0.15, Math.min(1, srcRatio / targetRatio))
+    else if (targetRatio < srcRatio) baseW = Math.max(0.15, Math.min(1, targetRatio / srcRatio))
+    // computeCropSpec clamps either dimension at 0.15; the larger derived zoom is
+    // the real one (both values are equal whenever no clamp is in effect).
+    const zoom = Math.max(baseW / spec.w, baseH / spec.h)
+    if (!Number.isFinite(zoom) || zoom < 0.999 || zoom > 2.401) continue
+    const z = Math.max(1, Math.min(2.4, zoom))
+    const w = Math.max(0.15, Math.min(1, baseW / z))
+    const h = Math.max(0.15, Math.min(1, baseH / z))
+    if (Math.abs(w - spec.w) > 0.006 || Math.abs(h - spec.h) > 0.006) continue
+    const fx = w < 0.999 ? spec.x / (1 - w) : 0.5
+    const fy = h < 0.999 ? spec.y / (1 - h) : 0.5
+    return {
+      aspect: a.key,
+      zoom: Number(z.toFixed(3)),
+      focusX: Math.round(Math.max(0, Math.min(1, fx)) * 1000) / 10,
+      focusY: Math.round(Math.max(0, Math.min(1, fy)) * 1000) / 10,
+    }
+  }
+  return null
+}
+
 function signed(v: number): string {
   return v > 0 ? `+${v}` : String(v)
 }
@@ -668,6 +706,7 @@ export default function StudioPage() {
 
   async function deleteSavedFrame(frame: Frame) {
     if (deletingFrameId) return
+    if (!window.confirm('确定删除这张已保存的画面吗？删除后会释放相关配额，且无法恢复。')) return
     setDeletingFrameId(frame.id)
     try {
       const res = await api.delete<{ ok: boolean; quota?: QuotaState }>(`/frames/${frame.id}`)
@@ -721,23 +760,24 @@ export default function StudioPage() {
       const nextTexts = { ...params.texts }
       const slots = currentTemplate?.slots || []
       const keys = new Set(slots.map((s) => s.key))
+      const titleKeys = ['title', 'headline', 'subtitle_zh', 'vertical_quote', 'event_title', 'motto', 'corner_sign', 'photo_caption', 'advice']
+      const subtitleKeys = ['subtitle', 'story', 'message', 'body', 'subnote', 'caption', 'advice', 'voice_text', 'note', 'photo_caption']
+      let changed = false
       if (res.title) {
-        if (keys.has('title')) nextTexts.title = res.title
-        else if (keys.has('headline')) nextTexts.headline = res.title
-        else if (keys.has('subtitle_zh')) nextTexts.subtitle_zh = res.title
-        else if (keys.has('vertical_quote')) nextTexts.vertical_quote = res.title
-        else if (keys.has('motto')) nextTexts.motto = res.title
+        const key = titleKeys.find((k) => keys.has(k))
+        if (key) { nextTexts[key] = res.title; changed = true }
       }
       if (res.subtitle) {
-        if (keys.has('subtitle')) nextTexts.subtitle = res.subtitle
-        else if (keys.has('story')) nextTexts.story = res.subtitle
-        else if (keys.has('message')) nextTexts.message = res.subtitle
-        else if (keys.has('body')) nextTexts.body = res.subtitle
-        else if (keys.has('subnote')) nextTexts.subnote = res.subtitle
-        else if (keys.has('caption')) nextTexts.caption = res.subtitle
+        const key = subtitleKeys.find((k) => keys.has(k) && k !== titleKeys.find((tk) => keys.has(tk)))
+        if (key) { nextTexts[key] = res.subtitle; changed = true }
       }
       if (res.seal_text && keys.has('seal_text')) {
         nextTexts.seal_text = res.seal_text
+        changed = true
+      }
+      if (!changed) {
+        toast.info('这个模板没有可自动填入的展签文字', '可以在下方直接手动编辑现有文字槽位。')
+        return
       }
       setParams((p) => ({ ...p, texts: nextTexts }))
       toast.success('已生成展签建议', '你可以在下方继续微调任意文字。')
@@ -801,7 +841,28 @@ export default function StudioPage() {
     setDither(isValidDither(frame.dither) ? frame.dither : 'stucki')
     setPaletteId(isValidPalette(ed.palette_id) ? ed.palette_id : 'e6_default')
     setAutoEnhance(Boolean(ed.auto_enhance))
+    setStrength(typeof ed.strength === 'number' && Number.isFinite(ed.strength) ? Math.max(0, Math.min(2, ed.strength)) : 1.0)
     setOrientation(([0, 90, 180, 270].includes(frame.orientation_deg) ? frame.orientation_deg : 0) as Orientation)
+    const frameAsset = frame.media_id ? photos.find((p) => p.id === frame.media_id) : null
+    const savedCrop = ed.crop && typeof ed.crop === 'object' ? (ed.crop as Partial<CropSpec>) : null
+    const cropControls = savedCrop && typeof savedCrop.x === 'number' && typeof savedCrop.y === 'number'
+      && typeof savedCrop.w === 'number' && typeof savedCrop.h === 'number'
+      ? inferCropControls(savedCrop as CropSpec, frameAsset?.width, frameAsset?.height)
+      : null
+    if (cropControls) {
+      setCropAspect(cropControls.aspect)
+      setCropZoom(cropControls.zoom)
+      setFocusX(cropControls.focusX)
+      setFocusY(cropControls.focusY)
+    } else {
+      setCropAspect('orig')
+      setCropZoom(1.0)
+      setFocusX(50)
+      setFocusY(50)
+    }
+    setExtras(Array.isArray(ed.extra_asset_ids)
+      ? ed.extra_asset_ids.filter((x): x is string => typeof x === 'string' && x !== frame.media_id && photos.some((p) => p.id === x)).slice(0, 3)
+      : [])
     setPresetId('')
     toast.success('已载入历史配方', '可继续修改文字、模板或六色参数并重新保存。')
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -849,7 +910,7 @@ export default function StudioPage() {
   }
 
   function resetAllAdjustments() {
-    setEdit(EDIT_DEFAULTS)
+    setEdit({ ...EDIT_DEFAULTS, contrast: 4, sharpness: 6 })
     setCropAspect('orig')
     setCropZoom(1.0)
     setFocusX(50)
@@ -1186,7 +1247,7 @@ export default function StudioPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="secondary" size="sm" loading={saving} disabled={!canRender || pushing} onClick={() => void saveOnly()}>
+                <Button variant="secondary" size="sm" loading={saving} disabled={!canRender || pushing || !hasUnsavedChanges} onClick={() => void saveOnly()}>
                     <Save className="size-3.5" aria-hidden="true" />
                     {hasUnsavedChanges ? '仅保存画面' : '已保存'}
                   </Button>
