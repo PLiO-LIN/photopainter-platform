@@ -1,8 +1,18 @@
 # PhotoPainter 平台 — 实施进度（PROGRESS）
 
-**最后更新**：2026-12-22 03:55（Asia/Shanghai）  
-**当前状态**：Phase 0→4 已实现并部署至独立生产入口 `https://<cred.host>:11400`；初始 git 快照已推送到 GitHub `PLiO-LIN/photopainter-platform` 的 `main`。  
+**最后更新**：2026-12-22 12:03（Asia/Shanghai）
+**当前状态**：Phase 0→4 已实现并部署至独立生产入口 `https://<cred.host>:11400`；初始 git 快照与 12:00 改版均已推送到 GitHub `PLiO-LIN/photopainter-platform` 的 `main`。最新线上 release 为 `20261222-115533`（前端 bundle `index-CzUidK4V.js`）。
 **最终证据**：`MORNING_REPORT.md`、`docs/evidence/live-acceptance-2026-12-22.json`、`docs/evidence/ui/`。
+
+## 2026-12-22 12:00 改版上线记录
+
+- **上线内容**：反重力改版 `bb207ff`（E6 OKLab 引擎/5 种抖动/3 套色板、14 套模板、Studio 大改、设备同步与内容源）与 `bf6c4a8`（Westie 品牌 Logo），以及审阅修复 `c3b3fe6`、`6d077cd`（蓝噪保真、内容源归属、留言空投覆盖、跨午夜场景、空相册回退、AI 帮写限制与槽位映射、载入编辑配方恢复、快捷指令指南、保存按钮/删除确认/重置预设、caption 仅保存时回写）。
+- **发布**：通过私有 `deploy.py` 发布到 `/srv/photopainter/releases/20261222-115533`，`current` 已指向该目录；部署脚本返回 `DEPLOY RC 0`。前端入口为 `index-CzUidK4V.js`。
+- **部署前备份**：`/srv/photopainter/backups/pre-20261222-115438`，含 `photopainter.dump`（`pg_dump -Fc`）、`data.tar.gz`、`env.backup`、`nginx-photopainter.conf` 与 `MANIFEST`。DB dump 已用临时库做恢复验证（50 张表、2 个用户，随后删除临时库）；uploads 备份 125 个条目；`env.backup` 权限 600。
+- **回滚**：本次无数据库 schema 变更，代码回滚只需把 `current` 指回上一版 release 并重启服务：`sudo -n ln -sfn /srv/photopainter/releases/20261222-034417 /srv/photopainter/current`，再 `sudo -n systemctl restart photopainter-api photopainter-worker photopainter-beat`。若数据也需恢复，用上述 `photopainter.dump` 做 `pg_restore`，并先停写。
+- **上线验证**：后端离线单测 **48 passed**（新增蓝噪保真与周五跨午夜场景回归）；`compileall` 通过；前端 `tsc --noEmit`、`eslint src`、`npm run build` 均通过；api/worker/beat/nginx **全部 active**；`/healthz` 返回 db/redis ok；公网入口 `/` 与新 JS 资源 200，JS SHA-256 与本地构建一致；`/api/v1/templates` 返回 14 套、`/api/v1/palettes` 返回 3 套；`note_card_v1` + `blue_noise` 的只读预览（`save:false`）返回 200、`frame_id=null`、`resolved_texts` 正确，并返回新的 `edit.strength` / `edit.extra_asset_ids` 字段；重启后 API/worker/beat 无 error 级日志，nginx 在 11:58:00 重启瞬间出现短暂 `connection refused`，随后为新 bundle 的请求均正常。
+- **本次未重跑**：旧 release 的 87 项 live 验收与 54 步浏览器 QA 未针对本 release 重跑；真实 ESP32 硬件与真实付费 AI 联调仍不在已验证范围。
+- **已知遗留 UI 小问题**：二维码开关仍对所有模板显示（部分模板不渲染 QR）；`note_card_v1` 的「显示模板文字」开关无效。
 
 ## 阶段时间线（2026-12-21 晚 → 2026-12-22 凌晨）
 
@@ -15,7 +25,7 @@
 | 02:00–03:10 | Phase 4 — AI/MCP/集成/OTA/管理 | AI LLM/图像/TTS 适配器 + 加密配置 + 诚实 NOT_CONFIGURED + 任务队列 + SSE 路由；MCP 14 工具白名单/绑定设备/写权限/审计；API Token、Webhook HMAC、公开访客上传、集成、Admin 全路由、OTA 发布/灰度/撤销 admin UI 与 API。 |
 | 03:10–03:45 | 验收、修复、交付 | 87/87 live 功能验收；设备全链路 + WS + Celery 清理；运行 38 个后端单测；浏览器 54 步 QA（1440/390）+ 相册删除回归；TLS 到期监控；全树脱敏扫描；git 初始提交；晨报。 |
 
-## 验收快照（最终 release `20261222-034417`）
+## 验收快照（2026-12-22 03:55，旧 release `20261222-034417`；保留作基线）
 
 | 项 | 最终结果 |
 |---|---|

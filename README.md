@@ -5,6 +5,8 @@ PhotoPainter 是一个面向 **ESP32-S3 PhotoPainter 800×480 六色墨水屏相
 > 工作名：PhotoPainter 平台（正式品牌名待定）。
 >
 > **实现快照（2026-12-22 03:55 +08:00）**：Phase 0→4 的 `backend/`、`web/`、`firmware/` 与 `deploy/` 已落地并部署至独立生产入口 `https://<cred.host>:11400`；线上功能验收 87/87、设备协议全链路、浏览器 QA 54/54、后端单测 38、固件 host 测试 131 + IDF 构建通过。**未做真实 ESP32 硬件验证，未配置真实付费 AI Key，未烧录固件**；部署使用短周期 IP 证书且验收时忽略证书校验。完整证据、运维说明与未验证边界见根目录 [`MORNING_REPORT.md`](MORNING_REPORT.md) 与 [`PROGRESS.md`](PROGRESS.md)。架构文档中的 Phase 0 闸门/真机验收要求仍保留，不因代码完成而视为已满足。
+>
+> **后续部署（2026-12-22 12:00 +08:00）**：反重力改版（E6 OKLab/5 种抖动/3 套色板、14 套模板、Studio、设备同步、内容源与品牌 Logo）及审阅修复已部署到 release `20261222-115533`（bundle `index-CzUidK4V.js`），`main` 为 `6d077cd`。本次上线验证、部署前备份与回滚方式见 [`PROGRESS.md`](PROGRESS.md) 的「2026-12-22 12:00 改版上线记录」；真实硬件与付费 AI 联调仍未验证。
 
 ## 架构要点
 
