@@ -63,7 +63,7 @@ export default function AdminPage() {
   return (
     <div className="flex flex-col gap-5 md:gap-6">
       <PageHeader
-        eyebrow="ADMIN CONSOLE"
+        eyebrow="平台管理"
         title="管理后台"
         subtitle="平台级运营与治理：用户与邀请码、设备告警与审计日志、AI 服务集成、固件 OTA 与灰度、公共素材与存储后端，以及系统默认设置。所有写操作都需要超级管理员会话并写入审计日志。"
         icon={ShieldCheck}

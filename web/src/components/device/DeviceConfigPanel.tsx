@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
   AlertTriangle,
+  CalendarClock,
   Check,
   Clock3,
   Eye,
   History,
   Layers,
   Music2,
+  Plus,
   RefreshCw,
   RotateCcw,
+  Rss,
   Save,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Volume2,
 } from 'lucide-react'
 import { Badge, Button, ErrorState, Field, InlineNotice, Input, Modal, Select, ToggleRow } from '../ui'
@@ -27,6 +31,7 @@ import type {
   DeviceConfigResponse,
   DeviceRole,
   DeviceSettings,
+  PlaybackScene,
   TemplateDef,
 } from '../../lib/types'
 
@@ -53,9 +58,18 @@ const BUTTON_ACTION_LABEL: Record<string, string> = {
   nothing: '无动作',
 }
 const DITHER_LABEL: Record<string, string> = {
-  floyd_steinberg: 'Floyd–Steinberg · 细腻渐变',
-  atkinson: 'Atkinson · 更硬朗的对比',
+  stucki: 'Stucki · 柔和画廊（推荐）',
+  floyd_steinberg: 'Floyd–Steinberg · 均衡细腻',
+  atkinson: 'Atkinson · 清透高对比',
+  burkes: 'Burkes · 锐利层次',
+  blue_noise: '蓝噪有序 · 极速均匀',
 }
+const PALETTE_LABEL: Record<string, string> = {
+  e6_default: 'Spectra 6 · 反射标准',
+  e6_vivid: 'Spectra 6 · 鲜明画廊',
+  e6_paper: 'Spectra 6 · 暖调纸感',
+}
+const WEEKDAY_SHORT = ['一', '二', '三', '四', '五', '六', '日']
 const BUTTONS: Array<{ id: 'KEY' | 'BOOT'; name: string; desc: string }> = [
   { id: 'KEY', name: 'KEY 键', desc: '机身正面快捷键' },
   { id: 'BOOT', name: 'BOOT 键', desc: '机身侧/背面按键' },
@@ -215,6 +229,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
   )
   const albumsQ = useAsync((signal) => api.get<{ items: Album[] }>('/albums', { signal }), `device-config-albums-${deviceId}`)
   const linkedQ = useAsync((signal) => api.get<{ items: Array<{ id: string; name: string; description?: string; item_count?: number }> }>(`/devices/${deviceId}/albums`, { signal }), `device-config-linked-${deviceId}`)
+  const contentSourcesQ = useAsync((signal) => api.get<{ items: Array<{ id: string; name: string; kind: string; enabled: boolean }> }>('/content-sources', { signal }), `device-config-content-${deviceId}`)
 
   const [loaded, setLoaded] = useState<DeviceConfigResponse | null>(null)
   const [draft, setDraft] = useState<DeviceSettings | null>(null)
@@ -243,6 +258,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
   const linkedAlbums = useMemo(() => linkedQ.data?.items ?? [], [linkedQ.data])
   const revisions = useMemo(() => revQ.data?.items ?? [], [revQ.data])
   const allAlbums = useMemo(() => albumsQ.data?.items ?? [], [albumsQ.data])
+  const contentSources = useMemo(() => (contentSourcesQ.data?.items ?? []).filter((s) => s.enabled), [contentSourcesQ.data])
   const dirty = !!draft && !!loaded && JSON.stringify(draft) !== JSON.stringify(loaded.settings)
 
   if (cfgQ.loading && !loaded) {
@@ -508,11 +524,23 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
                     format={(v) => v.toFixed(2)}
                     hint="0 更接近整块色块，2 更激进地打散像素。"
                   />
-                  <Field label="调色板" htmlFor="cfg-palette" hint="Spectra 6 的六种墨水由硬件决定，当前仅支持 e6_default。">
-                    <Select id="cfg-palette" value={draft.display.palette_id} disabled>
-                      <option value="e6_default">E6 默认六色 · e6_default</option>
+                  <Field label="屏幕色彩校准" htmlFor="cfg-palette" hint="在不改变硬件 6 色代码的前提下微调目标反光曲线。">
+                    <Select id="cfg-palette" value={draft.display.palette_id || 'e6_default'} onChange={(e) => update('display', { ...draft.display, palette_id: e.target.value })}>
+                      {(loaded.options.palettes?.length ? loaded.options.palettes : Object.entries(PALETTE_LABEL).map(([id, name]) => ({ id, name }))).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
                     </Select>
                   </Field>
+                </div>
+                <div className="mt-3 rounded-[20px] bg-canvas px-4 py-1.5">
+                  <ToggleRow
+                    label="E6 智能色域增强"
+                    description="针对电子纸动态范围自动轻度拉伸对比并提振色彩饱满度。"
+                    checked={!!draft.display.auto_enhance}
+                    onChange={(v) => update('display', { ...draft.display, auto_enhance: v })}
+                  />
                 </div>
               </div>
               {supportsAlign || supportsCaptionToggle ? (
@@ -544,7 +572,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
               ) : null}
             </div>
 
-            <div className="mt-5 border-t border-[#efebe6] pt-4">
+            <div className="mt-5 rounded-[22px] bg-canvas p-4">
               <h3 className="mb-3 text-[14px] font-medium text-ink">画面上的小组件</h3>
               <div className="grid gap-x-6 gap-y-1 md:grid-cols-2 xl:grid-cols-3">
                 <ToggleRow label="显示日期" description="模板支持时绘制当天日期。" checked={!!widgets.date?.enabled} onChange={(v) => setWidget('date', { enabled: v })} />
@@ -756,6 +784,168 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
                 ) : null}
                 <p className="mt-2 text-[11px] leading-4 text-quiet">来源中的相册必须已在「共享与相册」中关联；关联 / 取消关联会自动调整来源并生成新的配置版本。</p>
               </div>
+
+              {/* Time-of-Day Scenes */}
+              <div className="rounded-[22px] bg-canvas p-3.5">
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                      <CalendarClock className="size-4 text-icon" aria-hidden="true" />
+                      分时场景（按时间段自动切换模板 / 相册）
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-quiet">例如工作日早上 07:00–09:30 自动显示「晨间日报」，晚上切换「展厅版画」。</p>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const next: PlaybackScene = {
+                        id: `scene_${Date.now().toString(36)}`,
+                        name: (draft.playback.scenes?.length || 0) === 0 ? '晨间日报' : `场景 ${(draft.playback.scenes?.length || 0) + 1}`,
+                        enabled: true,
+                        days: [0, 1, 2, 3, 4],
+                        start: '07:00',
+                        end: '09:30',
+                        template: 'info_panel_v1',
+                        album_id: null,
+                        palette_id: null,
+                      }
+                      update('playback', { ...draft.playback, scenes: [...(draft.playback.scenes || []), next] })
+                    }}
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    添加场景
+                  </Button>
+                </div>
+
+                {!(draft.playback.scenes || []).length ? (
+                  <p className="rounded-[18px] bg-surface px-3.5 py-3 text-[12px] text-quiet">未设置分时场景，相框将始终使用上方的默认模板与轮播相册。</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {(draft.playback.scenes || []).map((sc, idx) => {
+                      const patchScene = (patch: Partial<PlaybackScene>) => {
+                        const list = [...(draft.playback.scenes || [])]
+                        list[idx] = { ...sc, ...patch }
+                        update('playback', { ...draft.playback, scenes: list })
+                      }
+                      const removeScene = () => {
+                        const list = (draft.playback.scenes || []).filter((_, i) => i !== idx)
+                        update('playback', { ...draft.playback, scenes: list })
+                      }
+                      const days = Array.isArray(sc.days) ? sc.days : [0, 1, 2, 3, 4, 5, 6]
+                      return (
+                        <div key={sc.id || idx} className="space-y-2.5 rounded-[20px] bg-surface p-3 shadow-soft">
+                          <div className="flex items-center gap-2">
+                            <Input
+                              value={sc.name}
+                              maxLength={40}
+                              onChange={(e) => patchScene({ name: e.target.value })}
+                              placeholder="场景名称"
+                              className="h-9 flex-1 text-[13px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => patchScene({ enabled: !sc.enabled })}
+                              className={cx(
+                                'h-8 rounded-full px-3 text-[11px] font-medium transition-colors',
+                                sc.enabled ? 'bg-success-soft text-success' : 'bg-chip text-quiet',
+                              )}
+                            >
+                              {sc.enabled ? '已启用' : '已暂停'}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="删除场景"
+                              onClick={removeScene}
+                              className="flex size-8 items-center justify-center rounded-full text-quiet hover:bg-danger-soft hover:text-danger"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <Input type="time" value={sc.start || '07:00'} onChange={(e) => patchScene({ start: e.target.value })} className="h-9 text-[12px]" aria-label="开始时间" />
+                            <Input type="time" value={sc.end || '09:30'} onChange={(e) => patchScene({ end: e.target.value })} className="h-9 text-[12px]" aria-label="结束时间" />
+                            <Select value={sc.template || ''} onChange={(e) => patchScene({ template: e.target.value || null })} className="h-9 text-[12px]">
+                              <option value="">跟随默认模板</option>
+                              {templates.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.name}
+                                </option>
+                              ))}
+                            </Select>
+                            <Select value={sc.album_id || ''} onChange={(e) => patchScene({ album_id: e.target.value || null })} className="h-9 text-[12px]">
+                              <option value="">全部关联相册</option>
+                              {linkedAlbums.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                            </Select>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="mr-1 text-[11px] text-quiet">生效星期</span>
+                            {WEEKDAY_SHORT.map((lbl, d) => {
+                              const on = days.includes(d)
+                              return (
+                                <button
+                                  key={d}
+                                  type="button"
+                                  onClick={() => {
+                                    const nextDays = on ? days.filter((x) => x !== d) : [...days, d].sort()
+                                    if (nextDays.length > 0) patchScene({ days: nextDays })
+                                  }}
+                                  className={cx(
+                                    'flex size-7 items-center justify-center rounded-full text-[11px] font-medium transition-colors',
+                                    on ? 'bg-ink text-white' : 'bg-chip text-quiet hover:text-ink',
+                                  )}
+                                >
+                                  {lbl}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Content Sources binding (RSS / Quotes) */}
+              <div className="rounded-[22px] bg-canvas p-3.5">
+                <p className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                  <Rss className="size-4 text-icon" aria-hidden="true" />
+                  绑定内容源（晨间日报 / 今日便签）
+                </p>
+                <p className="mt-0.5 text-[11px] text-quiet">选择已启用的语录或 RSS 订阅源，相框刷新日报或便签时会自动摘录最新内容。</p>
+                {contentSources.length === 0 ? (
+                  <p className="mt-2 rounded-[16px] bg-surface px-3 py-2.5 text-[12px] text-quiet">还没有启用的内容源，可在「账户与设置 → 开发者与内容源」添加 RSS 或每日语录。</p>
+                ) : (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {contentSources.map((src) => {
+                      const ids = draft.content?.source_ids || []
+                      const selected = ids.includes(src.id)
+                      return (
+                        <button
+                          key={src.id}
+                          type="button"
+                          onClick={() => {
+                            const next = selected ? ids.filter((x) => x !== src.id) : [...ids, src.id]
+                            update('content', { ...(draft.content || { source_ids: [] }), source_ids: next })
+                          }}
+                          className={cx(
+                            'inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors',
+                            selected ? 'bg-ink text-white' : 'bg-surface text-muted shadow-soft hover:text-ink',
+                          )}
+                        >
+                          {selected ? <Check className="size-3" aria-hidden="true" /> : null}
+                          {src.name}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </ConfigSection>
 
@@ -930,8 +1120,15 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
       >
         {preview ? (
           <div className="flex flex-col gap-4">
-            <div className="overflow-hidden rounded-[24px] bg-[#d8d3cb]">
-              <img src={preview.preview_data_url} alt="配置草稿的 E6 预览" className="aspect-[5/3] w-full object-contain" />
+            <div className="overflow-hidden rounded-[24px] bg-[#d8d3cb] p-2">
+              <img
+                src={preview.preview_data_url}
+                alt="配置草稿的 E6 预览"
+                className={cx(
+                  'mx-auto rounded-[16px] object-contain',
+                  preview.orientation_deg === 90 || preview.orientation_deg === 270 ? 'aspect-[3/5] max-h-[480px]' : 'aspect-[5/3] w-full',
+                )}
+              />
             </div>
             <div className="grid gap-2 rounded-[20px] bg-canvas px-4 py-3 text-[12px] text-muted sm:grid-cols-2">
               <p>模板：<span className="text-ink">{templates.find((t) => t.id === preview.template)?.name || preview.template}</span></p>
@@ -939,7 +1136,11 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
               <p>方向：<span className="tabular text-ink">{preview.orientation_deg}°</span></p>
               <p>帧大小：<span className="tabular text-ink">{fmtBytes(preview.byte_size)}</span></p>
               <p className="sm:col-span-2">SHA-256：<span className="font-mono text-[11px] break-all text-ink">{preview.sha256}</span></p>
-              {typeof preview.settings_version_base === 'number' ? <p className="sm:col-span-2 text-quiet">草稿基于配置 v{preview.settings_version_base}；预览使用的照片：{preview.asset_id.slice(0, 8)}…</p> : null}
+              {typeof preview.settings_version_base === 'number' ? (
+                <p className="sm:col-span-2 text-quiet">
+                  草稿基于配置 v{preview.settings_version_base}；预览素材：{preview.asset_id ? `${preview.asset_id.slice(0, 8)}…` : '纯文字便签模式'}
+                </p>
+              ) : null}
             </div>
             <InlineNotice tone="info">预览会优先使用设备当前画面；没有当前画面时使用最新一张可用照片。它只验证「画面效果」，不代表设备已经应用了这份配置。</InlineNotice>
           </div>

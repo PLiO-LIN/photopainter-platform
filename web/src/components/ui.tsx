@@ -96,7 +96,7 @@ export function Badge({
 }) {
   const tones: Record<string, string> = {
     neutral: 'bg-chip text-muted',
-    sky: 'bg-primary/45 text-[#0c3c60]',
+    sky: 'bg-[#ebf4fd] text-ink',
     success: 'bg-success-soft text-success',
     warn: 'bg-warn-soft text-warn',
     danger: 'bg-danger-soft text-danger',
@@ -362,7 +362,7 @@ export function PageHeader({
   return (
     <div className={cx('flex flex-col gap-4 md:flex-row md:items-end md:justify-between', className)}>
       <div className="min-w-0">
-        {eyebrow ? <p className="mb-1.5 text-[13px] font-medium tracking-[0.01em] text-link">{eyebrow}</p> : null}
+        {eyebrow ? <p className="mb-1.5 text-[13px] font-normal text-quiet">{eyebrow}</p> : null}
         <h1 className="flex items-center gap-3 text-[28px] leading-[36px] font-[350] tracking-[-0.01em] text-ink md:text-[34px] md:leading-[42px]">
           {Icon ? (
             <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-surface shadow-soft">
@@ -689,7 +689,7 @@ export function Modal({
             </IconButton>
           ) : null}
         </div>
-        <div className="scroll-slim min-h-0 flex-1 overflow-y-auto px-5 pb-5 md:px-7 md:pb-6">{children}</div>
+        <div className="scroll-slim min-h-0 flex-1 overflow-y-auto px-5 pb-7 md:px-7 md:pb-8">{children}</div>
         {footer ? (
           <div className="flex flex-wrap items-center justify-end gap-2 bg-canvas/60 px-5 py-4 md:px-7 md:py-5">{footer}</div>
         ) : null}

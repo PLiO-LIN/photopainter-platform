@@ -305,7 +305,7 @@ export function AdminAudit() {
                     const details = a.details || {}
                     const detailKeys = Object.keys(details)
                     return (
-                      <tr key={a.id} className="border-t border-[#eeeae5] align-top">
+                      <tr key={a.id} className="align-top odd:bg-surface/70">
                         <td className="px-4 py-2.5 whitespace-nowrap text-muted">
                           <span className="block text-ink">{fmtDateTime(a.created_at)}</span>
                           <span className="block text-[10px] text-quiet">{timeAgo(a.created_at)}</span>

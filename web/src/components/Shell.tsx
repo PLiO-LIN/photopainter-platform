@@ -59,7 +59,6 @@ function NavRow({ item, onNavigate }: { item: NavItem; onNavigate?: () => void }
         <>
           <item.icon className={cx('size-[18px] shrink-0 transition-colors', isActive ? 'text-ink' : 'text-icon group-hover:text-ink')} strokeWidth={1.8} aria-hidden="true" />
           <span className="truncate">{item.label}</span>
-          {item.to === '/ai' ? <span className="ml-auto rounded-full bg-primary/50 px-2 py-0.5 text-[10px] font-medium text-[#0c3c60]">Beta</span> : null}
         </>
       )}
     </NavLink>
@@ -106,7 +105,7 @@ function RailContent({ onNavigate, onCollapse }: { onNavigate?: () => void; onCo
           </>
         ) : null}
 
-        <p className="mt-5 px-3 pb-1.5 text-[11px] font-medium tracking-[0.08em] text-quiet">设备</p>
+        <p className="mt-5 px-3 pb-1.5 text-[11px] font-medium text-quiet">连接与账户</p>
         <div className="flex flex-col gap-0.5">
           <NavRow item={{ to: '/pair', label: '配对新相框', icon: QrCode }} onNavigate={onNavigate} />
           <NavRow item={{ to: '/account', label: '账户与设置', icon: Settings }} onNavigate={onNavigate} />
@@ -263,7 +262,11 @@ export function Shell() {
         </div>
       ) : null}
 
-      <div className={cx('flex min-h-dvh min-w-0 flex-col transition-[padding] duration-300', !collapsed && 'xl:pl-[288px]')}>
+      <div className={cx('relative flex min-h-dvh min-w-0 flex-col overflow-x-clip transition-[padding] duration-300', !collapsed && 'xl:pl-[288px]')}>
+        <div
+          aria-hidden="true"
+          className="glow-soft pointer-events-none fixed -top-24 right-[8%] z-0 h-[280px] w-[520px] opacity-55"
+        />
         {/* Top bar */}
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 bg-canvas/85 px-4 backdrop-blur-xl md:h-16 md:px-8 xl:px-10">
           <div className="flex min-w-0 items-center gap-2">
@@ -281,11 +284,6 @@ export function Shell() {
             <div className="hidden items-center gap-2 md:flex xl:hidden">
               <span className="text-[17px] font-[500] tracking-[-0.02em] text-ink">PhotoPainter</span>
             </div>
-            <div className="hidden min-w-0 md:block xl:block">
-              {!collapsed ? (
-                <p className="hidden text-[13px] text-quiet xl:block">把喜欢的瞬间，留在看得见的相框里。</p>
-              ) : null}
-            </div>
           </div>
           <div className="flex shrink-0 items-center gap-1 md:gap-2">
             <Link
@@ -302,18 +300,18 @@ export function Shell() {
             >
               <Avatar name={user?.display_name} size="sm" />
               <span className="hidden max-w-[120px] truncate text-[13px] font-medium text-ink sm:block">{user?.display_name || '账户'}</span>
-              {isAdmin ? <Badge tone="sky" className="hidden sm:inline-flex">管理员</Badge> : null}
+              {isAdmin ? <Badge tone="neutral" className="hidden sm:inline-flex">管理员</Badge> : null}
             </Link>
           </div>
         </header>
 
-        <main ref={mainRef} className="mx-auto w-full min-w-0 max-w-[1340px] flex-1 px-4 pt-2 pb-32 md:px-8 md:pb-16 xl:px-10">
+        <main ref={mainRef} className="relative z-10 mx-auto w-full min-w-0 max-w-[1340px] flex-1 px-4 pt-2 pb-36 md:px-8 md:pb-20 xl:px-10">
           <div key={location.pathname} className="animate-fade-up">
             <Outlet />
           </div>
         </main>
 
-        <footer className="hidden px-8 pb-6 text-center text-[12px] text-quiet md:block xl:px-10">
+        <footer className="relative z-10 hidden px-8 pt-2 pb-8 text-center text-[12px] text-quiet md:block xl:px-10">
           PhotoPainter · 自托管的六色墨水屏相框 · 你的照片只属于你
         </footer>
       </div>
@@ -328,7 +326,7 @@ export function Shell() {
               <p className="truncate text-[14px] font-medium text-ink">{user?.display_name}</p>
               <p className="truncate text-[12px] text-quiet">{user?.email}</p>
             </div>
-            {isAdmin ? <Badge tone="sky">管理员</Badge> : null}
+            {isAdmin ? <Badge tone="neutral">管理员</Badge> : null}
           </div>
           {moreLinks.map((item) => (
             <button

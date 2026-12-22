@@ -15,16 +15,17 @@ from ..audit import audit
 from ..config import settings
 from ..errors import APIError
 from ..models import (
-    AudioDelivery, Device, DeviceAlert, DeviceCollaborator, DeviceCommand, DeviceConfig, DevicePlayHistory,
-    DeviceState, DeviceSyncCache, DeviceSyncLog, DeviceTelemetry, DeviceTelemetryHourly,
-    DisplayPlan, FirmwareRelease, FirmwareRollout, FirmwareRolloutDevice, Frame, MediaAsset,
-    ScheduledAnnouncement, StorageObject, TakeoverEvent, VoiceClip, utcnow,
+    AudioDelivery, ContentItem, ContentSource, Device, DeviceAlert, DeviceCollaborator, DeviceCommand,
+    DeviceConfig, DevicePlayHistory, DeviceState, DeviceSyncCache, DeviceSyncLog, DeviceTelemetry,
+    DeviceTelemetryHourly, DisplayPlan, FirmwareRelease, FirmwareRollout, FirmwareRolloutDevice, Frame,
+    MediaAsset, ScheduledAnnouncement, StorageObject, TakeoverEvent, VoiceClip, utcnow,
 )
 from . import render as render_service
 from .ota import HARDWARE_MODEL, compare_versions, is_downgrade
 from .schedule import compute_next_sync, in_dnd
 from .settings import default_device_settings, get_setting
 from .storage import issue_object_url
+from .templates import TEMPLATE_MAP
 
 logger = logging.getLogger("photopainter.sync")
 
@@ -419,13 +420,69 @@ def _active_takeover(db: Session, device: Device, now: datetime, state: DeviceSt
     return None
 
 
-def _eligible_assets(db: Session, device: Device, cfg: dict) -> list[MediaAsset]:
+def _active_scene(cfg: dict, local_now: datetime) -> dict | None:
+    scenes = ((cfg.get("playback") or {}).get("scenes") or [])
+    if not isinstance(scenes, list):
+        return None
+    hhmm = local_now.strftime("%H:%M")
+    wd = local_now.weekday()
+    for sc in scenes:
+        if not isinstance(sc, dict) or not sc.get("enabled", True):
+            continue
+        days = sc.get("days")
+        if isinstance(days, list) and days and wd not in days:
+            continue
+        start = str(sc.get("start") or "")
+        end = str(sc.get("end") or "")
+        if not start or not end or start == end:
+            continue
+        matched = (start <= hhmm < end) if start < end else (hhmm >= start or hhmm < end)
+        if matched:
+            return sc
+    return None
+
+
+def _pick_content_item(db: Session, device: Device, cfg: dict) -> dict | None:
+    source_ids = ((cfg.get("content") or {}).get("source_ids") or [])
+    sources: list[ContentSource] = []
+    if source_ids:
+        sources = list(db.scalars(select(ContentSource).where(ContentSource.id.in_(source_ids), ContentSource.enabled == True)))  # noqa: E712
+    else:
+        sources = list(db.scalars(select(ContentSource).where(
+            ContentSource.enabled == True,  # noqa: E712
+            ((ContentSource.is_builtin == True) | (ContentSource.created_by_user_id == device.owner_user_id)),  # noqa: E712
+        ).limit(10)))
+    if not sources:
+        return None
+    src_map = {s.id: s for s in sources}
+    item = db.scalar(select(ContentItem).where(ContentItem.source_id.in_(list(src_map.keys()))).order_by(ContentItem.used_count.asc(), ContentItem.fetched_at.desc()).limit(1))
+    if item is None:
+        return None
+    src = src_map.get(item.source_id)
+    return {
+        "id": item.id,
+        "source_name": src.name if src else "",
+        "title": item.title,
+        "body": item.body,
+        "link": item.link,
+    }
+
+
+def _eligible_assets(db: Session, device: Device, cfg: dict, *, scene_album_id: str | None = None) -> list[MediaAsset]:
     owner_id = device.owner_user_id
     collab_ids = [c.user_id for c in db.scalars(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.status == "active"))]
     if collab_ids:
         assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "active", MediaAsset.media_type == "image", ((MediaAsset.owner_user_id == owner_id) | ((MediaAsset.owner_user_id.in_(collab_ids)) & (MediaAsset.source_device_id == device.id))))))
     else:
         assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "active", MediaAsset.media_type == "image", MediaAsset.owner_user_id == owner_id)))
+    if scene_album_id:
+        from ..models import AlbumItem, DeviceAlbum
+        linked = db.get(DeviceAlbum, (device.id, scene_album_id))
+        if linked is not None:
+            sc_ids = {i.asset_id for i in db.scalars(select(AlbumItem).where(AlbumItem.album_id == scene_album_id))}
+            sc_assets = [a for a in assets if a.id in sc_ids]
+            if sc_assets:
+                return sc_assets
     sources = ((cfg.get("playback") or {}).get("sources") or [])
     album_ids = [s.get("album_id") for s in sources if isinstance(s, dict) and s.get("album_id")]
     if album_ids:
@@ -439,9 +496,9 @@ def _eligible_assets(db: Session, device: Device, cfg: dict) -> list[MediaAsset]
     return assets
 
 
-def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, assets: list[MediaAsset], now: datetime) -> tuple[MediaAsset | None, list[MediaAsset]]:
+def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, assets: list[MediaAsset], now: datetime) -> tuple[MediaAsset | None, list[MediaAsset], int | None]:
     if not assets:
-        return None, []
+        return None, [], None
     pb = cfg.get("playback") or {}
     no_repeat = max(0, int(pb.get("no_repeat_last") or 5))
     recent_rows = list(db.scalars(select(DevicePlayHistory).where(DevicePlayHistory.device_id == device.id).order_by(DevicePlayHistory.started_at.desc()).limit(max(no_repeat, 20))))
@@ -452,6 +509,7 @@ def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, asse
     pool = [a for a in assets if a.id not in recent_set]
     if not pool:
         pool = [a for a in assets if a.id != state.current_asset_id] or assets[:]
+    on_this_day_years: int | None = None
     if pb.get("history_today_first", True):
         try:
             tz = ZoneInfo((cfg.get("refresh") or {}).get("timezone") or "Asia/Shanghai")
@@ -459,6 +517,20 @@ def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, asse
             tz = ZoneInfo("Asia/Shanghai")
         today = now.astimezone(tz).date()
         today_ids = {r.asset_id for r in db.scalars(select(DevicePlayHistory).where(DevicePlayHistory.device_id == device.id, DevicePlayHistory.asset_id.is_not(None))).all() if r.started_at and r.started_at.astimezone(tz).date() == today}
+        # True "On This Day" priority: captured on same month/day in a prior year, not yet played today.
+        anniv_hits: list[tuple[int, MediaAsset]] = []
+        for a in pool:
+            if a.id in today_ids or a.captured_at is None:
+                continue
+            cap_dt = a.captured_at if a.captured_at.tzinfo else a.captured_at.replace(tzinfo=timezone.utc)
+            cap_local = cap_dt.astimezone(tz).date()
+            if cap_local.month == today.month and cap_local.day == today.day and cap_local.year < today.year:
+                anniv_hits.append((today.year - cap_local.year, a))
+        if anniv_hits:
+            anniv_hits.sort(key=lambda pair: (-pair[0], pair[1].created_at))
+            on_this_day_years, chosen = anniv_hits[0]
+            extras = [a for a in pool if a.id != chosen.id][:3]
+            return chosen, extras, on_this_day_years
         fresh = [a for a in pool if a.id not in today_ids]
         if fresh:
             pool = fresh
@@ -486,7 +558,7 @@ def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, asse
         else:
             chosen = rng.choice(pool)
     extras = [a for a in pool if a.id != chosen.id][:3]
-    return chosen, extras
+    return chosen, extras, on_this_day_years
 
 
 def _audio_descriptor(db: Session, ad: AudioDelivery, frame_id: str | None = None) -> dict | None:
@@ -510,22 +582,49 @@ def _audio_descriptor(db: Session, ad: AudioDelivery, frame_id: str | None = Non
     }
 
 
-def _make_plan(db: Session, device: Device, state: DeviceState, asset: MediaAsset, cfg: dict, now: datetime, reason: str, source: str, *, takeover: TakeoverEvent | None = None, template: str | None = None, extra_assets: list[MediaAsset] | None = None) -> DisplayPlan | None:
+def _make_plan(
+    db: Session,
+    device: Device,
+    state: DeviceState,
+    asset: MediaAsset | None,
+    cfg: dict,
+    now: datetime,
+    reason: str,
+    source: str,
+    *,
+    takeover: TakeoverEvent | None = None,
+    template: str | None = None,
+    palette_id: str | None = None,
+    extra_assets: list[MediaAsset] | None = None,
+    message_override: str | None = None,
+    content_item: dict | None = None,
+    on_this_day_years: int | None = None,
+) -> DisplayPlan | None:
     from ..routers.studio import persist_frame
+    owner_uid = asset.owner_user_id if asset is not None else device.owner_user_id
+    tpl_id = template or (cfg.get("display") or {}).get("template") or ("note_card_v1" if asset is None else "museum_v1")
+    if asset is None and (tpl_id not in TEMPLATE_MAP or not TEMPLATE_MAP[tpl_id].supports_no_photo):
+        tpl_id = "note_card_v1"
     try:
         result = render_service.render_composition(
-            db, asset=asset, owner_user_id=asset.owner_user_id, config=cfg,
-            template=template or cfg.get("display", {}).get("template"), extra_assets=extra_assets or [],
+            db, asset=asset, owner_user_id=owner_uid, config=cfg,
+            template=tpl_id, palette_id=palette_id, extra_assets=extra_assets or [],
+            device_state=state, message_override=message_override,
+            content_item=content_item, on_this_day_years=on_this_day_years,
         )
-        frame = persist_frame(db, asset=asset, owner_user_id=asset.owner_user_id, result=result)
+        frame = persist_frame(db, asset=asset, owner_user_id=owner_uid, result=result)
     except APIError as exc:
         logger.warning("render skipped for device %s: %s", device.id, exc.code)
         return None
     except Exception:
         logger.exception("render failed for device %s", device.id)
         return None
+    if content_item and content_item.get("id") and tpl_id in ("info_panel_v1", "note_card_v1"):
+        ci = db.get(ContentItem, content_item["id"])
+        if ci is not None:
+            ci.used_count = (ci.used_count or 0) + 1
     plan = DisplayPlan(
-        device_id=device.id, frame_id=frame.id, asset_id=asset.id, action="show", reason=reason,
+        device_id=device.id, frame_id=frame.id, asset_id=(asset.id if asset else None), action="show", reason=reason,
         locked=bool(state.locked_asset_id), source=source, takeover_id=takeover.id if takeover else None,
         template=frame.template, status="planned", delivered_at=now,
     )
@@ -536,7 +635,7 @@ def _make_plan(db: Session, device: Device, state: DeviceState, asset: MediaAsse
         takeover.plan_id = plan.id; takeover.status = "delivering"; takeover.updated_at = now
     # Auto-play a bound voice clip once when this photo is planned, subject to user config and DND.
     audio_cfg = cfg.get("audio") or {}
-    if audio_cfg.get("speaker_enabled", True) and audio_cfg.get("auto_play_photo_voice", True) and not in_dnd(now.astimezone(ZoneInfo((cfg.get("refresh") or {}).get("timezone") or "Asia/Shanghai")), cfg.get("dnd") or {}):
+    if asset is not None and audio_cfg.get("speaker_enabled", True) and audio_cfg.get("auto_play_photo_voice", True) and not in_dnd(now.astimezone(ZoneInfo((cfg.get("refresh") or {}).get("timezone") or "Asia/Shanghai")), cfg.get("dnd") or {}):
         clip = db.scalar(select(VoiceClip).where(VoiceClip.asset_id == asset.id, VoiceClip.status == "ready", VoiceClip.deleted_at.is_(None)).order_by(VoiceClip.created_at.desc()))
         if clip is not None:
             existing = db.scalar(select(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.voice_clip_id == clip.id, AudioDelivery.status.in_(("queued", "delivered"))))
@@ -545,7 +644,7 @@ def _make_plan(db: Session, device: Device, state: DeviceState, asset: MediaAsse
     if takeover is not None and takeover.voice_clip_id:
         clip = db.get(VoiceClip, takeover.voice_clip_id)
         if clip is not None and clip.status == "ready":
-            db.add(AudioDelivery(device_id=device.id, voice_clip_id=clip.id, asset_id=asset.id, takeover_id=takeover.id, play_when="after_display", status="queued"))
+            db.add(AudioDelivery(device_id=device.id, voice_clip_id=clip.id, asset_id=(asset.id if asset else None), takeover_id=takeover.id, play_when="after_display", status="queued"))
     return plan
 
 
@@ -637,27 +736,33 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
         tz = ZoneInfo(timezone_name)
     except Exception:
         tz = ZoneInfo("Asia/Shanghai")
-    dnd_active = in_dnd(now.astimezone(tz), cfg.get("dnd") or {})
+    local_now = now.astimezone(tz)
+    dnd_active = in_dnd(local_now, cfg.get("dnd") or {})
+    active_scene = _active_scene(cfg, local_now)
+    content_item = _pick_content_item(db, device, cfg)
 
     # 1) Re-offer an unacknowledged pending plan (before deciding a new image).
     display: dict = {"plan_id": None, "action": "keep", "reason": "no_content", "locked": False, "frame": None, "render_job": None, "poll_after_ms": None}
     pending_plan = db.get(DisplayPlan, state.current_plan_id) if state.current_plan_id else None
     valid_pending = None
     if pending_plan is not None and pending_plan.device_id == device.id and pending_plan.status in ("planned", "delivered"):
-        asset_p = db.get(MediaAsset, pending_plan.asset_id) if pending_plan.asset_id else None
-        if asset_p is None or asset_p.status != "active":
-            pending_plan.status = "cancelled"
-        elif asset_p.owner_user_id != device.owner_user_id and db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset_p.owner_user_id, DeviceCollaborator.status == "active")) is None:
-            pending_plan.status = "cancelled"
-            if pending_plan.takeover_id:
-                ev = db.get(TakeoverEvent, pending_plan.takeover_id)
-                if ev: ev.status = "cancelled"
-        else:
+        if pending_plan.asset_id is None:
             valid_pending = pending_plan
+        else:
+            asset_p = db.get(MediaAsset, pending_plan.asset_id)
+            if asset_p is None or asset_p.status != "active":
+                pending_plan.status = "cancelled"
+            elif asset_p.owner_user_id != device.owner_user_id and db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset_p.owner_user_id, DeviceCollaborator.status == "active")) is None:
+                pending_plan.status = "cancelled"
+                if pending_plan.takeover_id:
+                    ev = db.get(TakeoverEvent, pending_plan.takeover_id)
+                    if ev: ev.status = "cancelled"
+            else:
+                valid_pending = pending_plan
 
     if valid_pending is not None and not dnd_active:
         frame = db.get(Frame, valid_pending.frame_id) if valid_pending.frame_id else None
-        descriptor = _frame_descriptor(db, frame, db.get(MediaAsset, valid_pending.asset_id)) if frame else None
+        descriptor = _frame_descriptor(db, frame, db.get(MediaAsset, valid_pending.asset_id) if valid_pending.asset_id else None) if frame else None
         if descriptor:
             display = {"plan_id": valid_pending.id, "action": "show", "reason": valid_pending.reason, "locked": bool(state.locked_asset_id), "frame": descriptor, "render_job": None, "poll_after_ms": None}
         else:
@@ -668,7 +773,7 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
 
     if display["action"] == "keep" and not dnd_active:
         # 2) Lock, then takeover, then scheduled refresh / first sync.
-        selected = None; source = ""; reason = ""; takeover = None; extras: list[MediaAsset] = []
+        selected = None; source = ""; reason = ""; takeover = None; extras: list[MediaAsset] = []; on_this_day_years = None
         locked_asset = None
         if state.locked_asset_id:
             lock_valid = state.lock_expires_at is None or state.lock_expires_at > now
@@ -688,13 +793,13 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
                 if a is not None and a.status == "active":
                     selected, source, reason = a, ("airdrop" if takeover.kind in ("airdrop", "webhook") else takeover.kind), ("airdrop_next" if takeover.kind in ("airdrop", "webhook") else "takeover")
         if selected is None and takeover is None:
-            assets = _eligible_assets(db, device, cfg)
+            assets = _eligible_assets(db, device, cfg, scene_album_id=(active_scene.get("album_id") if active_scene else None))
             if assets:
                 if state.current_asset_id is None and state.current_frame_id is None:
-                    selected, extras = _pick_asset(db, device, state, cfg, assets, now)
+                    selected, extras, on_this_day_years = _pick_asset(db, device, state, cfg, assets, now)
                     source, reason = "library", "first_sync"
                 elif _is_refresh_due(state.last_refresh_at, now, cfg, power_source):
-                    selected, extras = _pick_asset(db, device, state, cfg, assets, now)
+                    selected, extras, on_this_day_years = _pick_asset(db, device, state, cfg, assets, now)
                     source, reason = "library", "scheduled_refresh"
                 else:
                     display["reason"] = "waiting"
@@ -702,10 +807,18 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
                 display["reason"] = "no_content"
         if selected is not None:
             extra_assets = extras if (takeover is None and not state.locked_asset_id) else []
-            if takeover and takeover.template == "grid_4_v1" and not extra_assets:
+            effective_tpl = (takeover.template if takeover and takeover.template else None) or (active_scene.get("template") if active_scene and not takeover else None)
+            effective_pal = (active_scene.get("palette_id") if active_scene and not takeover else None)
+            if (effective_tpl or (cfg.get("display") or {}).get("template")) == "grid_4_v1" and not extra_assets:
                 pool = [a for a in _eligible_assets(db, device, cfg) if a.id != selected.id]
                 extra_assets = pool[:3]
-            plan = _make_plan(db, device, state, selected, cfg, now, reason, source, takeover=takeover, template=(takeover.template if takeover else None), extra_assets=extra_assets)
+            plan = _make_plan(
+                db, device, state, selected, cfg, now, reason, source,
+                takeover=takeover, template=effective_tpl, palette_id=effective_pal,
+                extra_assets=extra_assets,
+                message_override=(takeover.message_text if takeover and takeover.message_text else None),
+                content_item=content_item, on_this_day_years=on_this_day_years,
+            )
             if plan is not None:
                 frame = db.get(Frame, plan.frame_id)
                 descriptor = _frame_descriptor(db, frame, selected)
@@ -714,22 +827,32 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
                 display["reason"] = "render_failed"
                 notices.append("画面生成失败，已保留当前画面，稍后重试。")
         elif takeover is not None:
-            # A voice/message-only takeover: no frame plan, but audio/text can still be delivered.
-            if takeover.voice_clip_id:
-                clip = db.get(VoiceClip, takeover.voice_clip_id)
-                if clip is not None and clip.status == "ready":
-                    existing = db.scalar(select(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.takeover_id == takeover.id, AudioDelivery.status.in_(("queued", "delivered"))))
-                    if existing is None:
-                        db.add(AudioDelivery(device_id=device.id, voice_clip_id=clip.id, takeover_id=takeover.id, play_when="now", status="queued"))
-                takeover.status = "delivering"; takeover.updated_at = now
-            if takeover.message_text:
-                notices.append(takeover.message_text[:160])
-            # A message/voice-only takeover has no frame plan to acknowledge. Close it once
-            # the text has been included in this sync (voice-only events close on audio ack).
-            if takeover.voice_clip_id:
-                takeover.status = "delivering"; takeover.updated_at = now
+            msg_text = (takeover.message_text or "").strip()
+            if msg_text:
+                # Render a real typographic E6R1 note card so message-only airdrops actually appear on screen.
+                note_tpl = takeover.template if (takeover.template in TEMPLATE_MAP and TEMPLATE_MAP[takeover.template].supports_no_photo) else "note_card_v1"
+                plan = _make_plan(
+                    db, device, state, None, cfg, now, "airdrop_note", "airdrop",
+                    takeover=takeover, template=note_tpl, message_override=msg_text, content_item=content_item,
+                )
+                if plan is not None:
+                    frame = db.get(Frame, plan.frame_id)
+                    descriptor = _frame_descriptor(db, frame, None)
+                    display = {"plan_id": plan.id, "action": "show", "reason": "airdrop_note", "locked": bool(state.locked_asset_id), "frame": descriptor, "render_job": None, "poll_after_ms": None}
+                else:
+                    notices.append(msg_text[:160])
+                    takeover.status = "displayed"; takeover.updated_at = now
             else:
-                takeover.status = "displayed"; takeover.updated_at = now
+                # Pure voice-only takeover: deliver audio without changing the display frame.
+                if takeover.voice_clip_id:
+                    clip = db.get(VoiceClip, takeover.voice_clip_id)
+                    if clip is not None and clip.status == "ready":
+                        existing = db.scalar(select(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.takeover_id == takeover.id, AudioDelivery.status.in_(("queued", "delivered"))))
+                        if existing is None:
+                            db.add(AudioDelivery(device_id=device.id, voice_clip_id=clip.id, takeover_id=takeover.id, play_when="now", status="queued"))
+                    takeover.status = "delivering"; takeover.updated_at = now
+                else:
+                    takeover.status = "displayed"; takeover.updated_at = now
 
     # 3) Due reminders/announcements.
     due = _due_announcements(db, device, cfg, now)

@@ -369,7 +369,7 @@ export default function AlbumDetailPage() {
           全部相册
         </Link>
         <PageHeader
-          eyebrow="ALBUM"
+          eyebrow="相册"
           title={
             <span className="flex flex-wrap items-center gap-3">
               {album.name}
@@ -501,9 +501,9 @@ export default function AlbumDetailPage() {
             <button
               type="button"
               onClick={() => setPickerOpen(true)}
-              className="flex min-h-[210px] flex-col items-center justify-center gap-2 rounded-[26px] border-2 border-dashed border-[#dfdcd8] bg-surface/50 text-muted transition-colors hover:border-[#bcd3ea] hover:bg-surface hover:text-ink"
+              className="flex min-h-[210px] flex-col items-center justify-center gap-2 rounded-[26px] bg-surface/75 text-muted shadow-soft transition-all hover:bg-surface hover:text-ink hover:shadow-float"
             >
-              <span className="flex size-11 items-center justify-center rounded-full bg-primary/45 text-ink">
+              <span className="flex size-11 items-center justify-center rounded-full bg-chip text-ink">
                 <Plus className="size-5" aria-hidden="true" />
               </span>
               <span className="text-[13px] font-medium">继续添加照片</span>

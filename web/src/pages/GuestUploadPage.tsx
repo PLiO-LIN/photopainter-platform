@@ -35,9 +35,9 @@ function PublicShell({ children }: { children: ReactNode }) {
       <div className="pointer-events-none absolute inset-x-0 top-0 -z-0 h-[340px] bg-[radial-gradient(120%_90%_at_50%_-10%,#c2e2fd_0%,#dff0ff_38%,rgba(250,249,249,0)_78%)]" aria-hidden="true" />
       <header className="relative z-10 mx-auto flex w-full max-w-[860px] items-center justify-between gap-3 px-5 py-5 md:px-8 md:py-7">
         <Logo compact />
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/70 px-3 py-1.5 text-[11px] text-muted shadow-soft backdrop-blur">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 text-[11px] text-muted shadow-soft backdrop-blur">
           <LockKeyhole className="size-3" aria-hidden="true" />
-          访客分享 · 只读
+          访客留言上传
         </span>
       </header>
       <main className="relative z-10 mx-auto w-full max-w-[860px] flex-1 px-4 pb-10 md:px-8">{children}</main>
@@ -225,11 +225,10 @@ export default function GuestUploadPage() {
 
   return (
     <PublicShell>
-      <section className="relative overflow-hidden rounded-card-lg bg-white/75 px-5 py-6 shadow-soft backdrop-blur md:px-8 md:py-8">
-        <div className="pointer-events-none absolute -top-16 -right-10 size-56 rounded-full bg-[#c2e2fd]/60 blur-2xl" aria-hidden="true" />
+      <section className="relative rounded-card-lg bg-white/80 px-5 py-6 shadow-soft backdrop-blur md:px-8 md:py-8">
         <div className="relative">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="sky">
+            <Badge tone="neutral">
               <Sparkles className="mr-1 size-3" aria-hidden="true" />
               {info.purpose || '给相框留下照片与一句话'}
             </Badge>
@@ -303,7 +302,6 @@ export default function GuestUploadPage() {
         <form onSubmit={submit} className="mt-4 rounded-card-lg bg-surface p-5 shadow-soft md:p-7" noValidate>
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-[18px] leading-7 font-[450] text-ink">留一张照片与一句话</h2>
-            <span className="text-[11px] text-quiet">第 1 步 / 共 1 步</span>
           </div>
 
           {(localError || uploadError) && (
@@ -347,8 +345,8 @@ export default function GuestUploadPage() {
                     acceptFile(e.dataTransfer.files?.[0])
                   }}
                   className={cx(
-                    'flex cursor-pointer flex-col items-center justify-center rounded-[24px] border-2 border-dashed px-4 py-10 text-center transition-colors',
-                    dragging ? 'border-primary-deep bg-primary/25' : 'border-[#dcd7d1] bg-canvas hover:border-primary-deep hover:bg-primary/15',
+                    'flex cursor-pointer flex-col items-center justify-center rounded-[24px] px-4 py-10 text-center transition-colors',
+                    dragging ? 'bg-[#eaf4fd] shadow-float' : 'bg-canvas hover:bg-chip/70',
                   )}
                 >
                   <span className="flex size-14 items-center justify-center rounded-full bg-surface text-ink shadow-soft">
@@ -356,7 +354,7 @@ export default function GuestUploadPage() {
                   </span>
                   <span className="mt-3 text-[14px] font-medium text-ink">点击选择照片，或拖到这里</span>
                   <span className="mt-1 text-[11px] leading-4 text-quiet">支持 JPG、PNG、WebP · 最多 {Math.round(info.max_image_bytes / 1024 / 1024)} MB</span>
-                  <span className="mt-3 rounded-full bg-primary/60 px-4 py-1.5 text-[12px] font-medium text-black">选择照片</span>
+                  <span className="mt-3 rounded-full bg-surface px-4 py-1.5 text-[12px] font-medium text-ink shadow-soft">选择照片</span>
                   <input
                     key={fileNonce}
                     ref={inputRef}

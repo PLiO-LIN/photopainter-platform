@@ -397,7 +397,7 @@ export function DeviceDataPanel({ deviceId }: { deviceId: string }) {
               </thead>
               <tbody>
                 {logs.map((l) => (
-                  <tr key={l.id} className="border-t border-[#eeeae5] align-top text-muted">
+                  <tr key={l.id} className="align-top text-muted odd:bg-surface/70">
                     <td className="px-3.5 py-2.5 whitespace-nowrap">
                       <span className="block text-ink">{fmtDateTime(l.occurred_at)}</span>
                       <span className="block text-[10px] text-quiet">{l.request_id ? l.request_id.slice(0, 10) : '—'}</span>

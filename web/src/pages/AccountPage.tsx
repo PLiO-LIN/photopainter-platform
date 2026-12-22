@@ -291,9 +291,9 @@ function ProfileTab() {
           {quota ? (
             <>
               <QuotaMeter quota={quota} detailed className="mt-3" />
-              <dl className="mt-4 divide-y divide-[#efebe6] text-[12px]">
+              <dl className="mt-4 space-y-1 text-[12px]">
                 {Object.entries(quota.by_category || {}).map(([k, v]) => (
-                  <div key={k} className="flex items-center justify-between gap-3 py-1.5">
+                  <div key={k} className="flex items-center justify-between gap-3 rounded-[14px] px-2.5 py-1.5 odd:bg-canvas/75">
                     <dt className="text-quiet">{CATEGORY_LABEL[k] || k}</dt>
                     <dd className="tabular text-muted">{Math.round((v || 0) / 1024 / 1024 * 10) / 10} MB</dd>
                   </div>
@@ -310,26 +310,26 @@ function ProfileTab() {
 
         <section className="rounded-card-lg bg-surface p-5 shadow-soft">
           <SectionHeader title="账户信息" />
-          <dl className="mt-2 divide-y divide-[#efebe6] text-[12px]">
-            <div className="flex items-start justify-between gap-4 py-2">
+          <dl className="mt-2 space-y-1 text-[12px]">
+            <div className="flex items-start justify-between gap-4 rounded-[14px] px-2.5 py-2 odd:bg-canvas/75">
               <dt className="shrink-0 text-quiet">账号角色</dt>
               <dd className="text-right text-muted">
                 <Badge tone={user.role === 'super_admin' ? 'ink' : 'neutral'}>{ROLE_LABEL[user.role] || user.role}</Badge>
               </dd>
             </div>
-            <div className="flex items-start justify-between gap-4 py-2">
+            <div className="flex items-start justify-between gap-4 rounded-[14px] px-2.5 py-2 odd:bg-canvas/75">
               <dt className="shrink-0 text-quiet">账户状态</dt>
               <dd className="text-right text-muted">{user.status === 'active' ? '正常' : user.status}</dd>
             </div>
-            <div className="flex items-start justify-between gap-4 py-2">
+            <div className="flex items-start justify-between gap-4 rounded-[14px] px-2.5 py-2 odd:bg-canvas/75">
               <dt className="shrink-0 text-quiet">注册时间</dt>
               <dd className="text-right text-muted">{fmtDateTime(user.created_at)}</dd>
             </div>
-            <div className="flex items-start justify-between gap-4 py-2">
+            <div className="flex items-start justify-between gap-4 rounded-[14px] px-2.5 py-2 odd:bg-canvas/75">
               <dt className="shrink-0 text-quiet">最近登录</dt>
               <dd className="text-right text-muted">{user.last_login_at ? `${fmtDateTime(user.last_login_at)} · ${timeAgo(user.last_login_at)}` : '—'}</dd>
             </div>
-            <div className="flex items-start justify-between gap-4 py-2">
+            <div className="flex items-start justify-between gap-4 rounded-[14px] px-2.5 py-2 odd:bg-canvas/75">
               <dt className="shrink-0 text-quiet">用户 ID</dt>
               <dd className="text-right font-mono text-[11px] break-all text-muted">{user.id}</dd>
             </div>
@@ -1159,6 +1159,43 @@ function DeveloperTab() {
         {webhooksQ.error && webhooksQ.data ? <p className="mt-2 text-[12px] text-warn">刷新失败：{errorMessage(webhooksQ.error)}</p> : null}
       </section>
 
+      <section className="rounded-card-lg bg-surface p-5 shadow-soft md:p-6">
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-[15px] font-medium text-ink">
+                <Sparkles className="size-4 text-icon" aria-hidden="true" />
+                手机一键传图向导（iOS 快捷指令 / 自动化）
+              </h2>
+              <p className="mt-0.5 text-[12px] text-quiet">在 iPhone 相册点「分享 → 发送到我的相框」，无需打开浏览器即可秒传照片或便签。</p>
+            </div>
+            <span className="rounded-full bg-chip px-3 py-1 text-[12px] text-muted group-open:bg-ink group-open:text-white">展开步骤</span>
+          </summary>
+          <div className="mt-4 space-y-3 rounded-[22px] bg-canvas p-4 text-[12px] leading-6 text-muted">
+            <ol className="list-decimal space-y-2 pl-5">
+              <li>
+                在上方「API 令牌」创建一个包含 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">media:write</code> 与 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">devices:control</code> 权限的个人令牌，复制保存。
+              </li>
+              <li>
+                打开 iPhone「快捷指令」App，新建快捷指令，开启「在共享表单中显示」，接受「图像」。
+              </li>
+              <li>
+                添加动作「获取 URL 内容」→ 方法选 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">POST</code> → 请求头填写 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">Authorization: Bearer 你的令牌</code> → 表单字段 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">file</code> 设为「快捷指令输入」，先上传到：
+                <div className="mt-1.5">
+                  <CopyField value={`${origin}/api/v1/media/upload`} mono />
+                </div>
+              </li>
+              <li>
+                再添加第二个「获取 URL 内容」（JSON），取上一步返回的 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">id</code> 发送到相框空投接口（仅发文字留言时可跳过第 3 步，直接传 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">message</code> 与 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">template: &quot;note_card_v1&quot;</code>）：
+                <div className="mt-1.5">
+                  <CopyField value={`${origin}/api/v1/devices/<设备ID>/airdrop`} mono />
+                </div>
+              </li>
+            </ol>
+          </div>
+        </details>
+      </section>
+
       <section className="rounded-[26px] bg-canvas p-5">
         <h2 className="flex items-center gap-2 text-[14px] font-medium text-ink">
           <Sparkles className="size-4 text-icon" aria-hidden="true" />
@@ -1764,7 +1801,7 @@ export default function AccountPage() {
   return (
     <div className="flex flex-col gap-5 md:gap-6">
       <PageHeader
-        eyebrow="ACCOUNT & SETTINGS"
+        eyebrow="账户与偏好"
         title="账户与设置"
         subtitle={`${user?.display_name || '你'}，在这里管理个人资料、登录密码、存储配额、纪念日、API 令牌、Webhook 与内容源。`}
         icon={Settings}

@@ -40,8 +40,10 @@ export function AuthShell({
               <Sparkles className="size-3.5 text-link" aria-hidden="true" />
               为 PhotoPainter 六色墨水屏打造的云端相框
             </p>
-            <h1 className="max-w-[13ch] text-[44px] leading-[1.14] font-[320] tracking-[-0.025em] text-ink text-balance xl:text-[52px]">
-              把喜欢的瞬间，留在看得见的相框里。
+            <h1 className="text-[42px] leading-[1.2] font-[320] tracking-[-0.02em] text-ink xl:text-[50px]">
+              把喜欢的瞬间，
+              <br />
+              留在看得见的相框里。
             </h1>
             <p className="mt-5 max-w-[42ch] text-[16px] leading-7 text-muted text-pretty">
               上传照片与语音，在服务端完成六色 E6 渲染，再同步到客厅里那台安静发光的墨水屏。
@@ -50,7 +52,7 @@ export function AuthShell({
             <div className="mt-8 flex flex-wrap gap-2">
               {[
                 { icon: Upload, text: '原图与故事' },
-                { icon: Aperture, text: '12 款 E6 模板' },
+                { icon: Aperture, text: '14 款 E6 画廊模板' },
                 { icon: Frame, text: '设备数字孪生' },
               ].map((item) => (
                 <span key={item.text} className="inline-flex items-center gap-2 rounded-full bg-surface px-4 py-2 text-[13px] text-muted shadow-soft">
@@ -61,13 +63,13 @@ export function AuthShell({
             </div>
 
             <div className="mt-10">
-              <p className="mb-2.5 text-[11px] font-medium tracking-[0.1em] text-quiet">SIX COLOURS · E6R1</p>
+              <p className="mb-2.5 text-[12px] text-quiet">Spectra 6 · 六色电子纸颜料</p>
               <div className="flex items-center gap-2.5">
                 {PALETTE.map((c) => (
                   <span
                     key={c.name}
                     title={`${c.name} ${c.hex}`}
-                    className="size-9 rounded-full shadow-[0_3px_10px_-3px_rgba(23,42,58,0.35)] ring-2 ring-white transition-transform duration-300 hover:-translate-y-1"
+                    className="size-9 rounded-full shadow-[0_3px_10px_-3px_rgba(23,42,58,0.3)] ring-1 ring-black/10 transition-transform duration-300 hover:-translate-y-1"
                     style={{ backgroundColor: c.hex }}
                   />
                 ))}

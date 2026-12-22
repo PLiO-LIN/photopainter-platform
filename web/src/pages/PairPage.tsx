@@ -154,7 +154,7 @@ export default function PairPage() {
   return (
     <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-5 md:gap-6">
       <PageHeader
-        eyebrow="PAIR A FRAME"
+        eyebrow="设备配对"
         title="把一台新相框带回家"
         subtitle="用相框屏幕上的 6 位配对码或二维码完成认领。认领后相框会在下一次同步时归入你的账号，你就可以投送照片、语音和提醒了。"
         icon={QrCode}

@@ -255,7 +255,7 @@ export default function DevicesPage() {
   return (
     <div className="flex flex-col gap-6 md:gap-8">
       <PageHeader
-        eyebrow="DEVICES"
+        eyebrow="我的相框"
         title="设备"
         subtitle="管理你的 PhotoPainter 相框：查看在线状态、电量与当前画面，进入设备后可以控制播放、调整配置、邀请协作者与推送照片。"
         actions={
@@ -291,7 +291,7 @@ export default function DevicesPage() {
                 onClick={() => setGroupFilter(c.id)}
                 className={cx(
                   'inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] transition-colors',
-                  active ? 'bg-primary font-medium text-black' : 'bg-surface text-muted shadow-soft hover:text-ink',
+                  active ? 'bg-ink font-medium text-white' : 'bg-surface text-muted shadow-soft hover:text-ink',
                 )}
               >
                 {c.label}
@@ -414,14 +414,14 @@ export default function DevicesPage() {
                     {d.next_sync_at ? `下次计划同步：${fmtDateTime(d.next_sync_at)}` : '暂无计划同步时间'}
                   </p>
 
-                  <div className="mt-3 flex items-center gap-2 border-t border-[#efebe6] pt-3">
-                    <Button variant="secondary" size="sm" className="flex-1" onClick={() => void syncNow(d)} loading={syncingId === d.id}>
+                  <div className="mt-3 flex items-center gap-2 pt-2">
+                    <Button variant="ghost" size="sm" className="flex-1 bg-canvas hover:bg-chip" onClick={() => void syncNow(d)} loading={syncingId === d.id}>
                       <RefreshCw className="size-3.5" aria-hidden="true" />
                       立即同步
                     </Button>
                     <Link
                       to={`/devices/${d.id}`}
-                      className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 text-[13px] font-medium text-black transition-colors hover:bg-primary-deep"
+                      className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full bg-chip px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-chip-strong"
                     >
                       打开设备
                       <ArrowRight className="size-3.5" aria-hidden="true" />

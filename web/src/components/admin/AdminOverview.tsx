@@ -39,8 +39,11 @@ interface AdminHealth {
 }
 
 const CATEGORY_LABEL: Record<string, string> = {
+  image: '照片原图',
   original: '原始照片',
   preview: '预览图',
+  thumb: '缩略图',
+  thumbnail: '缩略图',
   frame: '相框画面',
   voice: '语音',
   tts: '合成语音',
@@ -113,7 +116,7 @@ export function AdminOverview({ onNavigate }: { onNavigate: (tab: 'users' | 'aud
             <StatTile label="未处理告警" value={String(u.alerts_open)} sub={u.alerts_open > 0 ? '需要管理员关注或手动恢复' : '当前没有未处理告警'} icon={AlertTriangle} />
             <StatTile label="生成任务" value={`${u.jobs.queued + u.jobs.running}`} sub={`排队 ${u.jobs.queued} · 运行 ${u.jobs.running} · 近期失败 ${u.jobs.failed}`} icon={ShieldAlert} />
             <StatTile label="配额接近上限" value={`${u.storage.over_80_percent}`} sub={`已用超 80% 的用户 · 共 ${u.storage.quota_users} 位有配额记录，${u.storage.unlimited_users} 位不限量`} icon={Users} />
-            <StatTile label="已计入存储" value={fmtBytes(u.storage.accounted_bytes)} sub={`处理中预留 ${fmtBytes(u.storage.reserved_bytes)}`} icon={Database} />
+            <StatTile label="上传处理中预留" value={fmtBytes(u.storage.reserved_bytes)} sub={`已计入存储合计 ${fmtBytes(u.storage.accounted_bytes)}`} icon={Database} />
           </div>
 
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)] xl:items-start">
@@ -151,7 +154,7 @@ export function AdminOverview({ onNavigate }: { onNavigate: (tab: 'users' | 'aud
               )}
               <div className="mt-4 rounded-[20px] bg-canvas p-3.5">
                 <p className="text-[12px] leading-5 text-muted">
-                  软上限 {fmtBytes(u.storage.soft_limit_bytes)}，安全余量 {fmtBytes(u.storage.safety_margin_bytes)}。上传时会在软上限之外再预留安全余量，避免磁盘被写满。当前磁盘占用率见右侧系统健康。
+                  软上限 {fmtBytes(u.storage.soft_limit_bytes)}，安全余量 {fmtBytes(u.storage.safety_margin_bytes)}。上传时会在软上限之外再预留安全余量，避免磁盘被写满。当前磁盘占用率见下方「系统健康」。
                 </p>
               </div>
             </section>

@@ -227,12 +227,12 @@ function UploadModal({
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
           className={cx(
-            'relative flex flex-col items-center justify-center gap-2 rounded-card border-2 border-dashed px-5 py-8 text-center transition-colors',
-            dragging ? 'border-[#0b57d0] bg-[#eaf2fd]' : 'border-[#dfdcd8] bg-canvas hover:border-[#c9d6e6]',
+            'relative flex flex-col items-center justify-center gap-2 rounded-card px-5 py-8 text-center transition-colors',
+            dragging ? 'bg-[#eaf4fd] shadow-float' : 'bg-canvas hover:bg-chip/70',
             uploading && 'pointer-events-none opacity-70',
           )}
         >
-          <span className="flex size-12 items-center justify-center rounded-full bg-primary/45 text-ink">
+          <span className="flex size-12 items-center justify-center rounded-full bg-surface text-ink shadow-soft">
             <CloudUpload className="size-6" aria-hidden="true" />
           </span>
           <p className="text-[15px] font-medium text-ink">把照片拖到这里，或</p>
@@ -656,7 +656,7 @@ function DetailContent({
           {isTrashed ? <Badge tone="warn" dot>回收站中</Badge> : <Badge tone="success" dot>图库中</Badge>}
           {asset.is_favorite ? <Badge tone="danger" dot>已收藏</Badge> : null}
           {asset.auto_compressed ? <Badge tone="neutral">已自动压缩</Badge> : null}
-          {isAudio ? <Badge tone="sky">语音</Badge> : <Badge tone="sky">{asset.width || '—'} × {asset.height || '—'}</Badge>}
+          {isAudio ? <Badge tone="neutral">语音</Badge> : <Badge tone="neutral">{asset.width || '—'} × {asset.height || '—'}</Badge>}
           {isTrashed && asset.purge_after ? <span className="text-[12px] text-quiet">将于 {fmtDateTime(asset.purge_after)} 清理</span> : null}
         </div>
 
@@ -670,7 +670,7 @@ function DetailContent({
               <Link
                 to={`/studio?asset=${asset.id}`}
                 onClick={onClose}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-3.5 text-[13px] font-medium text-black transition-colors hover:bg-primary-deep"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-chip px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-chip-strong"
               >
                 <Palette className="size-4" aria-hidden="true" />
                 在创作台打开
@@ -719,7 +719,7 @@ function DetailContent({
             ))}
           </dl>
           {asset.ai_caption || asset.ai_labels?.length ? (
-            <div className="mt-3 border-t border-[#e8e3dd] pt-3">
+            <div className="mt-3 rounded-[18px] bg-surface p-3">
               <p className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
                 <Sparkles className="size-3.5" aria-hidden="true" />
                 AI 理解
@@ -1082,7 +1082,7 @@ export default function GalleryPage() {
   return (
     <div className={cx('flex flex-col gap-5 md:gap-7', selectMode && 'pb-44 md:pb-24')}>
       <PageHeader
-        eyebrow="GALLERY"
+        eyebrow="照片与语音"
         title="图库"
         subtitle="这里是你上传的全部照片与语音。点开任意一张可以补充故事、标签与语音，或把它送进创作台。"
         actions={

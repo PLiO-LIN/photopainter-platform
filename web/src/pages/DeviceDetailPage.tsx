@@ -88,10 +88,64 @@ const ANN_STATUS: Record<string, { label: string; tone: 'sky' | 'success' | 'neu
 }
 const TAKEOVER_KIND: Record<string, string> = {
   airdrop: '投送',
+  webhook: '外部接口',
   next: '下一张',
   previous: '上一张',
   lock: '锁定',
   unlock: '解锁',
+}
+const SOURCE_LABEL: Record<string, string> = {
+  library: '相册轮播',
+  airdrop: '即时投送',
+  studio: '创作台推送',
+  locked: '锁定保持',
+  webhook: '外部接口',
+  next: '手动下一张',
+  previous: '手动上一张',
+}
+const REASON_LABEL: Record<string, string> = {
+  first_sync: '首次同步',
+  scheduled_refresh: '定时刷新',
+  airdrop_next: '优先空投',
+  airdrop_note: '留言便签卡',
+  frame_push: '创作台推送',
+  locked: '画面锁定',
+  takeover: '临时插播',
+  waiting: '等待下一次刷新',
+  no_content: '暂无可播照片',
+  dnd: '免打扰时段',
+  polling: '定时心跳检查',
+  pending_action: '待执行任务',
+  scheduled: '计划刷新时间',
+  reminder: '定时提醒时间',
+}
+const PLAN_ACTION_LABEL: Record<string, string> = {
+  show: '下发新画面',
+  keep: '保持当前画面',
+}
+const PLAN_STATUS_LABEL: Record<string, string> = {
+  planned: '等待同步',
+  delivered: '已下发',
+  applied: '已上屏',
+  acked: '已确认',
+  done: '已完成',
+  failed: '失败',
+  superseded: '已被替代',
+  cancelled: '已取消',
+}
+const DEVICE_STATUS_LABEL: Record<string, string> = {
+  active: '正常运行',
+  pending: '待首次同步激活',
+  unbound: '已解绑',
+  disabled: '已停用',
+}
+const POWER_LABEL: Record<string, string> = {
+  usb: 'USB 供电',
+  battery: '电池供电',
+}
+const PARTITION_LABEL: Record<string, string> = {
+  ota_0: '固件分区 A',
+  ota_1: '固件分区 B',
 }
 const TAKEOVER_STATUS: Record<string, { label: string; tone: 'sky' | 'success' | 'neutral' | 'danger' | 'warn' }> = {
   queued: { label: '排队中', tone: 'sky' },
@@ -114,7 +168,7 @@ const LOCK_DURATIONS = [
 
 function InfoRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-4 py-1.5 text-[12px] leading-5">
+    <div className="flex items-start justify-between gap-4 rounded-[14px] px-2.5 py-2 text-[12px] leading-5 odd:bg-canvas/75">
       <dt className="shrink-0 text-quiet">{label}</dt>
       <dd className="min-w-0 text-right break-words text-muted">{children}</dd>
     </div>
@@ -560,7 +614,7 @@ export default function DeviceDetailPage() {
       </Link>
 
       <PageHeader
-        eyebrow="DEVICE DETAIL"
+        eyebrow="设备详情"
         title={
           <span className="flex flex-wrap items-center gap-2">
             <span className="min-w-0 break-words">{detail.name}</span>
@@ -687,7 +741,9 @@ export default function DeviceDetailPage() {
               <div className="mt-3 grid gap-2.5 px-1 pb-1 sm:grid-cols-3">
                 <div>
                   <p className="text-[11px] text-quiet">画面来源</p>
-                  <p className="mt-0.5 truncate text-[13px] text-ink">{state?.current_source || currentPlan?.source || '—'}</p>
+                  <p className="mt-0.5 truncate text-[13px] text-ink">
+                    {SOURCE_LABEL[state?.current_source || currentPlan?.source || ''] || state?.current_source || currentPlan?.source || '—'}
+                  </p>
                 </div>
                 <div>
                   <p className="text-[11px] text-quiet">上次刷新</p>
@@ -698,7 +754,11 @@ export default function DeviceDetailPage() {
                   <p className="mt-0.5 text-[13px] text-ink">{nextSyncAt ? fmtDateTime(nextSyncAt) : '暂无计划'}</p>
                 </div>
               </div>
-              {state?.next_sync_reason ? <p className="mt-1 px-1 text-[11px] text-quiet">下次同步原因：{state.next_sync_reason}</p> : null}
+              {state?.next_sync_reason ? (
+                <p className="mt-1 px-1 text-[11px] text-quiet">
+                  下次同步原因：{REASON_LABEL[state.next_sync_reason] || state.next_sync_reason}
+                </p>
+              ) : null}
             </section>
 
             {/* playback & plan */}
@@ -765,8 +825,8 @@ export default function DeviceDetailPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[13px] font-medium text-ink">当前下发计划</p>
                   {currentPlan ? (
-                    <Badge tone={currentPlan.error_code ? 'danger' : currentPlan.status === 'acked' || currentPlan.status === 'done' ? 'success' : currentPlan.status === 'delivered' ? 'warn' : 'sky'} dot>
-                      {currentPlan.status}
+                    <Badge tone={currentPlan.error_code ? 'danger' : currentPlan.status === 'acked' || currentPlan.status === 'applied' || currentPlan.status === 'done' ? 'success' : currentPlan.status === 'delivered' ? 'warn' : 'neutral'} dot>
+                      {PLAN_STATUS_LABEL[currentPlan.status] || currentPlan.status}
                     </Badge>
                   ) : (
                     <span className="text-[11px] text-quiet">无进行中的计划</span>
@@ -777,12 +837,12 @@ export default function DeviceDetailPage() {
                     <div className="flex justify-between gap-2 sm:block">
                       <dt className="text-quiet">动作 / 原因</dt>
                       <dd className="mt-0.5 text-ink">
-                        {currentPlan.action} · {currentPlan.reason}
+                        {PLAN_ACTION_LABEL[currentPlan.action] || currentPlan.action} · {REASON_LABEL[currentPlan.reason] || currentPlan.reason}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-2 sm:block">
                       <dt className="text-quiet">来源</dt>
-                      <dd className="mt-0.5 text-ink">{currentPlan.source}</dd>
+                      <dd className="mt-0.5 text-ink">{SOURCE_LABEL[currentPlan.source] || currentPlan.source}</dd>
                     </div>
                     <div className="flex justify-between gap-2 sm:block">
                       <dt className="text-quiet">创建 / 送达</dt>
@@ -812,7 +872,7 @@ export default function DeviceDetailPage() {
                 subtitle="在指定时间给相框送去一条提醒（文字、语音或两者）。到点时相框在线会立即收到门铃；休眠设备会在下次唤醒/同步时执行。"
                 action={
                   canSend ? (
-                    <Button variant="primary" size="sm" onClick={openAnnouncementModal}>
+                    <Button variant="secondary" size="sm" onClick={openAnnouncementModal}>
                       <Bell className="size-3.5" aria-hidden="true" />
                       新增提醒
                     </Button>
@@ -943,14 +1003,14 @@ export default function DeviceDetailPage() {
               />
               <div className="mt-3 grid grid-cols-2 gap-2.5">
                 <StatTile label="连接状态" value={online ? '在线' : '离线'} sub={online ? `在线判定窗口 ${state?.online_window_seconds ?? 90} 秒` : '休眠或离线，门铃可能无法即时送达'} icon={online ? Wifi : WifiOff} />
-                <StatTile label="电量" value={battery !== null && battery !== undefined ? `${battery}%` : '—'} sub={charging ? '充电中' : state?.power_source ? `供电：${state.power_source}` : '尚未上报'} icon={BatteryCharging} />
-                <StatTile label="可用内存" value={state?.free_heap_bytes !== null && state?.free_heap_bytes !== undefined ? fmtBytes(state.free_heap_bytes) : '—'} sub={state?.running_partition ? `运行分区 ${state.running_partition}` : '固件可用堆'} icon={Activity} />
+                <StatTile label="电量" value={battery !== null && battery !== undefined ? `${battery}%` : '—'} sub={charging ? '充电中' : state?.power_source ? (POWER_LABEL[state.power_source] || state.power_source) : '尚未上报'} icon={BatteryCharging} />
+                <StatTile label="可用内存" value={state?.free_heap_bytes !== null && state?.free_heap_bytes !== undefined ? fmtBytes(state.free_heap_bytes) : '—'} sub={state?.running_partition ? (PARTITION_LABEL[state.running_partition] || `运行分区 ${state.running_partition}`) : '固件可用堆'} icon={Activity} />
                 <StatTile label="配置版本" value={configVersion !== null && configVersion !== undefined ? `v${configVersion}` : '—'} sub={pendingConfig ? `设备已应用 v${appliedVersion ?? '—'}，待同步` : `设备已应用 v${appliedVersion ?? configVersion ?? '—'}`} icon={SlidersHorizontal} />
               </div>
-              <dl className="mt-3 divide-y divide-[#efebe6]">
+              <dl className="mt-3 space-y-1">
                 <InfoRow label="最近在线">{lastSeenAt ? `${fmtDateTime(lastSeenAt)} · ${timeAgo(lastSeenAt)}` : '尚未上线'}</InfoRow>
                 <InfoRow label="上次同步">{state?.last_sync_at ? `${fmtDateTime(state.last_sync_at)}${state.last_sync_ip ? ` · ${state.last_sync_ip}` : ''}` : '尚未同步'}</InfoRow>
-                <InfoRow label="下次同步">{nextSyncAt ? fmtDateTime(nextSyncAt) : '暂无计划'}{state?.next_sync_reason ? ` · ${state.next_sync_reason}` : ''}</InfoRow>
+                <InfoRow label="下次同步">{nextSyncAt ? fmtDateTime(nextSyncAt) : '暂无计划'}{state?.next_sync_reason ? ` · ${REASON_LABEL[state.next_sync_reason] || state.next_sync_reason}` : ''}</InfoRow>
                 <InfoRow label="最近刷新">{lastRefreshAt ? `${fmtDateTime(lastRefreshAt)}${state?.last_refresh_ms ? ` · 用时 ${state.last_refresh_ms} ms` : ''}` : '尚未上报'}</InfoRow>
                 {state?.temperature_c !== null && state?.temperature_c !== undefined ? (
                   <InfoRow label="温度 / 湿度">
@@ -1007,7 +1067,7 @@ export default function DeviceDetailPage() {
                   ) : undefined
                 }
               />
-              <dl className="mt-2 divide-y divide-[#efebe6]">
+              <dl className="mt-2 space-y-1">
                 <InfoRow label="设备名称">{detail.name}</InfoRow>
                 <InfoRow label="型号">{detail.model}</InfoRow>
                 <InfoRow label="硬件 ID">
@@ -1016,7 +1076,7 @@ export default function DeviceDetailPage() {
                 <InfoRow label="硬件版本">{detail.hardware_revision || '—'}</InfoRow>
                 <InfoRow label="固件版本">{firmware || '尚未上报'}</InfoRow>
                 <InfoRow label="分组">{groupName || '未分组'}</InfoRow>
-                <InfoRow label="设备状态">{detail.status}</InfoRow>
+                <InfoRow label="设备状态">{DEVICE_STATUS_LABEL[detail.status] || detail.status}</InfoRow>
                 <InfoRow label="认领时间">{detail.claimed_at ? fmtDateTime(detail.claimed_at) : '—'}</InfoRow>
                 <InfoRow label="激活时间">{detail.activated_at ? fmtDateTime(detail.activated_at) : '尚未激活'}</InfoRow>
                 <InfoRow label="设备 ID">

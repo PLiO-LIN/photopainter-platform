@@ -11,12 +11,14 @@ from sqlalchemy.orm import Session
 
 from ..errors import APIError
 from ..models import SystemSetting
+from .e6 import DEFAULT_DITHER, PALETTE_PROFILES, SUPPORTED_DITHERS
 
 GiB = 1024 ** 3
 MiB = 1024 ** 2
 
 SLEEP_POLL_OPTIONS = [0, 15, 30, 60, 120, 240, 360]
-DITHERS = {"floyd_steinberg", "atkinson"}
+DITHERS = set(SUPPORTED_DITHERS)
+PALETTES = set(PALETTE_PROFILES.keys())
 ORIENTATIONS = {0, 90, 180, 270}
 BUTTON_ACTIONS = {
     "next", "previous", "play_voice", "sync_now", "show_battery",
@@ -167,8 +169,9 @@ def default_device_settings(db: Session) -> dict:
             "template_params": {},
             "orientation_deg": 0,
             "palette_id": "e6_default",
-            "dither": "floyd_steinberg",
+            "dither": DEFAULT_DITHER,
             "dither_params": {"strength": 1.0},
+            "auto_enhance": False,
             "brightness": 0, "contrast": 0, "saturation": 0, "sharpness": 0,
             "widgets": {
                 "date": {"enabled": True, "show_weekday": True},
@@ -238,11 +241,13 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
     if display.get("template") not in TEMPLATE_MAP:
         raise _invalid("unknown template", template=display.get("template"), available=list(TEMPLATE_MAP))
     if display.get("dither") not in DITHERS:
-        raise _invalid("dither must be floyd_steinberg or atkinson")
+        raise _invalid(f"dither must be one of {', '.join(SUPPORTED_DITHERS)}")
     if display.get("orientation_deg") not in ORIENTATIONS:
         raise _invalid("orientation_deg must be 0, 90, 180 or 270")
-    if display.get("palette_id") != "e6_default":
-        raise _invalid("palette_id must be e6_default")
+    if display.get("palette_id") not in PALETTES:
+        raise _invalid(f"palette_id must be one of {', '.join(PALETTE_PROFILES)}")
+    if "auto_enhance" in display and not isinstance(display.get("auto_enhance"), bool):
+        raise _invalid("display.auto_enhance must be boolean")
     for key in ("brightness", "contrast", "saturation", "sharpness"):
         val = display.get(key, 0)
         if not isinstance(val, (int, float)) or isinstance(val, bool) or not (-100 <= val <= 100):
@@ -339,6 +344,40 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
             linked = db.scalar(select(DeviceAlbum).where(DeviceAlbum.device_id == device_id, DeviceAlbum.album_id == src["album_id"]))
             if album is None or linked is None:
                 raise _invalid("playback source album is not linked to this device", album_id=src.get("album_id"))
+    scenes = playback.get("scenes", [])
+    if not isinstance(scenes, list) or len(scenes) > 16:
+        raise _invalid("playback.scenes must be a list of at most 16 entries")
+    cleaned_scenes = []
+    for idx, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            raise _invalid("playback.scenes entries must be objects")
+        start = str(sc.get("start") or "")
+        end = str(sc.get("end") or "")
+        if not _validate_hhmm(start) or not _validate_hhmm(end):
+            raise _invalid(f"playback.scenes[{idx}] start/end must be HH:MM")
+        if start == end:
+            raise _invalid(f"playback.scenes[{idx}] start and end cannot be equal")
+        tpl = sc.get("template") or ""
+        if tpl and tpl not in TEMPLATE_MAP:
+            raise _invalid(f"playback.scenes[{idx}].template is unknown", template=tpl)
+        pal = sc.get("palette_id") or ""
+        if pal and pal not in PALETTES:
+            raise _invalid(f"playback.scenes[{idx}].palette_id is unknown", palette_id=pal)
+        days = sc.get("days", [0, 1, 2, 3, 4, 5, 6])
+        if not isinstance(days, list) or any(not isinstance(d, int) or isinstance(d, bool) or not (0 <= d <= 6) for d in days):
+            raise _invalid(f"playback.scenes[{idx}].days must contain integers 0..6")
+        cleaned_scenes.append({
+            "id": str(sc.get("id") or f"scene_{idx + 1}")[:36],
+            "name": str(sc.get("name") or f"场景 {idx + 1}").strip()[:40],
+            "enabled": bool(sc.get("enabled", True)),
+            "days": sorted(set(days)) if days else [0, 1, 2, 3, 4, 5, 6],
+            "start": start,
+            "end": end,
+            "template": tpl or None,
+            "album_id": str(sc.get("album_id"))[:36] if sc.get("album_id") else None,
+            "palette_id": pal or None,
+        })
+    playback["scenes"] = cleaned_scenes
     content_ids = (merged.get("content") or {}).get("source_ids", [])
     if not isinstance(content_ids, list):
         raise _invalid("content.source_ids must be a list")

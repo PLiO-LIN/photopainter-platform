@@ -146,17 +146,30 @@ export interface TemplateParamProperty {
   label?: string
 }
 
+export interface TemplateSlotDef {
+  key: string
+  label: string
+  placeholder: string
+  multiline?: boolean
+  max_length?: number
+  default_source?: string
+}
+
 export interface TemplateDef {
   id: string
   name: string
+  subtitle_en?: string
   description: string
   category: string
   accent: string
+  layout_icon?: string
   params_schema: {
     type?: string
     properties?: Record<string, TemplateParamProperty>
   }
+  slots?: TemplateSlotDef[]
   supports_gallery: boolean
+  supports_no_photo?: boolean
 }
 
 export interface PaletteInfo {
@@ -173,6 +186,8 @@ export interface StudioPreset {
   edit: { brightness?: number; contrast?: number; saturation?: number; sharpness?: number; [key: string]: unknown }
   dither: string
   strength: number
+  palette_id?: string
+  auto_enhance?: boolean
 }
 
 export interface Frame {
@@ -196,20 +211,27 @@ export interface Frame {
 
 export interface StudioRenderResult {
   frame_id: string | null
-  asset_id: string
+  asset_id: string | null
   template: string
   template_params: Record<string, unknown>
   dither: string
   strength: number
+  palette_id?: string
+  auto_enhance?: boolean
   orientation_deg: number
   edit: Record<string, unknown>
   width: number
   height: number
+  preview_width?: number
+  preview_height?: number
   bpp: number
   format: string
   byte_size: number
   sha256: string
   preview_data_url: string
+  original_preview_data_url?: string | null
+  color_histogram?: Record<string, number>
+  resolved_texts?: Record<string, string>
   ctx_summary: Record<string, unknown>
   quota: QuotaState | null
   frame?: Frame
@@ -371,9 +393,22 @@ export interface DeviceDetail extends DeviceSummary {
   next_sync_options: { sleep_poll_minutes: number[] }
 }
 
+export interface PlaybackScene {
+  id?: string
+  name: string
+  enabled: boolean
+  days: number[]
+  start: string
+  end: string
+  template?: string | null
+  album_id?: string | null
+  palette_id?: string | null
+}
+
 export interface DeviceConfigOptions {
   templates: TemplateDef[]
   dithers: string[]
+  palettes?: PaletteInfo[]
   orientations: number[]
   sleep_poll_options: number[]
   button_actions: string[]
@@ -404,6 +439,7 @@ export interface DeviceSettings {
     palette_id: string
     dither: string
     dither_params: { strength: number }
+    auto_enhance?: boolean
     brightness: number
     contrast: number
     saturation: number
@@ -417,7 +453,7 @@ export interface DeviceSettings {
   }
   delivery: { sleep_poll_minutes: number; usb_realtime: boolean; airdrop_enabled: boolean; wake_for_reminders: boolean }
   dnd: { enabled: boolean; start: string; end: string; allow_critical: boolean }
-  playback: { order: string; sources: Array<{ album_id: string; weight?: number }>; history_today_first: boolean; favorites_boost: number; no_repeat_last: number; scenes: unknown[] }
+  playback: { order: string; sources: Array<{ album_id: string; weight?: number }>; history_today_first: boolean; favorites_boost: number; no_repeat_last: number; scenes: PlaybackScene[] }
   content: { source_ids: string[] }
   buttons: Record<string, { short: string; double: string; long: string }>
   offline: { enabled: boolean; cache_count: number; fallback: string }
@@ -436,10 +472,13 @@ export interface ConfigRevision {
 
 export interface ConfigPreviewResult {
   preview_data_url: string
-  asset_id: string
+  asset_id: string | null
   template: string
   dither: string
+  palette_id?: string
   orientation_deg: number
+  preview_width?: number
+  preview_height?: number
   byte_size: number
   sha256: string
   settings_version_base: number | null

@@ -28,13 +28,13 @@ export function buttonClass(opts: { variant?: ButtonVariant; size?: ButtonSize; 
 }
 
 export const inputClass =
-  'w-full h-11 rounded-full bg-chip px-4 text-[15px] text-ink placeholder:text-quiet transition-shadow duration-200 outline-none focus:bg-surface focus:shadow-[0_0_0_2px_var(--color-link),0_6px_18px_-8px_rgba(11,87,208,0.35)] disabled:opacity-50'
+  'w-full h-11 rounded-full bg-chip px-4 text-[15px] text-ink placeholder:text-quiet transition-[background-color,box-shadow] duration-200 outline-none focus:bg-surface focus:shadow-[0_0_0_2px_rgba(157,210,255,0.9),0_8px_22px_-10px_rgba(23,42,58,0.18)] disabled:opacity-50'
 
 export const textareaClass =
-  'w-full rounded-[22px] bg-chip px-4 py-3 text-[15px] leading-6 text-ink placeholder:text-quiet transition-shadow duration-200 outline-none focus:bg-surface focus:shadow-[0_0_0_2px_var(--color-link),0_6px_18px_-8px_rgba(11,87,208,0.35)] resize-y disabled:opacity-50'
+  'w-full rounded-[22px] bg-chip px-4 py-3 text-[15px] leading-6 text-ink placeholder:text-quiet transition-[background-color,box-shadow] duration-200 outline-none focus:bg-surface focus:shadow-[0_0_0_2px_rgba(157,210,255,0.9),0_8px_22px_-10px_rgba(23,42,58,0.18)] resize-none disabled:opacity-50'
 
 export const selectClass =
-  'w-full h-11 appearance-none rounded-full bg-chip pl-4 pr-10 text-[15px] text-ink outline-none cursor-pointer transition-shadow duration-200 focus:bg-surface focus:shadow-[0_0_0_2px_var(--color-link),0_6px_18px_-8px_rgba(11,87,208,0.35)] disabled:opacity-50'
+  'w-full h-11 appearance-none rounded-full bg-chip pl-4 pr-10 text-[15px] text-ink outline-none cursor-pointer transition-[background-color,box-shadow] duration-200 focus:bg-surface focus:shadow-[0_0_0_2px_rgba(157,210,255,0.9),0_8px_22px_-10px_rgba(23,42,58,0.18)] disabled:opacity-50'
 
 export const cardClass = 'rounded-card bg-surface shadow-soft'
 export const cardLargeClass = 'rounded-card-lg bg-surface shadow-soft'

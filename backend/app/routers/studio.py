@@ -12,13 +12,20 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import Actor, client_ip, get_current_actor, iso
 from ..errors import APIError, not_found
-from ..models import Device, DeviceConfig, Frame, MediaAsset, SpecialDate, StorageObject, utcnow
-from ..services import quota as quota_service
+from ..models import (
+    Device, DeviceConfig, DevicePlayHistory, DeviceState, DisplayPlan, Frame, MediaAsset,
+    SpecialDate, StorageObject, utcnow,
+)
+from ..services import intelligence, quota as quota_service
 from ..services import render as render_service
-from ..services.e6 import FRAME_LEN, preview_png_from_frame
+from ..services.e6 import (
+    FRAME_LEN, decode_e6, palette_profiles_public, preview_png_from_codes,
+)
 from ..services.settings import default_device_settings, get_setting
-from ..services.storage import StagedFile, read_object, store_files
-from ..services.templates import template_list
+from ..services.storage import (
+    StagedFile, delete_and_release_objects, object_delete_files, read_object, store_files,
+)
+from ..services.templates import TEMPLATE_MAP, template_list
 from ..services.weather import get_weather
 from .media import get_owned_asset
 
@@ -76,48 +83,50 @@ def templates(actor: Actor = Depends(get_current_actor)):
 def palettes(actor: Actor = Depends(get_current_actor)):
     return {
         "default": "e6_default",
-        "items": [{
-            "id": "e6_default", "name": "Spectra 6 · 六色彩墨", "codes": 6,
-            "colors": render_service.palette_info(),
-            "note": "线缆色号为硬件 nibble 0/1/2/3/5/6；预览使用反射率校准色。",
-        }],
+        "items": palette_profiles_public(),
     }
 
 
 @router.get("/studio/presets")
 def studio_presets(actor: Actor = Depends(get_current_actor)):
     return {"items": [
-        {"id": "original", "name": "原片", "edit": {}, "dither": "floyd_steinberg", "strength": 1.0},
-        {"id": "warm", "name": "暖阳", "edit": {"brightness": 6, "contrast": 4, "saturation": 14, "sharpness": 6}, "dither": "floyd_steinberg", "strength": 1.0},
-        {"id": "film", "name": "胶片", "edit": {"contrast": 12, "saturation": -6, "sharpness": 8}, "dither": "atkinson", "strength": 1.0},
-        {"id": "vivid", "name": "鲜明", "edit": {"contrast": 10, "saturation": 18, "sharpness": 10}, "dither": "floyd_steinberg", "strength": 1.1},
-        {"id": "soft", "name": "柔和", "edit": {"brightness": 5, "contrast": -6, "saturation": -4, "sharpness": -8}, "dither": "atkinson", "strength": 0.85},
+        {"id": "gallery", "name": "画廊标准", "edit": {"contrast": 4, "sharpness": 6}, "dither": "stucki", "strength": 1.0, "palette_id": "e6_default", "auto_enhance": True},
+        {"id": "original", "name": "原片直出", "edit": {}, "dither": "stucki", "strength": 1.0, "palette_id": "e6_default", "auto_enhance": False},
+        {"id": "film", "name": "清透胶片", "edit": {"contrast": 10, "saturation": -4, "sharpness": 8}, "dither": "atkinson", "strength": 1.0, "palette_id": "e6_paper", "auto_enhance": False},
+        {"id": "vivid", "name": "鲜明展厅", "edit": {"contrast": 8, "saturation": 14, "sharpness": 10}, "dither": "stucki", "strength": 1.05, "palette_id": "e6_vivid", "auto_enhance": True},
+        {"id": "warm", "name": "暖光纸感", "edit": {"brightness": 5, "contrast": 4, "saturation": 10, "sharpness": 6}, "dither": "burkes", "strength": 1.0, "palette_id": "e6_paper", "auto_enhance": False},
+        {"id": "fast_art", "name": "蓝噪版画", "edit": {"contrast": 6, "saturation": 8}, "dither": "blue_noise", "strength": 0.95, "palette_id": "e6_default", "auto_enhance": True},
     ]}
 
 
 class RenderIn(BaseModel):
-    asset_id: str
+    asset_id: str | None = None
     template: str | None = None
     template_params: dict | None = None
     edit: dict | None = None
     dither: str | None = None
     strength: float | None = Field(default=None, ge=0.0, le=2.0)
+    palette_id: str | None = None
+    auto_enhance: bool | None = None
     orientation_deg: int | None = None
     extra_asset_ids: list[str] = Field(default_factory=list, max_length=3)
     save: bool = True
+    include_original: bool = True
+    save_caption_to_asset: bool = False
     device_id: str | None = None
 
 
-def persist_frame(db: Session, *, asset: MediaAsset, owner_user_id: str, result: dict, device_id: str | None = None) -> Frame:
+def persist_frame(db: Session, *, asset: MediaAsset | None, owner_user_id: str, result: dict, device_id: str | None = None) -> Frame:
     from ..models import uid
     frame_id = uid()
+    media_id = asset.id if asset is not None else None
     objs = store_files(
         db, owner_user_id=owner_user_id,
-        files=[StagedFile("frame", "application/octet-stream", result["frame_bytes"], media_id=asset.id, ref_type="frame", ref_id=frame_id, object_key_suffix="e6r1")],
+        files=[StagedFile("frame", "application/octet-stream", result["frame_bytes"], media_id=media_id, ref_type="frame", ref_id=frame_id, object_key_suffix="e6r1")],
         reason="render", ref_type="frame", ref_id=frame_id,
     )
     frame = Frame(
-        id=frame_id, media_id=asset.id, owner_user_id=owner_user_id, object_id=objs[0].id,
+        id=frame_id, media_id=media_id, owner_user_id=owner_user_id, object_id=objs[0].id,
         template=result["template"], orientation_deg=int(result.get("orientation_deg", 0)),
         dither=result["dither"], sha256=objs[0].sha256, byte_size=FRAME_LEN,
         width=800, height=480, edit=result.get("edit") or {}, template_params=result.get("template_params") or {},
@@ -141,61 +150,127 @@ def frame_public(frame: Frame) -> dict:
 
 @router.post("/studio/render")
 def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    asset = get_owned_asset(db, actor, payload.asset_id, allow_trashed=False)
-    if asset.media_type != "image":
+    asset = get_owned_asset(db, actor, payload.asset_id, allow_trashed=False) if payload.asset_id else None
+    if asset is not None and asset.media_type != "image":
         raise APIError(422, "NOT_AN_IMAGE", "Only images can be rendered on the photo frame")
     template = payload.template
     config = None
+    device_state = None
     orientation = payload.orientation_deg
+    palette_id = payload.palette_id
+    auto_enhance = payload.auto_enhance
     params = dict(payload.template_params or {})
     if payload.device_id:
         from ..deps import require_device_role
         device, role = require_device_role(db, actor.user, payload.device_id, "viewer")
         cfg = db.get(DeviceConfig, device.id)
+        device_state = db.get(DeviceState, device.id)
         if cfg is not None:
-            config = {"display": cfg.settings.get("display", {}), "refresh": cfg.settings.get("refresh", {})}
-            orientation = payload.orientation_deg if payload.orientation_deg is not None else cfg.settings.get("display", {}).get("orientation_deg", 0)
-            # If no explicit template was selected by the client, inherit the device's configured template.
+            disp = cfg.settings.get("display", {})
+            config = {"display": disp, "refresh": cfg.settings.get("refresh", {})}
+            orientation = payload.orientation_deg if payload.orientation_deg is not None else disp.get("orientation_deg", 0)
             if template is None:
-                template = cfg.settings.get("display", {}).get("template")
+                template = disp.get("template")
             if payload.dither is None:
-                payload.dither = cfg.settings.get("display", {}).get("dither")
+                payload.dither = disp.get("dither")
             if payload.strength is None:
-                dparams = cfg.settings.get("display", {}).get("dither_params") or {}
+                dparams = disp.get("dither_params") or {}
                 payload.strength = dparams.get("strength", 1.0)
-            cfg_params = cfg.settings.get("display", {}).get("template_params") or {}
+            if palette_id is None:
+                palette_id = disp.get("palette_id")
+            if auto_enhance is None:
+                auto_enhance = disp.get("auto_enhance")
+            cfg_params = disp.get("template_params") or {}
             if payload.template_params is None:
                 params.update(cfg_params)
-    template = template or "museum_v1"
+    template = template or ("note_card_v1" if asset is None else "museum_v1")
     extra_assets: list[MediaAsset] = []
     for eid in payload.extra_asset_ids[:3]:
-        if eid == asset.id:
+        if asset is not None and eid == asset.id:
             continue
         extra_assets.append(get_owned_asset(db, actor, eid, allow_trashed=False))
     result = render_service.render_composition(
         db, asset=asset, owner_user_id=actor.user.id, config=config, template=template,
         template_params=params or None, edit=payload.edit, dither=payload.dither,
-        strength=payload.strength, orientation_deg=orientation, extra_assets=extra_assets,
+        strength=payload.strength, palette_id=palette_id, auto_enhance=auto_enhance,
+        orientation_deg=orientation, extra_assets=extra_assets,
+        include_original=payload.include_original, device_state=device_state,
+        author=actor.user.display_name or None,
     )
+    if payload.save_caption_to_asset and asset is not None and isinstance(params.get("texts"), dict):
+        texts = params["texts"]
+        new_title = next((str(texts[k]).strip() for k in ("title", "headline", "motto", "event_title", "photo_caption") if k in texts and str(texts[k]).strip()), None)
+        new_story = next((str(texts[k]).strip() for k in ("story", "message", "body", "subnote", "caption", "subtitle") if k in texts and texts[k] is not None), None)
+        if new_title:
+            asset.title = new_title[:120]
+        if new_story is not None:
+            asset.story_text = new_story[:1000]
     frame = persist_frame(db, asset=asset, owner_user_id=actor.user.id, result=result, device_id=payload.device_id) if payload.save else None
     audit(db, action="studio.render", resource_type="frame", resource_id=frame.id if frame else None, user_id=actor.user.id,
-          details={"asset_id": asset.id, "template": template, "dither": result["dither"], "saved": bool(frame)}, ip=client_ip(request))
+          details={"asset_id": asset.id if asset else None, "template": template, "dither": result["dither"], "palette_id": result["palette_id"], "saved": bool(frame)}, ip=client_ip(request))
     db.commit()
     out = {
         "frame_id": frame.id if frame else None,
-        "asset_id": asset.id,
+        "asset_id": asset.id if asset else None,
         "template": result["template"], "template_params": result["template_params"],
         "dither": result["dither"], "strength": result["strength"],
+        "palette_id": result["palette_id"], "auto_enhance": result["auto_enhance"],
         "orientation_deg": result["orientation_deg"], "edit": result["edit"],
-        "width": 800, "height": 480, "bpp": 4, "format": "E6R1", "byte_size": len(result["frame_bytes"]),
+        "width": 800, "height": 480,
+        "preview_width": result["preview_width"], "preview_height": result["preview_height"],
+        "bpp": 4, "format": "E6R1", "byte_size": len(result["frame_bytes"]),
         "sha256": frame.sha256 if frame else __import__("hashlib").sha256(result["frame_bytes"]).hexdigest(),
         "preview_data_url": render_service.data_url(result["preview_png"]),
+        "original_preview_data_url": render_service.data_url(result["original_png"]) if result.get("original_png") else None,
+        "color_histogram": result["color_histogram"],
+        "resolved_texts": result["resolved_texts"],
         "ctx_summary": result["ctx_summary"],
         "quota": quota_service.quota_state(db, actor.user) if frame else None,
     }
     if frame is not None:
         out["frame"] = frame_public(frame)
     return out
+
+
+class AiCaptionIn(BaseModel):
+    asset_id: str | None = None
+    template: str = "museum_v1"
+    current_title: str = ""
+    current_story: str = ""
+    location: str = ""
+
+
+@router.post("/studio/ai-caption")
+def studio_ai_caption(payload: AiCaptionIn, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    """Generate concise gallery caption / seal text via configured LLM provider (honest 503 if unconfigured)."""
+    import json as _json
+    asset = get_owned_asset(db, actor, payload.asset_id, allow_trashed=False) if payload.asset_id else None
+    tpl = TEMPLATE_MAP.get(payload.template)
+    tpl_name = tpl.name if tpl else payload.template
+    title = payload.current_title.strip() or (asset.title if asset else "")
+    story = payload.current_story.strip() or (asset.story_text if asset else "")
+    loc = payload.location.strip() or (asset.location_name if asset else "")
+    tags = ", ".join(asset.tags[:6]) if asset and asset.tags else ""
+    prompt = (
+        f"你是一位擅长美术馆策展与纸质出版物文案的编辑。请为电子墨水屏相框模板「{tpl_name}」撰写精炼、克制、有质感的中文展签文字。\n"
+        f"参考信息：原题「{title or '未命名'}」，原注「{story or '无'}」，地点「{loc or '未标注'}」，标签「{tags or '无'}」。\n"
+        "请只输出严格 JSON，包含键：title（4-14字标题）、subtitle（12-36字短注）、seal_text（2-4字雅致印章短语，如「岁时」「清欢」）。不要输出其他任何说明。"
+    )
+    reply = intelligence.chat_completion(db, [{"role": "user", "content": prompt}], timeout=25.0)
+    raw = (reply.get("content") or "").strip()
+    if "```" in raw:
+        raw = raw.split("```", 2)[1].lstrip("json").strip()
+    try:
+        parsed = _json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("not dict")
+    except Exception:
+        parsed = {"title": title or "此刻留影", "subtitle": raw[:80], "seal_text": "留影"}
+    return {
+        "title": str(parsed.get("title") or "")[:40],
+        "subtitle": str(parsed.get("subtitle") or "")[:120],
+        "seal_text": str(parsed.get("seal_text") or "")[:6],
+    }
 
 
 def _owned_frame(db: Session, actor: Actor, frame_id: str) -> Frame:
@@ -218,12 +293,43 @@ def get_frame(frame_id: str, actor: Actor = Depends(get_current_actor), db: Sess
 
 @router.get("/frames/{frame_id}/preview.png")
 def frame_preview(frame_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    import numpy as np
     frame = _owned_frame(db, actor, frame_id)
     obj = db.get(StorageObject, frame.object_id)
     if obj is None or obj.state != "active":
         raise APIError(410, "FRAME_GONE", "Frame object is gone")
-    png = preview_png_from_frame(read_object(db, obj))
+    codes = decode_e6(read_object(db, obj)).codes
+    deg = int(frame.orientation_deg or 0)
+    if deg == 90:
+        codes = np.rot90(codes, k=3)
+    elif deg == 180:
+        codes = np.rot90(codes, k=2)
+    elif deg == 270:
+        codes = np.rot90(codes, k=1)
+    pal_id = (frame.edit or {}).get("palette_id") or "e6_default"
+    png = preview_png_from_codes(codes, palette_id=pal_id)
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+
+
+@router.delete("/frames/{frame_id}")
+def delete_frame(frame_id: str, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    frame = _owned_frame(db, actor, frame_id)
+    for st in db.scalars(select(DeviceState).where(DeviceState.current_frame_id == frame.id)):
+        st.current_frame_id = None
+    for plan in db.scalars(select(DisplayPlan).where(DisplayPlan.frame_id == frame.id)):
+        if plan.status in ("planned", "delivered"):
+            plan.status = "cancelled"
+        plan.frame_id = None
+    for hist in db.scalars(select(DevicePlayHistory).where(DevicePlayHistory.frame_id == frame.id)):
+        hist.frame_id = None
+    obj = db.get(StorageObject, frame.object_id) if frame.object_id else None
+    changed = delete_and_release_objects(db, [obj], reason="frame_delete") if obj is not None else []
+    db.delete(frame)
+    audit(db, action="studio.frame_delete", resource_type="frame", resource_id=frame_id, user_id=actor.user.id, ip=client_ip(request))
+    db.commit()
+    if changed:
+        object_delete_files(db, changed)
+    return {"ok": True, "frame_id": frame_id, "quota": quota_service.quota_state(db, actor.user)}
 
 
 @router.get("/frames/{frame_id}/frame.bin")

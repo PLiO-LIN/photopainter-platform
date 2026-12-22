@@ -281,7 +281,7 @@ export function AdminUsers() {
                 </thead>
                 <tbody>
                   {users.map((u) => (
-                    <tr key={u.id} className={cx('border-t border-[#eeeae5] align-middle', u.status !== 'active' && 'opacity-70')}>
+                    <tr key={u.id} className={cx('align-middle odd:bg-surface/70', u.status !== 'active' && 'opacity-70')}>
                       <td className="px-4 py-3">
                         <p className="flex items-center gap-1.5 font-medium text-ink">
                           {u.display_name}

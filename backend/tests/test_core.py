@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from app.services import e6, templates
+from app.services import device_sync, e6, templates
 from app.services.ota import b64url_decode, b64url_encode, compare_versions, is_downgrade, validate_firmware_binary
 from app.services.schedule import in_dnd
 from app.services import mcp_tools
@@ -38,7 +38,7 @@ def _sample_image() -> Image.Image:
     return img
 
 
-@pytest.mark.parametrize("dither", ["floyd_steinberg", "atkinson"])
+@pytest.mark.parametrize("dither", list(e6.SUPPORTED_DITHERS))
 def test_e6_encode_decode_roundtrip(dither):
     frame = e6.encode_e6(_sample_image(), dither=dither)
     assert len(frame) == e6.FRAME_LEN == 192032
@@ -46,13 +46,39 @@ def test_e6_encode_decode_roundtrip(dither):
     decoded = e6.decode_e6(frame)
     assert decoded.header["width"] == 800 and decoded.header["height"] == 480
     assert set(np.unique(decoded.codes).tolist()) <= set(e6.ALLOWED_CODES)
-    # Calibrated quadrants choose the expected six-colour codes.
-    assert int(decoded.codes[10, 10]) == 0
-    assert int(decoded.codes[10, 790]) == 2
-    assert int(decoded.codes[470, 10]) == 3
-    assert int(decoded.codes[470, 790]) == 5
+    # Calibrated quadrants overwhelmingly choose the expected six-colour codes.
+    assert float((decoded.codes[10:220, 10:380] == 0).mean()) >= 0.90
+    assert float((decoded.codes[10:220, 420:790] == 2).mean()) >= 0.85
+    assert float((decoded.codes[260:470, 10:380] == 3).mean()) >= 0.85
+    assert float((decoded.codes[260:470, 420:790] == 5).mean()) >= 0.85
     png = e6.preview_png_from_frame(frame)
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_e6_white_margin_no_error_blowup():
+    """Regression guard: pure white margins must stay spotless and never wash out adjacent dark pixels."""
+    img = Image.new("RGB", (800, 480), (255, 255, 255))
+    ImageDraw.Draw(img).rectangle((100, 80, 300, 280), fill=(40, 40, 40))
+    for algo in ("stucki", "floyd_steinberg", "atkinson", "burkes"):
+        codes = e6.quantize(img, dither=algo)
+        # Top white margin must be 100% pure white (code 1)
+        assert bool((codes[:70, :] == 1).all()), f"{algo} polluted white margin"
+        # Top 20 rows of dark block must remain overwhelmingly black (code 0)
+        top_dark = codes[80:100, 100:300]
+        black_ratio = float((top_dark == 0).mean())
+        assert black_ratio >= 0.70, f"{algo} suffered dark-edge washout: {black_ratio:.2f}"
+
+
+def test_e6_portrait_hardware_rotation_dimensions():
+    portrait = np.full((800, 480), 1, dtype=np.uint8)
+    portrait[0, 0] = 3  # red top-left marker
+    for deg in (90, 270):
+        hw = e6.rotate_codes_for_hardware(portrait, deg)
+        assert hw.shape == (480, 800)
+        frame = e6.encode_codes(hw)
+        assert len(frame) == e6.FRAME_LEN
+    hw180 = e6.rotate_codes_for_hardware(np.full((480, 800), 1, dtype=np.uint8), 180)
+    assert hw180.shape == (480, 800)
 
 
 def test_e6_rejects_bad_inputs():
@@ -89,19 +115,23 @@ def _ctx():
     }
 
 
-def test_template_catalog_has_twelve_unique_entries():
+def test_template_catalog_has_fourteen_unique_entries_with_editable_slots():
     items = templates.template_list()
-    assert len(items) == 12
+    assert len(items) == 14
     ids = [x["id"] for x in items]
-    assert len(set(ids)) == 12
-    assert {"full_bleed_v1", "museum_v1", "calendar_v1", "grid_4_v1", "voice_badge_v1"} <= set(ids)
+    assert len(set(ids)) == 14
+    assert {"full_bleed_v1", "museum_v1", "calendar_v1", "grid_4_v1", "voice_badge_v1", "pure_canvas_v1", "note_card_v1"} <= set(ids)
     for x in items:
         assert x["name"] and x["description"] and x["category"]
         assert isinstance(x["supports_gallery"], bool)
+        assert isinstance(x["supports_no_photo"], bool)
+        assert isinstance(x["slots"], list) and len(x["slots"]) >= 1
+        for slot in x["slots"]:
+            assert slot["key"] and slot["label"]
 
 
 @pytest.mark.parametrize("tid", list(templates.TEMPLATE_MAP.keys()))
-def test_all_twelve_templates_render_800x480_rgb(tid):
+def test_all_fourteen_templates_render_landscape_and_portrait_codes(tid):
     img = Image.new("RGB", (960, 720), (214, 187, 150))
     d = ImageDraw.Draw(img)
     d.ellipse((150, 100, 600, 500), fill=(55, 100, 130))
@@ -109,6 +139,53 @@ def test_all_twelve_templates_render_800x480_rgb(tid):
     out = templates.render_template(tid, img, _ctx(), extras=extras)
     assert out.size == (800, 480) and out.mode == "RGB"
     assert len(out.tobytes()) == 800 * 480 * 3
+    # Layered portrait compose & quantize to valid hardware codes
+    comp_p = templates.compose_template(tid, img, _ctx(), params={"accent_color": "red", "font_style": "serif"}, extras=extras, size=(480, 800))
+    codes_p = templates.compose_to_codes(comp_p, dither="blue_noise")
+    assert codes_p.shape == (800, 480)
+    assert set(np.unique(codes_p).tolist()) <= set(e6.ALLOWED_CODES)
+
+
+def test_template_editable_text_slots_and_photoless_note_card():
+    img = Image.new("RGB", (600, 400), (120, 150, 170))
+    comp = templates.compose_template(
+        "museum_v1", img, _ctx(),
+        params={"texts": {"title": "自定义展签标题", "subtitle": "手写副标题内容", "meta_left": "京都 · 35MM"}},
+    )
+    assert comp.resolved_texts["title"] == "自定义展签标题"
+    assert comp.resolved_texts["subtitle"] == "手写副标题内容"
+    assert comp.resolved_texts["meta_left"] == "京都 · 35MM"
+    # Photo-less typographic note card renders cleanly with img=None
+    note_comp = templates.compose_template(
+        "note_card_v1", None, _ctx(),
+        params={"texts": {"eyebrow": "客厅留言", "title": "记得带伞", "body": "今晚有小雨，玄关放了折叠伞。", "author": "小林"}},
+    )
+    assert note_comp.resolved_texts["title"] == "记得带伞"
+    codes = templates.compose_to_codes(note_comp, dither="stucki")
+    assert codes.shape == (480, 800)
+    assert len(e6.encode_codes(codes)) == e6.FRAME_LEN
+
+
+def test_scene_time_window_matching():
+    cfg = {
+        "playback": {
+            "scenes": [
+                {"name": "晨间日报", "enabled": True, "days": [0, 1, 2, 3, 4], "start": "07:00", "end": "09:30", "template": "info_panel_v1"},
+                {"name": "夜间画廊", "enabled": True, "days": [0, 1, 2, 3, 4, 5, 6], "start": "21:00", "end": "02:00", "template": "museum_v1"},
+                {"name": "关闭场景", "enabled": False, "days": [0, 1, 2, 3, 4, 5, 6], "start": "00:00", "end": "23:59", "template": "minimal_v1"},
+            ]
+        }
+    }
+    tue_morning = datetime(2026, 12, 22, 8, 15, tzinfo=ZoneInfo("Asia/Shanghai"))
+    sat_morning = datetime(2026, 12, 26, 8, 15, tzinfo=ZoneInfo("Asia/Shanghai"))
+    late_night = datetime(2026, 12, 22, 23, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+    after_midnight = datetime(2026, 12, 23, 1, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
+    noon = datetime(2026, 12, 22, 12, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    assert device_sync._active_scene(cfg, tue_morning)["template"] == "info_panel_v1"
+    assert device_sync._active_scene(cfg, sat_morning) is None
+    assert device_sync._active_scene(cfg, late_night)["template"] == "museum_v1"
+    assert device_sync._active_scene(cfg, after_midnight)["template"] == "museum_v1"
+    assert device_sync._active_scene(cfg, noon) is None
 
 
 def test_unknown_template_rejected():

@@ -15,18 +15,22 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..errors import APIError
-from ..models import MediaAsset, SpecialDate, StorageObject
+from ..models import DeviceState, MediaAsset, SpecialDate, StorageObject
 from .e6 import (
     CALIBRATED_RGB,
+    DEFAULT_DITHER,
     FRAME_LEN,
+    PALETTE_PROFILES,
+    SUPPORTED_DITHERS,
+    color_histogram_from_codes,
     decode_e6,
     encode_codes,
     preview_png_from_codes,
-    quantize,
+    rotate_codes_for_hardware,
     rotate_rgb_for_orientation,
 )
 from .settings import get_setting
-from .templates import TEMPLATE_MAP, render_template
+from .templates import TEMPLATE_MAP, compose_template, compose_to_codes, compose_to_rgb
 from .weather import get_weather
 
 logger = logging.getLogger("photopainter.render")
@@ -72,7 +76,7 @@ def _clamp(v, lo, hi):
     return max(lo, min(hi, v))
 
 
-def apply_edits(image: Image.Image, edit: dict | None) -> Image.Image:
+def apply_edits(image: Image.Image, edit: dict | None, *, apply_orientation: bool = True) -> Image.Image:
     edit = edit or {}
     im = image.convert("RGB")
     crop = edit.get("crop")
@@ -106,7 +110,33 @@ def apply_edits(image: Image.Image, edit: dict | None) -> Image.Image:
     orientation = int(edit.get("orientation_deg", 0) or 0)
     if orientation and orientation not in (0, 90, 180, 270):
         raise APIError(422, "INVALID_EDIT", "orientation_deg must be 0/90/180/270")
-    return rotate_rgb_for_orientation(im, orientation)
+    return rotate_rgb_for_orientation(im, orientation) if apply_orientation else im
+
+
+def _format_exif(asset: MediaAsset | None) -> str:
+    if asset is None:
+        return ""
+    parts: list[str] = []
+    cam = (asset.camera_model or "").strip() or (asset.camera_make or "").strip()
+    if cam:
+        parts.append(cam[:24].upper())
+    exp = asset.exposure if isinstance(asset.exposure, dict) else {}
+    fl = exp.get("focal_length") or exp.get("FocalLength")
+    if fl:
+        s = str(fl).strip()
+        parts.append(s.upper() if "mm" in s.lower() else f"{s}MM")
+    ap = exp.get("f_number") or exp.get("aperture") or exp.get("FNumber")
+    if ap:
+        s = str(ap).strip()
+        parts.append(s.upper() if s.lower().startswith("f") else f"F/{s}")
+    sh = exp.get("exposure_time") or exp.get("shutter") or exp.get("ExposureTime")
+    if sh:
+        s = str(sh).strip()
+        parts.append(s.upper() if s.lower().endswith("s") else f"{s}S")
+    iso_v = exp.get("iso") or exp.get("ISO") or exp.get("ISOSpeedRatings")
+    if iso_v:
+        parts.append(f"ISO {iso_v}")
+    return " · ".join(parts[:4])
 
 
 def _nearest_special_date(db: Session, owner_user_id: str, local_today: date) -> dict | None:
@@ -160,13 +190,19 @@ def _nearest_special_date(db: Session, owner_user_id: str, local_today: date) ->
 
 def build_context(
     db: Session,
-    asset: MediaAsset,
+    asset: MediaAsset | None,
     *,
     owner_user_id: str,
     config: dict | None = None,
     now_utc: datetime | None = None,
     voice_text: str | None = None,
     fetch_weather: bool = True,
+    device_state: DeviceState | None = None,
+    message_override: str | None = None,
+    content_item: dict | None = None,
+    qr_url: str | None = None,
+    on_this_day_years: int | None = None,
+    author: str | None = None,
 ) -> dict:
     config = config or {}
     display = config.get("display") or {}
@@ -186,42 +222,81 @@ def build_context(
         wloc = loc if wcity == loc.get("name") else {}
         weather = get_weather(wcity, wloc.get("latitude"), wloc.get("longitude"), enabled=True)
     sd = _nearest_special_date(db, owner_user_id, today) if (widgets.get("anniversary") or {}).get("enabled", True) else None
-    title = (asset.title or "").strip() or (asset.location_name or "").strip()
-    if not title and asset.original_filename:
-        title = asset.original_filename.rsplit(".", 1)[0][:36]
+    title = ""
+    story = ""
+    location = ""
+    airdrop_badge = False
+    if asset is not None:
+        title = (asset.title or "").strip() or (asset.location_name or "").strip()
+        if not title and asset.original_filename:
+            title = asset.original_filename.rsplit(".", 1)[0][:36]
+        story = (asset.story_text or "").strip()[:500]
+        location = (asset.location_name or "").strip()[:80]
+        airdrop_badge = asset.source in ("airdrop", "webhook")
+    if message_override and message_override.strip():
+        msg = message_override.strip()[:500]
+        story = msg
+        if not title and asset is None:
+            title = ""
     caption_enabled = (widgets.get("caption") or {}).get("enabled", True)
+    battery_percent = device_state.battery_percent if device_state is not None else None
+    charging = device_state.charging if device_state is not None else None
+    battery_mode = (widgets.get("battery") or {}).get("mode", "low_only")
     battery = None
+    if battery_percent is not None:
+        if battery_mode == "always" or (battery_mode == "low_only" and battery_percent <= 20):
+            battery = max(0.0, min(1.0, battery_percent / 100.0))
+    indoor = None
+    indoor_enabled = (widgets.get("indoor") or {}).get("enabled", True) if "indoor" in widgets else True
+    if indoor_enabled and device_state is not None and (device_state.temperature_c is not None or device_state.humidity_rh is not None):
+        indoor = {"temperature_c": device_state.temperature_c, "humidity_rh": device_state.humidity_rh}
+    if on_this_day_years and on_this_day_years > 0:
+        tag = f"{on_this_day_years} 年前的今天"
+        if not story:
+            story = tag
+        elif tag not in story:
+            story = f"{tag} · {story}"
     return {
         "now": now,
         "date_label": f"{now.month}月{now.day}日",
         "date_short": now.strftime("%Y.%m.%d"),
         "weekday": WEEKDAYS[now.weekday()],
-        "lunar": lunar_label(today),
+        "lunar": lunar_label(today) if (widgets.get("lunar") or {}).get("enabled", True) else "",
         "time_label": now.strftime("%H:%M"),
         "weather": weather,
         "weather_city": ((widgets.get("weather") or {}).get("city") or (get_setting(db, "default_weather_location") or {}).get("name") or "深圳"),
+        "indoor": indoor,
         "special_date": sd,
         "title": title[:120],
-        "story": (asset.story_text or "").strip()[:500],
-        "location": (asset.location_name or "").strip()[:80],
+        "story": story[:500],
+        "message": (message_override or "").strip()[:500],
+        "message_override": (message_override or "").strip()[:500],
+        "location": location,
+        "exif": _format_exif(asset),
+        "exif_summary": _format_exif(asset),
+        "content_item": content_item,
+        "qr_url": (qr_url or "").strip()[:300] or None,
+        "author": (author or "").strip()[:48],
+        "on_this_day_years": on_this_day_years,
         "show_caption": bool(caption_enabled),
         "voice_text": voice_text,
-        "airdrop_badge": (asset.source == "airdrop" or asset.source == "webhook"),
+        "airdrop_badge": airdrop_badge,
         "widgets": widgets,
         "battery": battery,
+        "battery_percent": battery_percent if battery is not None else None,
+        "charging": charging,
     }
 
 
 def context_from_db(db: Session, owner_user_id: str, config: dict, now_utc: datetime | None = None) -> dict:
     """Lightweight context for non-photo templates."""
-    dummy = MediaAsset(owner_user_id=owner_user_id, original_object_id="", original_filename="", mime_original="image/jpeg", original_bytes=0, sha256_original="", title="", story_text="")
-    return build_context(db, dummy, owner_user_id=owner_user_id, config=config, now_utc=now_utc, fetch_weather=False)
+    return build_context(db, None, owner_user_id=owner_user_id, config=config, now_utc=now_utc, fetch_weather=False)
 
 
 def render_composition(
     db: Session,
     *,
-    asset: MediaAsset,
+    asset: MediaAsset | None,
     owner_user_id: str,
     config: dict | None = None,
     template: str | None = None,
@@ -229,23 +304,39 @@ def render_composition(
     edit: dict | None = None,
     dither: str | None = None,
     strength: float | None = None,
+    palette_id: str | None = None,
+    auto_enhance: bool | None = None,
     orientation_deg: int | None = None,
     extra_assets: list[MediaAsset] | None = None,
     now_utc: datetime | None = None,
     fetch_weather: bool = True,
+    include_original: bool = False,
+    device_state: DeviceState | None = None,
+    message_override: str | None = None,
+    content_item: dict | None = None,
+    qr_url: str | None = None,
+    on_this_day_years: int | None = None,
+    author: str | None = None,
 ) -> dict:
-    """Returns frame_bytes, preview_png, and metadata. Does not persist anything."""
+    """Returns frame_bytes, preview_png, optional original_png, and metadata. Does not persist anything."""
     config = config or {}
     display = config.get("display") or {}
     tpl_id = template or display.get("template") or "museum_v1"
     if tpl_id not in TEMPLATE_MAP:
         raise APIError(422, "UNKNOWN_TEMPLATE", f"Unknown template: {tpl_id}")
+    tpl_def = TEMPLATE_MAP[tpl_id]
+    if asset is None and not tpl_def.supports_no_photo:
+        raise APIError(422, "ASSET_REQUIRED", "当前模板需要选择一张照片，或切换为「今日便签」纯文字模板")
     tpl_params = dict(display.get("template_params") or {})
     if template_params:
         tpl_params.update(template_params)
-    dither_algo = dither or display.get("dither") or "floyd_steinberg"
-    if dither_algo not in ("floyd_steinberg", "atkinson"):
-        raise APIError(422, "INVALID_DITHER", "dither must be floyd_steinberg or atkinson")
+    dither_algo = dither or display.get("dither") or DEFAULT_DITHER
+    if dither_algo not in SUPPORTED_DITHERS:
+        raise APIError(422, "INVALID_DITHER", f"dither must be one of {', '.join(SUPPORTED_DITHERS)}")
+    pal_id = palette_id or display.get("palette_id") or "e6_default"
+    if pal_id not in PALETTE_PROFILES:
+        raise APIError(422, "INVALID_PALETTE", f"palette_id must be one of {', '.join(PALETTE_PROFILES)}")
+    auto_enh = bool(auto_enhance if auto_enhance is not None else display.get("auto_enhance", False))
     dparams = display.get("dither_params") or {}
     str_value = float(strength if strength is not None else dparams.get("strength", 1.0))
     # Build edit recipe from explicit edit, then config display effect fields and orientation.
@@ -255,37 +346,64 @@ def render_composition(
             recipe[key] = display.get(key, 0)
     if "orientation_deg" not in recipe:
         recipe["orientation_deg"] = orientation_deg if orientation_deg is not None else display.get("orientation_deg", 0)
-    source = load_asset_image(db, asset)
-    edited = apply_edits(source, recipe)
+    orient = int(recipe.get("orientation_deg", 0) or 0)
+    if orient not in (0, 90, 180, 270):
+        raise APIError(422, "INVALID_EDIT", "orientation_deg must be 0/90/180/270")
+    canvas_size = (480, 800) if orient in (90, 270) else (800, 480)
+
+    edited = apply_edits(load_asset_image(db, asset), recipe, apply_orientation=False) if asset is not None else None
     extras_imgs: list[Image.Image] = []
     for ex in extra_assets or []:
         try:
-            extras_imgs.append(apply_edits(load_asset_image(db, ex), {"orientation_deg": recipe.get("orientation_deg", 0)}))
+            extras_imgs.append(apply_edits(load_asset_image(db, ex), {}, apply_orientation=False))
         except Exception:
             continue
     voice_text = None
-    from ..models import VoiceClip
-    vc = db.scalar(select(VoiceClip).where(VoiceClip.asset_id == asset.id, VoiceClip.status == "ready", VoiceClip.deleted_at.is_(None)).order_by(VoiceClip.created_at.desc()))
-    if vc is not None:
-        voice_text = vc.text or vc.title or "留声照片"
-    ctx = build_context(db, asset, owner_user_id=owner_user_id, config=config, now_utc=now_utc, voice_text=voice_text, fetch_weather=fetch_weather)
-    rgb = render_template(tpl_id, edited, ctx, tpl_params, extras_imgs)
-    codes = quantize(np.asarray(rgb), dither_algo, str_value)
-    frame = encode_codes(codes)
+    if asset is not None:
+        from ..models import VoiceClip
+        vc = db.scalar(select(VoiceClip).where(VoiceClip.asset_id == asset.id, VoiceClip.status == "ready", VoiceClip.deleted_at.is_(None)).order_by(VoiceClip.created_at.desc()))
+        if vc is not None:
+            voice_text = vc.text or vc.title or "留声照片"
+    ctx = build_context(
+        db, asset, owner_user_id=owner_user_id, config=config, now_utc=now_utc,
+        voice_text=voice_text, fetch_weather=fetch_weather, device_state=device_state,
+        message_override=message_override, content_item=content_item, qr_url=qr_url,
+        on_this_day_years=on_this_day_years, author=author,
+    )
+    comp = compose_template(tpl_id, edited, ctx, tpl_params, extras_imgs, size=canvas_size)
+    upright_codes = compose_to_codes(comp, dither=dither_algo, strength=str_value, palette_id=pal_id, auto_enhance=auto_enh)
+    hw_codes = rotate_codes_for_hardware(upright_codes, orient)
+    frame = encode_codes(hw_codes)
     assert len(frame) == FRAME_LEN
-    preview = preview_png_from_codes(codes)
+    preview = preview_png_from_codes(upright_codes, palette_id=pal_id)
+    original_png = None
+    if include_original:
+        orig_buf = io.BytesIO()
+        compose_to_rgb(comp, palette_id=pal_id).save(orig_buf, format="PNG", optimize=False)
+        original_png = orig_buf.getvalue()
+    edit_out = {k: recipe.get(k) for k in ("crop", "rotate", "flip_h", "flip_v", "brightness", "contrast", "saturation", "sharpness", "orientation_deg") if k in recipe}
+    edit_out["palette_id"] = pal_id
+    edit_out["auto_enhance"] = auto_enh
     return {
         "frame_bytes": frame,
         "preview_png": preview,
+        "original_png": original_png,
         "template": tpl_id,
         "template_params": tpl_params,
         "dither": dither_algo,
         "strength": str_value,
-        "orientation_deg": int(recipe.get("orientation_deg", 0)),
-        "edit": {k: recipe.get(k) for k in ("crop", "rotate", "flip_h", "flip_v", "brightness", "contrast", "saturation", "sharpness", "orientation_deg") if k in recipe},
+        "palette_id": pal_id,
+        "auto_enhance": auto_enh,
+        "orientation_deg": orient,
+        "preview_width": canvas_size[0],
+        "preview_height": canvas_size[1],
+        "color_histogram": color_histogram_from_codes(hw_codes),
+        "resolved_texts": comp.resolved_texts,
+        "edit": edit_out,
         "ctx_summary": {
             "date": ctx["date_short"], "weekday": ctx["weekday"], "lunar": ctx["lunar"],
             "weather_available": ctx["weather"] is not None, "special_date": ctx["special_date"],
+            "indoor_available": ctx["indoor"] is not None,
         },
         "frame": decode_e6(frame),
     }

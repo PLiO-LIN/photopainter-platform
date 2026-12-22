@@ -28,7 +28,7 @@ from ..models import (
 from ..ratelimit import clear as rl_clear, hit as rl_hit, enforce as rl_enforce
 from ..security import hash_password, hash_token, new_token, sha256_hex
 from ..services import device_sync, render as render_service
-from ..services.e6 import FRAME_LEN
+from ..services.e6 import FRAME_LEN, SUPPORTED_DITHERS, palette_profiles_public
 from ..services.media import AUDIO_EXTS
 from ..services.schedule import compute_next_sync
 from ..services.settings import (
@@ -417,7 +417,8 @@ def _config_public(db: Session, device: Device, cfg: DeviceConfig, state: Device
         "config_apply_error": state.config_apply_error if state else None,
         "saved": False,
         "options": {
-            "templates": template_list(), "dithers": sorted(DITHERS), "orientations": sorted(ORIENTATIONS),
+            "templates": template_list(), "dithers": list(SUPPORTED_DITHERS), "palettes": palette_profiles_public(),
+            "orientations": sorted(ORIENTATIONS),
             "sleep_poll_options": SLEEP_POLL_OPTIONS, "button_actions": sorted(BUTTON_ACTIONS),
             "cache_max": int(get_setting(db, "offline_cache_max_items") or 20),
             "min_refresh_minutes": int(get_setting(db, "min_refresh_minutes") or 15),
@@ -526,16 +527,18 @@ def config_preview(device_id: str, payload: ConfigPreviewIn, actor: Actor = Depe
             asset = None
     if asset is None:
         asset = db.scalar(select(MediaAsset).where(MediaAsset.owner_user_id == device.owner_user_id, MediaAsset.status == "active", MediaAsset.media_type == "image").order_by(MediaAsset.created_at.desc()))
-    if asset is None:
+    tpl_id = payload.template or validated.get("display", {}).get("template") or "museum_v1"
+    if asset is None and (tpl_id not in TEMPLATE_MAP or not TEMPLATE_MAP[tpl_id].supports_no_photo):
         raise APIError(422, "NO_PHOTO", "还没有可用于预览的照片，请先上传一张照片")
     result = render_service.render_composition(
         db, asset=asset, owner_user_id=actor.user.id, config=validated,
-        template=payload.template or validated.get("display", {}).get("template"), template_params=payload.template_params,
-        fetch_weather=True,
+        template=tpl_id, template_params=payload.template_params,
+        fetch_weather=True, device_state=state,
     )
-    return {"preview_data_url": render_service.data_url(result["preview_png"]), "asset_id": asset.id,
-            "template": result["template"], "dither": result["dither"], "orientation_deg": result["orientation_deg"],
-            "byte_size": len(result["frame_bytes"]), "sha256": sha256_hex(result["frame_bytes"]) if False else __import__("hashlib").sha256(result["frame_bytes"]).hexdigest(),
+    return {"preview_data_url": render_service.data_url(result["preview_png"]), "asset_id": asset.id if asset else None,
+            "template": result["template"], "dither": result["dither"], "palette_id": result["palette_id"],
+            "orientation_deg": result["orientation_deg"], "preview_width": result["preview_width"], "preview_height": result["preview_height"],
+            "byte_size": len(result["frame_bytes"]), "sha256": __import__("hashlib").sha256(result["frame_bytes"]).hexdigest(),
             "settings_version_base": cfg.version if cfg else None, "ctx_summary": result["ctx_summary"]}
 
 
@@ -589,7 +592,7 @@ async def push_frame(device_id: str, payload: PushFrameIn, request: Request, act
     if frame.owner_user_id != actor.user.id and role not in ("owner", "manager"):
         raise forbidden("Only the owner or manager can push another member's frame")
     asset = db.get(MediaAsset, frame.media_id) if frame.media_id else None
-    if asset is None or asset.status != "active":
+    if frame.media_id is not None and (asset is None or asset.status != "active"):
         raise APIError(410, "ASSET_GONE", "原照片已被删除或移除，无法推送此帧")
     obj = db.get(StorageObject, frame.object_id)
     if obj is None or obj.state != "active":
@@ -600,10 +603,10 @@ async def push_frame(device_id: str, payload: PushFrameIn, request: Request, act
         device_sync.ensure_device_config_state(db, device); state = db.scalar(select(DeviceState).where(DeviceState.device_id == device.id).with_for_update())
     for old in db.scalars(select(DisplayPlan).where(DisplayPlan.device_id == device.id, DisplayPlan.status.in_(("planned", "delivered")))):
         old.status = "superseded"
-    plan = DisplayPlan(device_id=device.id, frame_id=frame.id, asset_id=asset.id, action="show", reason="frame_push", locked=bool(state.locked_asset_id), source="studio", template=frame.template, status="planned", delivered_at=now)
+    plan = DisplayPlan(device_id=device.id, frame_id=frame.id, asset_id=(asset.id if asset else None), action="show", reason="frame_push", locked=bool(state.locked_asset_id), source="studio", template=frame.template, status="planned", delivered_at=now)
     db.add(plan); db.flush()
     state.current_plan_id = plan.id; state.current_source = "studio"
-    audit(db, action="device.push_frame", resource_type="device", resource_id=device.id, user_id=actor.user.id, details={"frame_id": frame.id, "plan_id": plan.id, "asset_id": asset.id}, ip=client_ip(request))
+    audit(db, action="device.push_frame", resource_type="device", resource_id=device.id, user_id=actor.user.id, details={"frame_id": frame.id, "plan_id": plan.id, "asset_id": asset.id if asset else None}, ip=client_ip(request))
     db.commit()
     delivered = await hub.notify(device.id, "plan_updated")
     return {"accepted": True, "plan_id": plan.id, "frame_id": frame.id, "delivered_hint": delivered, "online": delivered, "message": ("已通知在线相框，等待屏幕刷新回执。" if delivered else "相框当前未连接实时通道；已排入队列，将在下次唤醒/同步时显示。")}

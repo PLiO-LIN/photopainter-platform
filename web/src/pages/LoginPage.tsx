@@ -120,7 +120,7 @@ export default function LoginPage() {
 
         <p className="flex items-center justify-center gap-1.5 text-[12px] leading-5 text-quiet">
           <KeyRound className="size-3.5" aria-hidden="true" />
-          会话保存在 HttpOnly Cookie 中，写操作受 CSRF 令牌保护
+          安全加密会话保护 · 你的照片只属于你自己
         </p>
       </form>
     </AuthShell>

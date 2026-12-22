@@ -102,7 +102,7 @@ function RolloutDevices({ rolloutId }: { rolloutId: string }) {
             </thead>
             <tbody>
               {items.map((d) => (
-                <tr key={d.id} className="border-t border-[#eeeae5] align-top">
+                <tr key={d.id} className="align-top odd:bg-surface/70">
                   <td className="px-3.5 py-2.5">
                     <span className="block font-medium text-ink">{d.device_name || '未命名设备'}</span>
                     <span className="block font-mono text-[10px] text-quiet">{d.device_id.slice(0, 12)}</span>

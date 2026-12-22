@@ -290,8 +290,8 @@ export default function HomePage() {
   return (
     <div className="flex flex-col gap-8 md:gap-10">
       {/* ------------------------------------------------------------ Hero */}
-      <section className="relative -mx-2 overflow-hidden rounded-[36px] px-2 pt-3 pb-1 sm:px-4 md:-mx-2 md:px-6 md:pt-6">
-        <div className="glow pointer-events-none absolute top-[6%] right-[-6%] h-[420px] w-[620px] opacity-80" aria-hidden="true" />
+      <section className="relative px-1 pt-3 pb-1 sm:px-2 md:pt-6">
+        <div className="glow pointer-events-none absolute -top-12 right-[-8%] h-[420px] w-[620px] opacity-75" aria-hidden="true" />
         <div className="relative grid gap-8 xl:grid-cols-[1.12fr_0.88fr] xl:items-center">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
@@ -367,7 +367,7 @@ export default function HomePage() {
                     </>
                   )}
                 </span>
-                <span className="hidden sm:inline">Enter 发送 · 一句话也会成为相框上的字幕</span>
+                <span className="hidden sm:inline">Enter 发送 · 一句话会自动排成精美便签卡上屏</span>
               </div>
             </form>
           </div>
@@ -473,7 +473,7 @@ export default function HomePage() {
         <SectionHeader title={<span id="home-quick-title">快捷动作</span>} subtitle="把今天想留下的东西，一步步放到相框里。" />
         <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Link to="/gallery?upload=1" className="group flex items-center gap-3.5 rounded-[26px] bg-surface p-4 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary text-black">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-chip text-ink">
               <Upload className="size-5" aria-hidden="true" />
             </span>
             <span className="min-w-0">
@@ -597,7 +597,7 @@ export default function HomePage() {
                     <Thumb
                       src={d.current_asset?.preview_url || null}
                       alt={d.current_asset?.title || d.name}
-                      rounded="rounded-[16px]"
+                      rounded="rounded-[20px]"
                       className="h-[54px] w-[72px] shrink-0"
                     />
                     <span className="min-w-0 flex-1">

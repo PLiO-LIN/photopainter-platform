@@ -120,58 +120,21 @@ export default function PublicDevicePage() {
 
   return (
     <ShowcaseShell>
-      <section className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(260px,340px)] md:items-end">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="sky">
-              <Sparkles className="mr-1 size-3" aria-hidden="true" />
-              {data.label || '相框照片展'}
-            </Badge>
-            <Badge tone="neutral">{data.photo_count} 张照片</Badge>
-            {data.uses_remaining === 0 ? <Badge tone="warn">这是最后 1 次访问</Badge> : null}
-          </div>
-          <h1 className="mt-3 text-[30px] leading-[1.25] font-[430] tracking-[-0.015em] text-ink md:text-[44px] md:leading-[1.2]">
-            {data.device_name}
-            <span className="mt-1 block text-[16px] leading-7 font-normal text-muted md:text-[19px] md:leading-8">的相框与它的照片故事</span>
-          </h1>
-          <p className="mt-2 max-w-[56ch] text-[13px] leading-6 text-muted text-pretty">
-            这是 {data.owner_display_name} 分享的一页只读相册。照片旁的文字来自主人的记录；此刻相框上展示的画面会优先出现在最上方。
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/65 px-3 py-1.5 text-muted shadow-soft backdrop-blur">
-              <Aperture className="size-3.5 text-icon" aria-hidden="true" />
-              {data.model}
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/65 px-3 py-1.5 text-muted shadow-soft backdrop-blur">
-              <Camera className="size-3.5 text-icon" aria-hidden="true" />
-              主人：{data.owner_display_name}
-            </span>
-          </div>
+      <section className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="neutral">
+            <Sparkles className="mr-1 size-3" aria-hidden="true" />
+            {data.label || '相框照片展'}
+          </Badge>
+          <Badge tone="neutral">{data.photo_count} 张照片</Badge>
+          {data.uses_remaining === 0 ? <Badge tone="warn">这是最后 1 次访问</Badge> : null}
         </div>
-
-        <div className="rounded-card bg-white/70 p-4 shadow-soft backdrop-blur">
-          <p className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
-            <Info className="size-3.5 text-icon" aria-hidden="true" />
-            关于这个页面
-          </p>
-          <p className="mt-1.5 text-[11px] leading-5 text-muted">{data.notice || '这是由设备主人分享的只读展示页；不包含账号、设备令牌或私密设置。'}</p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-quiet">
-            <span className="inline-flex items-center gap-1 rounded-full bg-canvas px-2.5 py-1">
-              <LockKeyhole className="size-3" aria-hidden="true" />
-              无需登录
-            </span>
-            {data.expires_at ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-canvas px-2.5 py-1">
-                <CalendarClock className="size-3" aria-hidden="true" />
-                有效至 {fmtDateTime(data.expires_at)}
-                {fmtCountdown(data.expires_at) !== '已到期' ? `（${fmtCountdown(data.expires_at)}）` : ''}
-              </span>
-            ) : (
-              <span className="rounded-full bg-canvas px-2.5 py-1">长期有效</span>
-            )}
-            {data.uses_remaining !== null ? <span className="rounded-full bg-canvas px-2.5 py-1">剩余访问 {data.uses_remaining} 次</span> : null}
-          </div>
-        </div>
+        <h1 className="text-[30px] leading-[1.22] font-[350] tracking-[-0.015em] text-ink md:text-[42px]">
+          {data.device_name}
+        </h1>
+        <p className="max-w-[58ch] text-[14px] leading-6 text-muted text-pretty">
+          {data.owner_display_name} 分享的只读照片展 · 此刻相框上显示的画面优先呈现在最上方。
+        </p>
       </section>
 
       {hero ? (
@@ -244,11 +207,30 @@ export default function PublicDevicePage() {
             </section>
           ) : null}
 
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-2 rounded-[24px] bg-white/60 px-4 py-3 text-[11px] leading-4 text-quiet backdrop-blur">
-            <span>页面生成于 {fmtDateTime(data.generated_at)} · 照片预览链接为临时签名地址，过期后刷新本页即可重新获取。</span>
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-[24px] bg-white/75 px-5 py-4 text-[11px] leading-5 text-quiet shadow-soft backdrop-blur">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-canvas px-2.5 py-1 text-muted">
+                <LockKeyhole className="size-3" aria-hidden="true" />
+                无需登录 · 只读展示
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-canvas px-2.5 py-1">
+                <Aperture className="size-3" aria-hidden="true" />
+                {data.model}
+              </span>
+              {data.expires_at ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-canvas px-2.5 py-1">
+                  <CalendarClock className="size-3" aria-hidden="true" />
+                  有效至 {fmtDateTime(data.expires_at)}
+                  {fmtCountdown(data.expires_at) !== '已到期' ? `（${fmtCountdown(data.expires_at)}）` : ''}
+                </span>
+              ) : (
+                <span className="rounded-full bg-canvas px-2.5 py-1">长期有效</span>
+              )}
+              {data.uses_remaining !== null ? <span className="rounded-full bg-canvas px-2.5 py-1">剩余访问 {data.uses_remaining} 次</span> : null}
+            </div>
             <span className="inline-flex items-center gap-1">
               <Info className="size-3.5" aria-hidden="true" />
-              展示仅代表主人愿意公开的部分，不代表相框内的全部内容。
+              生成于 {fmtDateTime(data.generated_at)} · 仅展示主人公开的内容
             </span>
           </div>
         </>

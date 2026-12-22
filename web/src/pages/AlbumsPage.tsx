@@ -82,7 +82,7 @@ export default function AlbumsPage() {
   return (
     <div className="flex flex-col gap-6 md:gap-8">
       <PageHeader
-        eyebrow="ALBUMS"
+        eyebrow="相册整理"
         title="相册"
         subtitle="把照片按主题收进相册里。相册既能成为相框轮播的来源，也能让同一段时光更有秩序。"
         actions={

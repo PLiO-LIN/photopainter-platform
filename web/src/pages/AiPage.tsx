@@ -112,6 +112,24 @@ const JOB_STATUS: Record<string, { label: string; tone: 'sky' | 'success' | 'war
 
 const newTurnId = (prefix: string): string => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
+const TOOL_LABELS: Record<string, string> = {
+  'pp.get_device_status': '查看相框在线与电量',
+  'pp.list_devices': '列出可用相框',
+  'pp.list_photos': '搜索照片图库',
+  'pp.list_albums': '查看相册列表',
+  'pp.get_play_history': '查看最近播放记录',
+  'pp.show_next': '切换到下一张照片',
+  'pp.show_previous': '切换到上一张照片',
+  'pp.airdrop_photo': '空投照片或留言',
+  'pp.lock_display': '锁定当前画面',
+  'pp.unlock_display': '解除画面锁定',
+  'pp.set_volume': '调节扬声器音量',
+  'pp.speak': '语音合成并播报',
+  'pp.create_reminder': '创建定时提醒',
+  'pp.update_config': '调整相框显示配置',
+  'pp.generate_card': '生成图文卡片',
+}
+
 const CHAT_SUGGESTIONS = [
   '相框现在在线吗？电量怎么样？',
   '最近屏幕上播放过哪些照片？',
@@ -428,9 +446,9 @@ export default function AiPage() {
   return (
     <div className="flex flex-col gap-5 md:gap-6">
       <PageHeader
-        eyebrow="AI STUDIO"
+        eyebrow="智能助手与创作"
         title="AI 助手与创作"
-        subtitle="用自然语言查看和处理已绑定的相框；或让 AI 帮你生成画面与语音。所有工具调用都遵守你在设备上的角色与权限，未配置对应 Provider 时不会返回任何伪造结果。"
+        subtitle="用自然语言查看和操作已绑定的相框，或生成图文卡片与语音。所有调用都遵循设备角色权限，未接入服务时保持诚实提示。"
         icon={Sparkles}
         actions={
           <Button variant="secondary" onClick={() => { statusQ.reload(); jobsQ.reload() }} loading={statusQ.loading && !!statusQ.data}>
@@ -447,15 +465,15 @@ export default function AiPage() {
       ) : (
         <>
           <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
-            <ProviderCard label="对话模型（LLM）" status={status?.llm} icon={MessageCircle} configHint="管理员需在「管理后台 → 集成」配置 LLM Provider。" />
-            <ProviderCard label="图像生成" status={status?.image} icon={ImageIcon} configHint="管理员需配置图像生成 Provider 后才能排队。" />
-            <ProviderCard label="语音合成（TTS）" status={status?.tts} icon={Volume2} configHint="管理员需配置 TTS Provider 后才能合成语音。" />
-            <ProviderCard label="视觉理解（VLM）" status={status?.vlm} icon={Bot} configHint="用于理解照片画面，属于可选能力。" />
+            <ProviderCard label="对话模型（LLM）" status={status?.llm} icon={MessageCircle} configHint="用于自然语言对话与工具调用" />
+            <ProviderCard label="图像生成" status={status?.image} icon={ImageIcon} configHint="用于生成电子纸图文卡片与插画" />
+            <ProviderCard label="语音合成（TTS）" status={status?.tts} icon={Volume2} configHint="用于把文字合成为相框语音" />
+            <ProviderCard label="视觉理解（VLM）" status={status?.vlm} icon={Bot} configHint="用于自动理解照片画面内容（可选）" />
           </div>
 
           {!anyAvailable ? (
-            <InlineNotice tone="info" title="AI 服务尚未配置，页面不会伪造回答或生成结果">
-              {status?.honesty?.[0] || '当前平台管理员还没有配置可用的 AI Provider。'} 在配置完成之前：对话助手不会创建任何对话；生成工坊与语音合成的提交按钮不可用，平台也不会创建任务或扣减配额。管理员可以在「管理后台 → 集成」里添加 OpenAI 兼容的 LLM、图像或 TTS 服务并设为默认。
+            <InlineNotice tone="info" title="AI 服务尚未接入">
+              管理员在「管理后台 → AI 集成」填写并启用 OpenAI 兼容服务与 API Key 后，下方对话、生图与语音合成功能将自动开启；未配置前不会模拟回复或扣减配额。
             </InlineNotice>
           ) : null}
 
@@ -494,12 +512,12 @@ export default function AiPage() {
                     <span className="flex size-14 items-center justify-center rounded-full bg-surface text-quiet shadow-soft">
                       <Bot className="size-6" strokeWidth={1.4} aria-hidden="true" />
                     </span>
-                    <h3 className="mt-3 text-[17px] leading-6 font-[430] text-ink">对话助手尚未启用</h3>
-                    <p className="mx-auto mt-1.5 max-w-[46ch] text-[13px] leading-6 text-muted text-pretty">
-                      管理员还没有配置可用的 LLM Provider（{status?.llm?.name || '当前无可用模型'}）。平台不会在没有模型时模拟回答，也不会把未执行的指令说成已完成。配置完成后，这个输入框就会自动可用。
+                    <h3 className="mt-3 text-[17px] leading-6 font-[430] text-ink">等待接入对话模型</h3>
+                    <p className="mx-auto mt-1.5 max-w-[44ch] text-[13px] leading-6 text-muted text-pretty">
+                      接入 LLM 服务后，可以直接在这里查询相框状态、切换画面或安排提醒。
                     </p>
                     {tools.length > 0 ? (
-                      <p className="mt-3 rounded-full bg-surface px-3.5 py-1.5 text-[11px] text-quiet shadow-soft">届时助手可使用 {tools.length} 个受权限约束的工具</p>
+                      <p className="mt-3 rounded-full bg-surface px-3.5 py-1.5 text-[11px] text-quiet shadow-soft">已就绪 {tools.length} 项相框能力，接入模型后立即可用</p>
                     ) : null}
                   </div>
                 ) : (
@@ -606,8 +624,8 @@ export default function AiPage() {
                   ) : (
                     <div className="mt-3 flex max-h-[360px] flex-col gap-1.5 overflow-y-auto pr-1 scroll-slim">
                       {tools.map((t) => (
-                        <div key={t.name} className="rounded-[16px] bg-canvas px-3 py-2">
-                          <p className="font-mono text-[11px] font-medium text-ink">{t.name}</p>
+                        <div key={t.name} className="rounded-[18px] bg-canvas px-3.5 py-2.5">
+                          <p className="text-[12px] font-medium text-ink">{TOOL_LABELS[t.name] || t.name}</p>
                           {t.description ? <p className="mt-0.5 text-[11px] leading-4 text-muted">{t.description}</p> : null}
                         </div>
                       ))}
@@ -636,10 +654,10 @@ export default function AiPage() {
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)] xl:items-start">
               <section className="rounded-card-lg bg-surface p-5 shadow-soft md:p-6">
                 <SectionHeader title="生成一张新画面" subtitle="用一句话描述你想生成的卡片或图片。任务会先进入队列，由后台 Worker 调用图像 Provider 处理；排队成功不等于已生成，请以任务状态为准。" />
-                {!generateAvailable ? (
+                {!generateAvailable && anyAvailable ? (
                   <div className="mt-4">
-                    <InlineNotice tone="warn" title="图像生成 Provider 尚未配置">
-                      当前提交会直接返回 <code className="font-mono text-[11px]">IMAGE_NOT_CONFIGURED</code>，平台不会创建任务，也不会产生费用。请管理员在「管理后台 → 集成」添加图像生成 Provider 并设为默认后再来。
+                    <InlineNotice tone="neutral" title="图像生成服务尚未配置">
+                      请管理员在「管理后台 → AI 集成」启用图像生成服务后再提交任务。
                     </InlineNotice>
                   </div>
                 ) : null}
@@ -774,10 +792,10 @@ export default function AiPage() {
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)] xl:items-start">
               <section className="rounded-card-lg bg-surface p-5 shadow-soft md:p-6">
                 <SectionHeader title="文字转语音" subtitle="把一段文字合成为语音，保存为可用的语音片段；也可以选择目标设备，让它在生成后自动排入相框的下一张队列。最多 200 个字符。" />
-                {!ttsAvailable ? (
+                {!ttsAvailable && anyAvailable ? (
                   <div className="mt-4">
-                    <InlineNotice tone="warn" title="TTS Provider 尚未配置">
-                      当前提交会返回 <code className="font-mono text-[11px]">TTS_NOT_CONFIGURED</code>，平台不会合成语音。请管理员在「管理后台 → 集成」添加 TTS 服务并设为默认。
+                    <InlineNotice tone="neutral" title="语音合成服务尚未配置">
+                      请管理员在「管理后台 → AI 集成」启用语音合成（TTS）服务后再试。
                     </InlineNotice>
                   </div>
                 ) : null}
