@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#faf9f9" />
+  <meta name="color-scheme" content="light" />
+  <meta name="description" content="PhotoPainter Android 控制台：与手机网页版一致的界面、交互与功能。下载 APK，云端界面更新自动同步。" />
+  <title>PhotoPainter Android 控制台 · 下载</title>
+  <style>
+    :root {
+      --pp-canvas: #faf9f9;
+      --pp-surface: #ffffff;
+      --pp-chip: #f2f0f0;
+      --pp-primary: #9dd2ff;
+      --pp-primary-deep: #7cc1f6;
+      --pp-link: #0b57d0;
+      --pp-ink: #1f1f1f;
+      --pp-muted: #444746;
+      --pp-quiet: #737373;
+      --pp-line: #e8e5e3;
+      --pp-success: #1a6a46;
+      --pp-success-bg: #e8f3ec;
+      --pp-blue-bg: #e7f3ff;
+      --pp-radius-xl: 28px;
+      --pp-radius-lg: 22px;
+      --pp-radius-md: 16px;
+      --pp-shadow: 0 18px 50px -30px rgba(31, 31, 31, 0.35);
+      --pp-font: "Inter Variable", "Inter", "Noto Sans SC", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: var(--pp-canvas);
+      color: var(--pp-ink);
+      font-family: var(--pp-font);
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    a { color: var(--pp-link); text-underline-offset: 3px; }
+
+    a:focus-visible,
+    button:focus-visible {
+      outline: 3px solid var(--pp-link);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+
+    .wrap {
+      width: min(1120px, calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    .site-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 22px 0 8px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--pp-ink);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand svg { width: 34px; height: 34px; display: block; }
+
+    .header-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 999px;
+      background: var(--pp-chip);
+      color: var(--pp-ink);
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .header-link:hover { background: #eae7e6; }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+      gap: 48px;
+      align-items: center;
+      padding: 46px 0 66px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0 0 20px;
+      padding: 7px 13px 7px 9px;
+      border-radius: 999px;
+      background: var(--pp-surface);
+      border: 1px solid var(--pp-line);
+      color: var(--pp-muted);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .eyebrow .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #2f8f62;
+      box-shadow: 0 0 0 3px var(--pp-success-bg);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(38px, 5.4vw, 64px);
+      line-height: 1.08;
+      letter-spacing: -0.045em;
+      font-weight: 780;
+      text-wrap: balance;
+    }
+
+    h1 .accent {
+      display: inline-block;
+      padding: 0 0.08em;
+      background: linear-gradient(transparent 64%, var(--pp-primary) 64%, var(--pp-primary) 94%, transparent 94%);
+    }
+
+    .lede {
+      margin: 22px 0 0;
+      max-width: 35em;
+      color: var(--pp-muted);
+      font-size: clamp(16px, 1.5vw, 18px);
+      line-height: 1.78;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-top: 30px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 52px;
+      padding: 13px 24px;
+      border-radius: 999px;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 680;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .btn:active { transform: translateY(1px); }
+
+    .btn-primary {
+      background: var(--pp-primary);
+      color: var(--pp-ink);
+      box-shadow: 0 10px 0 -6px var(--pp-primary-deep);
+    }
+
+    .btn-primary:hover { background: var(--pp-primary-deep); }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--pp-ink);
+      border: 1px solid var(--pp-line);
+    }
+
+    .btn-ghost:hover { background: var(--pp-surface); }
+
+    .btn svg { width: 19px; height: 19px; flex: none; }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
+      margin: 20px 0 0;
+      padding: 0;
+      list-style: none;
+      color: var(--pp-quiet);
+      font-size: 13.5px;
+    }
+
+    .meta-row li { display: inline-flex; align-items: center; gap: 8px; }
+
+    .meta-row li + li::before {
+      content: "";
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: #b7b2ae;
+      margin-right: 2px;
+    }
+
+    .hash-note {
+      margin: 12px 0 0;
+      color: var(--pp-quiet);
+      font-size: 12.5px;
+      word-break: break-all;
+    }
+
+    .hash-note code { font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+
+    /* Download hero art */
+    .hero-art {
+      position: relative;
+      min-height: 520px;
+      display: grid;
+      place-items: center;
+      padding: 56px 0 38px;
+    }
+
+    .blob {
+      position: absolute;
+      width: 380px;
+      height: 380px;
+      border-radius: 46% 54% 55% 45% / 52% 44% 56% 48%;
+      background: var(--pp-blue-bg);
+      filter: blur(2px);
+      z-index: 0;
+    }
+
+    .phone {
+      position: relative;
+      z-index: 1;
+      width: min(278px, 78vw);
+      aspect-ratio: 9 / 18.6;
+      border-radius: 42px;
+      padding: 10px;
+      background: var(--pp-ink);
+      box-shadow: 0 28px 60px -30px rgba(31, 31, 31, 0.65), 0 2px 0 rgba(255, 255, 255, 0.1) inset;
+      transform: rotate(2.2deg);
+    }
+
+    .phone-screen {
+      position: relative;
+      height: 100%;
+      border-radius: 33px;
+      background: var(--pp-canvas);
+      overflow: hidden;
+      padding: 20px 16px 12px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .phone-notch {
+      position: absolute;
+      top: 17px;
+      left: 50%;
+      width: 72px;
+      height: 18px;
+      transform: translateX(-50%);
+      border-radius: 999px;
+      background: var(--pp-ink);
+      z-index: 2;
+    }
+
+    .phone-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 22px;
+      font-size: 11px;
+      color: var(--pp-quiet);
+      font-weight: 600;
+    }
+
+    .phone-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--pp-ink);
+      font-size: 12px;
+      font-weight: 750;
+    }
+
+    .phone-brand svg { width: 22px; height: 22px; }
+
+    .phone-title {
+      margin-top: 22px;
+      font-size: 24px;
+      font-weight: 760;
+      letter-spacing: -0.04em;
+      line-height: 1.18;
+    }
+
+    .phone-sub {
+      margin-top: 5px;
+      color: var(--pp-quiet);
+      font-size: 11px;
+    }
+
+    .phone-card {
+      border-radius: 18px;
+      padding: 12px 13px;
+      background: var(--pp-surface);
+      border: 1px solid var(--pp-line);
+      margin-top: 12px;
+    }
+
+    .phone-card.blue { background: var(--pp-blue-bg); border-color: transparent; }
+    .phone-card.chip { background: var(--pp-chip); border-color: transparent; }
+
+    .phone-card .kicker {
+      display: block;
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--pp-quiet);
+    }
+
+    .phone-card strong {
+      display: block;
+      margin-top: 3px;
+      font-size: 14px;
+      letter-spacing: -0.02em;
+    }
+
+    .phone-card p { margin: 3px 0 0; font-size: 10.5px; color: var(--pp-muted); line-height: 1.5; }
+
+    .phone-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .phone-grid .phone-card { margin-top: 0; padding: 11px 12px; }
+
+    .phone-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding: 14px 0 4px; }
+    .phone-tags span {
+      padding: 5px 9px;
+      border-radius: 999px;
+      background: var(--pp-chip);
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--pp-muted);
+    }
+
+    .phone-nav {
+      display: flex;
+      justify-content: space-around;
+      padding: 9px 4px 2px;
+      margin-top: 8px;
+      border-top: 1px solid var(--pp-line);
+      color: var(--pp-quiet);
+      font-size: 9.5px;
+      font-weight: 600;
+    }
+
+    .phone-nav span:first-child { color: var(--pp-ink); font-weight: 750; }
+
+    .float-chip {
+      position: absolute;
+      z-index: 2;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 9px 13px;
+      border-radius: 999px;
+      background: var(--pp-surface);
+      border: 1px solid var(--pp-line);
+      box-shadow: var(--pp-shadow);
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--pp-ink);
+      white-space: nowrap;
+    }
+
+    .float-chip .tick {
+      width: 19px;
+      height: 19px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: var(--pp-success-bg);
+      color: var(--pp-success);
+      font-size: 11px;
+      font-weight: 800;
+    }
+
+    .float-chip.one { top: 8px; left: 0; transform: rotate(-2deg); }
+    .float-chip.two { bottom: 6px; right: 0; transform: rotate(2deg); }
+
+    .art-caption {
+      position: absolute;
+      z-index: 2;
+      bottom: 8px;
+      left: 8px;
+      color: var(--pp-quiet);
+      font-size: 11.5px;
+      white-space: nowrap;
+    }
+
+    /* Feature strip */
+    .features {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin: 0 0 26px;
+    }
+
+    .feature {
+      background: var(--pp-surface);
+      border: 1px solid var(--pp-line);
+      border-radius: var(--pp-radius-xl);
+      padding: 26px 24px 24px;
+    }
+
+    .feature .icon {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      border-radius: 14px;
+      background: var(--pp-blue-bg);
+      color: var(--pp-ink);
+      margin-bottom: 18px;
+    }
+
+    .feature:nth-child(2) .icon { background: var(--pp-success-bg); }
+    .feature:nth-child(3) .icon { background: var(--pp-chip); }
+    .feature .icon svg { width: 22px; height: 22px; }
+
+    .feature h2 { margin: 0; font-size: 19px; letter-spacing: -0.025em; line-height: 1.35; }
+    .feature p { margin: 9px 0 0; color: var(--pp-muted); font-size: 14.5px; line-height: 1.72; }
+
+    /* Content layout */
+    .section {
+      padding: 44px 0;
+    }
+
+    .section-head { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+    .section-head h2 { margin: 0; font-size: clamp(26px, 3.2vw, 34px); letter-spacing: -0.035em; line-height: 1.2; }
+    .section-head p { margin: 8px 0 0; color: var(--pp-muted); font-size: 15px; }
+
+    .panel {
+      background: var(--pp-surface);
+      border: 1px solid var(--pp-line);
+      border-radius: var(--pp-radius-xl);
+      padding: 28px;
+    }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      counter-reset: step;
+    }
+
+    .step {
+      position: relative;
+      padding: 24px 22px 22px;
+      background: var(--pp-surface);
+      border: 1px solid var(--pp-line);
+      border-radius: var(--pp-radius-lg);
+    }
+
+    .step::before {
+      counter-increment: step;
+      content: counter(step, decimal-leading-zero);
+      display: inline-grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      background: var(--pp-ink);
+      color: var(--pp-surface);
+      font-size: 12px;
+      font-weight: 750;
+      letter-spacing: 0.03em;
+      margin-bottom: 18px;
+    }
+
+    .step h3 { margin: 0; font-size: 17px; letter-spacing: -0.02em; }
+    .step p { margin: 7px 0 0; color: var(--pp-muted); font-size: 14px; line-height: 1.72; }
+
+    .install-note {
+      margin-top: 16px;
+      padding: 15px 18px;
+      border-radius: var(--pp-radius-md);
+      background: var(--pp-chip);
+      color: var(--pp-muted);
+      font-size: 13.5px;
+      line-height: 1.7;
+    }
+
+    .details-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    .details { margin: 0; }
+    .detail-row {
+      display: grid;
+      grid-template-columns: 126px minmax(0, 1fr);
+      gap: 14px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--pp-line);
+      font-size: 14px;
+    }
+    .detail-row:first-child { padding-top: 0; }
+    .detail-row:last-child { border-bottom: 0; padding-bottom: 0; }
+    .detail-row dt { color: var(--pp-quiet); }
+    .detail-row dd { margin: 0; color: var(--pp-ink); overflow-wrap: anywhere; }
+    .detail-row code { font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 12.5px; line-height: 1.65; }
+
+    .notes-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+    .notes-list li { position: relative; padding-left: 20px; color: var(--pp-muted); font-size: 14.5px; line-height: 1.72; }
+    .notes-list li::before { content: ""; position: absolute; left: 2px; top: 0.7em; width: 6px; height: 6px; border-radius: 50%; background: var(--pp-primary-deep); }
+
+    .subhead { margin: 0 0 14px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--pp-quiet); }
+    .mt-24 { margin-top: 24px; }
+
+    .faq { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .faq details {
+      background: var(--pp-surface);
+      border: 1px solid var(--pp-line);
+      border-radius: var(--pp-radius-md);
+      padding: 16px 18px;
+    }
+    .faq summary { cursor: pointer; font-weight: 650; font-size: 15px; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+    .faq summary::-webkit-details-marker { display: none; }
+    .faq summary::after { content: "+"; flex: none; color: var(--pp-quiet); font-size: 20px; font-weight: 400; line-height: 1; }
+    .faq details[open] summary::after { content: "−"; }
+    .faq details p { margin: 10px 0 0; color: var(--pp-muted); font-size: 14px; line-height: 1.72; }
+    .faq details a { overflow-wrap: anywhere; }
+
+    .cta-panel {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 26px;
+      padding: 34px 34px;
+      background: var(--pp-ink);
+      color: var(--pp-surface);
+      border-radius: var(--pp-radius-xl);
+    }
+
+    .cta-panel h2 { margin: 0; font-size: clamp(24px, 3vw, 32px); letter-spacing: -0.035em; }
+    .cta-panel p { margin: 7px 0 0; color: #c9c7c4; font-size: 14.5px; }
+    .cta-panel .btn-primary { flex: none; box-shadow: none; }
+    .cta-panel .btn-primary:hover { background: #b8ddff; }
+
+    .site-footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px 24px;
+      padding: 14px 0 40px;
+      color: var(--pp-quiet);
+      font-size: 13px;
+    }
+    .site-footer a { color: var(--pp-muted); }
+
+    .skip-link {
+      position: absolute;
+      left: -999px;
+      top: 10px;
+      background: var(--pp-ink);
+      color: var(--pp-surface);
+      padding: 10px 14px;
+      border-radius: 10px;
+      z-index: 100;
+    }
+    .skip-link:focus { left: 16px; }
+
+    @media (max-width: 960px) {
+      .hero { grid-template-columns: 1fr; gap: 26px; padding: 34px 0 46px; }
+      .hero-art { min-height: 470px; }
+      .features { grid-template-columns: 1fr; }
+      .details-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 720px) {
+      .wrap { width: min(100% - 28px, 1120px); }
+      .site-header { padding-top: 16px; }
+      .header-link { padding: 8px 11px; font-size: 13px; }
+      .hero { padding: 24px 0 36px; }
+      .hero-art { min-height: 0; padding: 48px 0 36px; }
+      .blob { width: 300px; height: 300px; }
+      .phone { width: 236px; border-radius: 36px; padding: 8px; }
+      .phone-screen { border-radius: 29px; padding: 16px 13px 10px; }
+      .phone-notch { top: 13px; width: 62px; height: 15px; }
+      .phone-title { font-size: 21px; margin-top: 16px; }
+      .float-chip.one { top: 2px; left: -2px; }
+      .float-chip.two { display: none; }
+      .meta-row { gap: 2px 12px; }
+      .meta-row li + li::before { display: none; }
+      .features { gap: 10px; margin-bottom: 14px; }
+      .feature { padding: 21px 19px; border-radius: 22px; }
+      .feature .icon { margin-bottom: 13px; }
+      .section { padding: 30px 0; }
+      .section-head { display: block; margin-bottom: 16px; }
+      .steps { grid-template-columns: 1fr; gap: 10px; }
+      .step { padding: 19px; display: grid; grid-template-columns: auto 1fr; column-gap: 15px; align-items: start; }
+      .step::before { grid-row: span 2; margin: 0; }
+      .step h3 { align-self: end; }
+      .step p { margin-top: 2px; grid-column: 2; }
+      .panel { padding: 20px 18px; border-radius: 22px; }
+      .detail-row { grid-template-columns: 108px minmax(0, 1fr); gap: 10px; font-size: 13.5px; }
+      .faq { grid-template-columns: 1fr; }
+      .cta-panel { flex-direction: column; align-items: flex-start; padding: 26px 22px; gap: 20px; }
+      .cta-panel .btn-primary { width: 100%; }
+      .site-footer { padding-bottom: 28px; }
+      .cta-row .btn { flex: 1 1 auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .btn { transition: none; }
+      .phone { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="pp-logo" viewBox="0 0 64 64" fill="none">
+      <defs>
+        <clipPath id="pp-westie-inner">
+          <rect x="9.8" y="9.8" width="44.4" height="44.6" rx="5.8" />
+        </clipPath>
+      </defs>
+      <rect x="4" y="4" width="56" height="56" rx="11.5" fill="#ffffff" stroke="#1f1f1f" stroke-width="2.2" />
+      <rect x="8.4" y="8.4" width="47.2" height="47.2" rx="7.2" fill="none" stroke="#9dd2ff" stroke-width="2.4" />
+      <g clip-path="url(#pp-westie-inner)" stroke="#1f1f1f" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M 22.8 42.6 C 21.6 46.6 20.0 50.6 19.2 55.4" />
+        <path d="M 41.2 42.6 C 42.4 46.6 44.0 50.6 44.8 55.4" />
+        <path d="M 21.5 46.6 Q 32 50.6 42.5 46.6" />
+        <circle cx="32" cy="51.2" r="2.6" fill="#ae392d" stroke="none" />
+        <path fill="#ffffff" d="M 32.0 19.8 C 33.8 19.2 35.6 19.4 37.0 20.0 C 39.2 16.4 42.2 13.8 45.2 12.6 C 47.0 16.6 47.4 20.8 46.6 25.0 C 49.6 27.2 50.0 31.0 47.0 33.2 C 48.8 36.0 47.6 40.0 43.6 40.4 C 42.6 43.4 39.2 44.2 36.4 42.8 C 34.4 44.6 29.6 44.6 27.6 42.8 C 24.8 44.2 21.4 43.4 20.4 40.4 C 16.4 40.0 15.2 36.0 17.0 33.2 C 14.0 31.0 14.4 27.2 17.4 25.0 C 16.6 20.8 17.0 16.6 18.8 12.6 C 21.8 13.8 24.8 16.4 27.0 20.0 C 28.4 19.4 30.2 19.2 32.0 19.8 Z" />
+        <path d="M 20.5 22.8 C 20.1 20.2 20.4 18.0 21.2 16.6 C 22.8 17.7 24.1 19.2 25.0 20.8 C 23.4 21.3 21.8 22.0 20.5 22.8 Z" />
+        <path d="M 43.5 22.8 C 43.9 20.2 43.6 18.0 42.8 16.6 C 41.2 17.7 39.9 19.2 39.0 20.8 C 40.6 21.3 42.2 22.0 43.5 22.8 Z" />
+        <circle cx="26.0" cy="29.8" r="1.95" fill="#1f1f1f" stroke="none" />
+        <circle cx="38.0" cy="29.8" r="1.95" fill="#1f1f1f" stroke="none" />
+        <path d="M 28.8 34.4 C 28.8 33.2 35.2 33.2 35.2 34.4 C 35.2 36.0 33.4 37.8 32.0 37.8 C 30.6 37.8 28.8 36.0 28.8 34.4 Z" fill="#1f1f1f" stroke="none" />
+      </g>
+    </symbol>
+  </svg>
+
+  <header class="wrap site-header">
+    <a class="brand" href="#top" aria-label="PhotoPainter Android 控制台">
+      <svg aria-hidden="true"><use href="#pp-logo"></use></svg>
+      <span>PhotoPainter</span>
+    </a>
+    <a class="header-link" href="/">打开网页控制台 <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main id="main">
+    <section class="wrap hero" id="top">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span>Android 控制台 · 与云端网页同源</p>
+        <h1>把相框控制台，<br /><span class="accent">装进手机。</span></h1>
+        <p class="lede">这是 PhotoPainter 网页控制台的安卓应用。打开就是和你电脑、手机网页端完全一致的界面、交互与功能。云端发布新界面后，下次加载自动同步，不用重新安装。</p>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="{{APK_FILE}}" download data-apk-link>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
+            下载 Android APK
+          </a>
+          <a class="btn btn-ghost" href="#install">查看安装说明</a>
+        </div>
+
+        <ul class="meta-row">
+          <li>版本 <strong data-pp="version">{{VERSION_NAME}}</strong></li>
+          <li><span data-pp="size">{{APK_SIZE_LABEL}}</span></li>
+          <li>{{MIN_SDK_LABEL}} 及以上</li>
+          <li>更新于 <span data-pp="date">{{PUBLISHED_DATE}}</span></li>
+        </ul>
+        <p class="hash-note">SHA-256：<code data-pp="sha256">{{SHA256}}</code></p>
+      </div>
+
+      <div class="hero-art" aria-hidden="true">
+        <div class="blob"></div>
+        <div class="float-chip one"><span class="tick">✓</span> 与网页端同一套界面</div>
+        <div class="phone">
+          <div class="phone-screen">
+            <span class="phone-notch"></span>
+            <div class="phone-head">
+              <span class="phone-brand"><svg><use href="#pp-logo"></use></svg>PhotoPainter</span>
+              <span>云端在线</span>
+            </div>
+            <div class="phone-title">今天，想把<br />什么画面送进相框？</div>
+            <div class="phone-sub">云端相框控制台 · 手机版</div>
+            <div class="phone-card blue">
+              <span class="kicker">Studio</span>
+              <strong>把照片、文字与声音，变成一幅画面</strong>
+              <p>和网页端一致的工作室、AI 与相册体验。</p>
+            </div>
+            <div class="phone-grid">
+              <div class="phone-card chip"><span class="kicker">设备</span><strong>相框</strong></div>
+              <div class="phone-card chip"><span class="kicker">相册</span><strong>我的收藏</strong></div>
+            </div>
+            <div class="phone-tags">
+              <span>设备</span><span>相册</span><span>工作室</span><span>AI 助手</span><span>账号</span>
+            </div>
+            <div class="phone-nav"><span>首页</span><span>设备</span><span>相册</span><span>我的</span></div>
+          </div>
+        </div>
+        <div class="float-chip two"><span class="tick">✓</span> 网页云端更新自动同步</div>
+        <span class="art-caption">界面示意 · 实际以云端最新版本为准</span>
+      </div>
+    </section>
+
+    <section class="wrap features" aria-label="主要特点">
+      <article class="feature">
+        <div class="icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M10 18.5h4" /><path d="M9 6.5h6" /></svg>
+        </div>
+        <h2>和网页端同一套体验</h2>
+        <p>应用直接运行云端响应式控制台：设备、相册、工作室、AI 助手、账号与管理员功能，以及同一份暖白底色、浅蓝强调色和圆润卡片的设计语言。</p>
+      </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-14.5 4.6" /><path d="M4 12a8 8 0 0 1 14.5-4.6" /><path d="M4 5v5h5" /><path d="M20 19v-5h-5" /></svg>
+        </div>
+        <h2>云端更新，自动同步</h2>
+        <p>界面和网页功能在云端发布后，应用下一次加载或刷新即生效，不需要重新下载 APK。只有应用壳本身升级时，才会在应用内提示并交给系统确认安装。</p>
+      </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.4 2.9 8.3 7 9.5 4.1-1.2 7-5.1 7-9.5V6l-7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
+        </div>
+        <h2>同源 HTTPS · 签名校验</h2>
+        <p>APK 与云端控制台同域提供，全程 HTTPS。安装包由固定的发布密钥签名，应用内更新还会校验 SHA-256 和包名；应用权限仅保留联网、网络状态与安装更新所需。</p>
+      </article>
+    </section>
+
+    <section class="wrap section" id="install">
+      <div class="section-head">
+        <div>
+          <h2>三步，把控制台装进手机</h2>
+          <p>Android 8.0 及以上，无需电脑，也无需先卸载任何版本。</p>
+        </div>
+      </div>
+
+      <div class="steps">
+        <article class="step">
+          <h3>下载 APK</h3>
+          <p>点击上方按钮，把 <code>{{APK_FILE}}</code> 下载到手机。文件大小约 {{APK_SIZE_LABEL}}。</p>
+        </article>
+        <article class="step">
+          <h3>按系统提示允许安装</h3>
+          <p>在文件管理器或浏览器中打开已下载的 APK。首次安装时，按 Android 提示允许浏览器或文件管理器「安装未知应用」，然后继续安装 PhotoPainter。</p>
+        </article>
+        <article class="step">
+          <h3>打开并登录</h3>
+          <p>打开 PhotoPainter，使用与网页端相同的账号登录。之后的网页界面与功能更新会自动从云端同步。</p>
+        </article>
+      </div>
+
+      <p class="install-note">这是自签名安装包，首次安装时系统或 Play Protect 可能提示“未知来源”，请核对下载地址为本控制台同域后选择继续。以后的应用壳升级由应用内“立即更新”触发，只需按系统提示确认安装，不需要手动下载，也不会清除登录状态与数据。</p>
+    </section>
+
+    <section class="wrap section" aria-labelledby="release-title">
+      <div class="section-head">
+        <div>
+          <h2 id="release-title">当前版本 · v<span data-pp="version">{{VERSION_NAME}}</span></h2>
+          <p>构建信息与更新说明。安装包更新后，本页会自动显示云端最新版本。</p>
+        </div>
+      </div>
+
+      <div class="details-grid">
+        <div class="panel">
+          <h3 class="subhead">安装包信息</h3>
+          <dl class="details">
+            <div class="detail-row"><dt>应用名称</dt><dd>PhotoPainter（云端相框控制台）</dd></div>
+            <div class="detail-row"><dt>版本</dt><dd><span data-pp="version">{{VERSION_NAME}}</span> · versionCode <span data-pp="code">{{VERSION_CODE}}</span></dd></div>
+            <div class="detail-row"><dt>系统要求</dt><dd>{{MIN_SDK_LABEL}}（API 26）及以上</dd></div>
+            <div class="detail-row"><dt>安装包</dt><dd><a href="{{APK_FILE}}" download data-apk-link>{{APK_FILE}}</a></dd></div>
+            <div class="detail-row"><dt>大小</dt><dd><span data-pp="size">{{APK_SIZE_LABEL}}</span>（<span data-pp="bytes">{{APK_SIZE_BYTES}}</span> 字节）</dd></div>
+            <div class="detail-row"><dt>包名</dt><dd><code>com.photopainter.console</code></dd></div>
+            <div class="detail-row"><dt>更新时间</dt><dd><time datetime="{{PUBLISHED_AT}}" data-pp="published">{{PUBLISHED_AT}}</time></dd></div>
+            <div class="detail-row"><dt>APK SHA-256</dt><dd><code data-pp="sha256">{{SHA256}}</code></dd></div>
+            <div class="detail-row"><dt>签名证书 SHA-256</dt><dd><code>{{SIGNER_SHA256}}</code></dd></div>
+            <div class="detail-row"><dt>版本清单</dt><dd><a href="latest.json">latest.json</a>（应用内更新同样读取此同源清单）</dd></div>
+          </dl>
+        </div>
+
+        <div class="panel">
+          <h3 class="subhead">本次更新说明</h3>
+          <ul class="notes-list" data-pp="notes">
+            {{RELEASE_NOTES_HTML}}
+          </ul>
+          <div class="mt-24">
+            <h3 class="subhead">更新机制</h3>
+            <ul class="notes-list">
+              <li><strong>网页界面与功能：</strong>云端发布后，下次加载或刷新自动生效，无需重新安装。</li>
+              <li><strong>应用壳（权限、原生能力、图标等）：</strong>启动时读取同源 <code>latest.json</code>；有新版本则在应用内提示，点“立即更新”后由应用下载、校验并打开系统安装程序。</li>
+              <li><strong>数据保留：</strong>应用内升级为原位覆盖安装，保留 WebView 登录状态与本地数据；安装时仍需按 Android 系统提示确认一次。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap section" aria-labelledby="faq-title">
+      <div class="section-head">
+        <div>
+          <h2 id="faq-title">可能还想知道</h2>
+        </div>
+      </div>
+      <div class="faq">
+        <details>
+          <summary>为什么网页更新可以自动生效，应用壳却要确认一次？</summary>
+          <p>手机里的应用实际加载的是云端网页控制台，所以界面、页面和网页功能改动都在云端完成，重新加载即同步。而权限、图标、原生文件选择或下载能力属于安装包里的原生壳，Android 要求安装包升级必须经过系统安装确认，应用不能静默替换自身。应用只负责在站内发现、下载并校验更新，然后为你打开系统安装界面。</p>
+        </details>
+        <details>
+          <summary>应用内的“立即更新”会让我重新登录或丢失数据吗？</summary>
+          <p>不会。更新使用相同的包名与同一把发布签名密钥覆盖安装，Android 会保留应用数据与 WebView 登录 Cookie。请不要自行卸载旧版本，否则系统会清除应用数据，需要重新登录。</p>
+        </details>
+        <details>
+          <summary>下载的帧图、固件文件保存在哪里？</summary>
+          <p>Android 10 及以上保存在系统「下载/PhotoPainter」文件夹中，可在文件管理器或系统下载列表里找到；Android 8–9 保存在应用专属的下载目录，无需额外存储权限。帧图保留 <code>.e6r1</code> 后缀，固件保留 <code>.bin</code> 后缀。</p>
+        </details>
+        <details>
+          <summary>支持哪些功能？拍照或录音可以直接在控制台完成吗？</summary>
+          <p>设备、相册、工作室、AI、账号与管理员等网页端功能都通过同一套响应式页面提供。选择照片、音频或固件文件时，会打开 Android 系统文件选择器（相册支持多选）；当前网页控制台本身不包含在浏览器内直接拍照或录音的接口，因此应用也不会额外申请相机或麦克风权限。</p>
+        </details>
+        <details>
+          <summary>安装时提示“未知来源”或 Play Protect 警告，该怎么办？</summary>
+          <p>因为这是自签名安装包，不是来自应用商店，系统会给出提示。请确认你是从本控制台的同域下载页获取的文件，并在浏览器或文件管理器设置中临时允许“安装未知应用”。安装完成后，可在系统设置中收回该权限。后续应用内更新使用的是应用自己的“安装未知应用”授权，同样可以按需关闭。</p>
+        </details>
+        <details>
+          <summary>以后如何手动获取最新版？</summary>
+          <p>继续访问本页即可：页面和下载按钮会指向云端最新版本。也可以下载 <a href="latest.json">latest.json</a> 查看当前版本、SHA-256 与签名证书指纹。已在使用的应用会自动检查应用壳更新，无需每次回来手动下载。</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap section" aria-label="下载控制台">
+      <div class="cta-panel">
+        <div>
+          <h2>现在就把控制台装进手机。</h2>
+          <p>v<span data-pp="version">{{VERSION_NAME}}</span> · {{APK_SIZE_LABEL}} · {{MIN_SDK_LABEL}} 及以上 · 与云端网页自动同步</p>
+        </div>
+        <a class="btn btn-primary" href="{{APK_FILE}}" download data-apk-link>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
+          下载 Android APK
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap site-footer">
+    <span>PhotoPainter · 云端相框控制台 · Android 控制台</span>
+    <span><a href="/">返回网页控制台</a> · <a href="#top">回到顶部 ↑</a></span>
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      function setText(name, value) {
+        if (value === null || value === undefined || value === "") return;
+        document.querySelectorAll('[data-pp="' + name + '"]').forEach(function (el) {
+          el.textContent = String(value);
+        });
+      }
+
+      function formatSize(bytes) {
+        if (typeof bytes !== "number" || !isFinite(bytes) || bytes <= 0) return "";
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+        return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+      }
+
+      fetch("latest.json", { cache: "no-store" })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (data) {
+          if (!data || data.package !== "com.photopainter.console") return;
+          setText("version", data.versionName);
+          setText("code", data.versionCode);
+          setText("size", formatSize(data.size));
+          setText("bytes", data.size);
+          setText("sha256", data.sha256);
+          setText("published", data.publishedAt);
+          if (data.publishedAt) {
+            var date = new Date(data.publishedAt);
+            if (!isNaN(date.getTime())) {
+              setText("date", date.toISOString().slice(0, 10));
+            }
+          }
+          if (typeof data.apkUrl === "string" && data.apkUrl) {
+            var apkHref;
+            try {
+              apkHref = new URL(data.apkUrl, window.location.href).href;
+            } catch (e) {
+              apkHref = data.apkUrl;
+            }
+            if (apkHref.indexOf("https://") === 0 || apkHref.indexOf(window.location.origin + "/") === 0) {
+              document.querySelectorAll("[data-apk-link]").forEach(function (el) {
+                el.setAttribute("href", apkHref);
+                if (el.textContent && el.textContent.indexOf("photopainter-console") !== -1) {
+                  el.textContent = data.apkUrl;
+                }
+              });
+            }
+          }
+          if (typeof data.notes === "string" && data.notes) {
+            var list = document.querySelector('[data-pp="notes"]');
+            if (list) {
+              list.textContent = "";
+              data.notes.split(/\r?\n/).forEach(function (line) {
+                var note = line.replace(/^\s*[•\-]\s*/, "").trim();
+                if (!note) return;
+                var li = document.createElement("li");
+                li.textContent = note;
+                list.appendChild(li);
+              });
+            }
+          }
+        })
+        .catch(function () { /* Static content rendered by the build remains usable. */ });
+    })();
+  </script>
+</body>
+</html>

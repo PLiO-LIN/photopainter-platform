@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same design tokens as web/src/index.css. -->
+    <color name="pp_canvas">#FAF9F9</color>
+    <color name="pp_surface">#FFFFFF</color>
+    <color name="pp_chip">#F2F0F0</color>
+    <color name="pp_chip_strong">#E8E5E5</color>
+    <color name="pp_primary">#9DD2FF</color>
+    <color name="pp_primary_deep">#7CC1F6</color>
+    <color name="pp_link">#0B57D0</color>
+    <color name="pp_ink">#1F1F1F</color>
+    <color name="pp_muted">#444746</color>
+    <color name="pp_quiet">#737373</color>
+    <color name="pp_danger">#A1332A</color>
+    <color name="pp_success">#1A6A46</color>
+</resources>

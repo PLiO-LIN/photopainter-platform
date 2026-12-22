@@ -7,6 +7,8 @@ PhotoPainter 是一个面向 **ESP32-S3 PhotoPainter 800×480 六色墨水屏相
 > **实现快照（2026-12-22 03:55 +08:00）**：Phase 0→4 的 `backend/`、`web/`、`firmware/` 与 `deploy/` 已落地并部署至独立生产入口 `https://<cred.host>:11400`；线上功能验收 87/87、设备协议全链路、浏览器 QA 54/54、后端单测 38、固件 host 测试 131 + IDF 构建通过。**未做真实 ESP32 硬件验证，未配置真实付费 AI Key，未烧录固件**；部署使用短周期 IP 证书且验收时忽略证书校验。完整证据、运维说明与未验证边界见根目录 [`MORNING_REPORT.md`](MORNING_REPORT.md) 与 [`PROGRESS.md`](PROGRESS.md)。架构文档中的 Phase 0 闸门/真机验收要求仍保留，不因代码完成而视为已满足。
 >
 > **后续部署（2026-12-22 12:00 +08:00）**：反重力改版（E6 OKLab/5 种抖动/3 套色板、14 套模板、Studio、设备同步、内容源与品牌 Logo）及审阅修复已部署到 release `20261222-115533`（bundle `index-CzUidK4V.js`），`main` 为 `6d077cd`。本次上线验证、部署前备份与回滚方式见 [`PROGRESS.md`](PROGRESS.md) 的「2026-12-22 12:00 改版上线记录」；真实硬件与付费 AI 联调仍未验证。
+>
+> **Android 控制台（2026-12-22 15:55 +08:00）**：官方 Android WebView 壳 `com.photopainter.console` v1.1.0 已构建、签名并上线：下载页 `https://<cred.host>:11400/download/android/`，更新清单 `/download/android/latest.json`。它直接加载同一线上网页，界面/功能随云端发布下次加载即同步；只有壳自身更新才走站内提示 → 下载校验 → 系统安装确认。**本机没有 Android 真机或模拟器，未做设备端安装运行验证**；架构、发布 runbook 与验证边界见 [`android/README.md`](android/README.md)。
 
 ## 架构要点
 
@@ -29,7 +31,8 @@ docs/
   architecture/  01-review.md、02-device-protocol-v1.md、03-data-model-v1.md
   adr/           0001-stack-and-memory.md ... 0007-design-system-and-headless-ops.md
   design/        DESIGN-gemini.md（用户提供的设计参考，原样保留）
-  evidence/      live-acceptance-2026-12-22.json、ui/（60 PNG、qa-report.json、journey-album-report.json、UI_QA.md）
+  evidence/      live-acceptance-2026-12-22.json、ui/（60 PNG、qa-report.json、journey-album-report.json、UI_QA.md）、
+                 android/（下载页 desktop/mobile 截图、QA 报告与上线校验摘要）
 backend/
   app/           FastAPI 1.1.0：config/db/models/security/deps/...、routers/{auth,media,albums,studio,devices,
                  device_protocol,files,integrations,public,admin,ai,mcp}.py、services/{e6,render,templates,media,
@@ -45,6 +48,11 @@ deploy/
   nginx/photopainter.conf.template   独立 :11400 server block（反代 127.0.0.1:8140）
   systemd/                  api / worker / beat / tls-check.service / tls-check.timer
   scripts/check_tls.py      root 只读取公钥到期摘要 → $DATA_DIR/tls_cert_expiry.json
+android/
+  README.md                  架构、原生能力、更新协议、构建/签名/发布 runbook、已验证与未验证边界
+  version.json / build.py    版本与发布说明；纯标准库构建 → aapt2 → javac → d8 → zipalign → apksigner
+  app/src/main/              原生 WebView 壳（MainActivity）、更新管理（UpdateManager）、只读 APK Provider（UpdateApkProvider）
+  site/index.html            同源下载页模板（产物写入 android/dist/，在线路径 /download/android/）
 firmware/
   components/cloud_mode/    Cloud 模式：app、display、config、audio、crypto、http、ota、wifi、qrcodegen
   components/cloud_core/    E6R1、工具函数
@@ -53,7 +61,7 @@ firmware/
   build/xiaozhi.bin         构建产物（.gitignore 排除；4,123,968 B，IDF 6.1 build 成功）
 ```
 
-部署路径 `/srv/photopainter/{releases,venv,data,current}` 与 `127.0.0.1:8140` 为实际生产路径（回环/服务端路径）；仓库不包含服务器凭据、真实主机 IP、私钥或运行数据。`scripts/`、旧 `app/` 等空目录/历史草稿不属于最终交付。
+部署路径 `/srv/photopainter/{releases,venv,data,current,apk}` 与 `127.0.0.1:8140` 为实际生产路径（回环/服务端路径）；仓库不包含服务器凭据、真实主机 IP、私钥、Android 发布密钥或运行数据。`scripts/`、旧 `app/` 等空目录/历史草稿不属于最终交付。
 
 ## 文档入口（建议按此顺序阅读）
 
@@ -69,6 +77,7 @@ firmware/
    - [ADR-0006 无 Key 回退与如实状态](docs/adr/0006-no-key-fallback-honest-states.md)
    - [ADR-0007 设计系统与无头部署运维](docs/adr/0007-design-system-and-headless-ops.md)
 5. [设计参考：Gemini Analysis（DESIGN-gemini.md）](docs/design/DESIGN-gemini.md) — 用户提供的全站设计原则，**原样保留**，含其 `analyzedBy` 与 `license` 行；全站 UI 以它为准，第三方素材与品牌名不复制。
+6. [Android 控制台说明](android/README.md) — WebView 同源壳、照片/音频/固件选择与下载、网页指纹刷新、应用壳更新协议、构建签名发布 runbook，以及**未在真机/模拟器验证**的明确边界。
 
 `docs/architecture/` 下三个文件名中的 `v1` 为历史兼容名称，内容版本以各文件顶部的 v1.1 批准记录为准。
 
@@ -89,6 +98,7 @@ firmware/
 - 公开文档只包含脱敏设计与占位符（`<SERVER_HOST>`、`<PUBLIC_BASE_URL>`、`<SERIAL_PORT>`、`<EXAMPLE_DOMAIN>`）；代码/配置与文档均不应包含真实公网 IP、个人路径、SSH 凭据、串口设备名、证书路径/序列号、签名私钥或第三方 API 密钥。若在实现中发现此类内容，请按安全漏洞处理。
 - 如发现安全漏洞或疑似密钥泄露，请**不要**在公开 issue 中披露细节，使用 GitHub 仓库的私密漏洞报告渠道（Security → Report a vulnerability）或直接联系维护者；请同时避免粘贴可用的凭据、Cookie、设备 token 或完整签名 URL。
 - 部署配置、环境变量文件、证书材料与续期运维手册只保存在服务器侧，不随仓库分发，也不应进入日志或截图。
+- Android 发布 keystore、密码与 `android/local.properties` 只保存在私有运维目录/离线备份；`android/{build,dist}/` 已 gitignore，仓库不含真实 host 或密钥。发布签名证书 SHA-256 是公开校验信息，会出现在 `latest.json` 与下载页。
 
 ## 许可证说明
 

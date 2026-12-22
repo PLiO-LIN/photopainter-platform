@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand shell matching the web tokens; the console itself is the remote web app. -->
+    <style name="Theme.PhotoPainter.Base" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:colorBackground">@color/pp_canvas</item>
+        <item name="android:colorBackgroundFloating">@color/pp_surface</item>
+        <item name="android:statusBarColor">@color/pp_canvas</item>
+        <item name="android:navigationBarColor">@color/pp_canvas</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">@color/pp_link</item>
+        <item name="android:colorControlActivated">@color/pp_link</item>
+        <item name="android:colorControlHighlight">#339DD2FF</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowContentTransitions">false</item>
+        <item name="android:windowActivityTransitions">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowDisablePreview">false</item>
+    </style>
+
+    <style name="Theme.PhotoPainter" parent="Theme.PhotoPainter.Base" />
+</resources>

@@ -61,3 +61,15 @@ Thumbs.db
 docs/evidence/**/*.webm
 docs/evidence/**/*.zip
 docs/evidence/**/*.tar.gz
+
+# Android console: local build outputs, host config and signing material.
+# The release keystore + password live outside the repository; never commit them.
+android/build/
+android/dist/
+android/local.properties
+android/*.jks
+android/*.p12
+android/*.keystore
+android/keystore*.json
+android/**/*.apk
+android/**/*.aab

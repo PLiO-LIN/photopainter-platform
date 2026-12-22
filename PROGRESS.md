@@ -1,7 +1,7 @@
 # PhotoPainter 平台 — 实施进度（PROGRESS）
 
-**最后更新**：2026-12-22 12:03（Asia/Shanghai）
-**当前状态**：Phase 0→4 已实现并部署至独立生产入口 `https://<cred.host>:11400`；初始 git 快照与 12:00 改版均已推送到 GitHub `PLiO-LIN/photopainter-platform` 的 `main`。最新线上 release 为 `20261222-115533`（前端 bundle `index-CzUidK4V.js`）。
+**最后更新**：2026-12-22 15:55（Asia/Shanghai）
+**当前状态**：Phase 0→4 已实现并部署至独立生产入口 `https://<cred.host>:11400`；初始 git 快照与 12:00 改版均已推送到 GitHub `PLiO-LIN/photopainter-platform` 的 `main`。最新线上 release 为 `20261222-115533`（前端 bundle `index-CzUidK4V.js`）。Android 控制台 APK v1.1.0 已上线 `/download/android/`。
 **最终证据**：`MORNING_REPORT.md`、`docs/evidence/live-acceptance-2026-12-22.json`、`docs/evidence/ui/`。
 
 ## 2026-12-22 12:00 改版上线记录
@@ -13,6 +13,13 @@
 - **上线验证**：后端离线单测 **48 passed**（新增蓝噪保真与周五跨午夜场景回归）；`compileall` 通过；前端 `tsc --noEmit`、`eslint src`、`npm run build` 均通过；api/worker/beat/nginx **全部 active**；`/healthz` 返回 db/redis ok；公网入口 `/` 与新 JS 资源 200，JS SHA-256 与本地构建一致；`/api/v1/templates` 返回 14 套、`/api/v1/palettes` 返回 3 套；`note_card_v1` + `blue_noise` 的只读预览（`save:false`）返回 200、`frame_id=null`、`resolved_texts` 正确，并返回新的 `edit.strength` / `edit.extra_asset_ids` 字段；重启后 API/worker/beat 无 error 级日志，nginx 在 11:58:00 重启瞬间出现短暂 `connection refused`，随后为新 bundle 的请求均正常。
 - **本次未重跑**：旧 release 的 87 项 live 验收与 54 步浏览器 QA 未针对本 release 重跑；真实 ESP32 硬件与真实付费 AI 联调仍不在已验证范围。
 - **已知遗留 UI 小问题**：二维码开关仍对所有模板显示（部分模板不渲染 QR）；`note_card_v1` 的「显示模板文字」开关无效。
+
+## 2026-12-22 15:55 Android 控制台 v1.1.0 上线记录
+
+- **实现**：新增 `android/` 原生 WebView 壳（`com.photopainter.console`，`1.1.0`/`versionCode 1`，minSdk 26 / targetSdk 34）：直接加载同一线上响应式控制台，补齐文件选择、帧图/固件下载、新窗口路由、错误页、返回键导航；网页更新按 HTML 指纹提示刷新；应用壳更新走同源 `latest.json` → 站内下载（SHA-256）→ `PackageManager` 归档包名/版本/签名证书固定校验 → 系统安装确认。详见 [`android/README.md`](android/README.md)。
+- **发布**：产物上传至生产 `/srv/photopainter/apk/download/android/`（独立于 `releases/`，不随网页回滚），Nginx 模板与线上配置新增 `/download/android/` 静态 location；下载页 `https://<cred.host>:11400/download/android/`，清单 `latest.json`。APK 107,895 B，SHA-256 `53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a`，签名证书 SHA-256 `ddee117b1208d73be960f6aab9f05ced1866efb7382cccefa3b6e1c75a1d7872`（RSA 3072，PKCS12；keystore/密码在私有运维目录，不进 git）。配置备份：`/srv/photopainter/backups/photopainter.conf.pre-android-20261222-074019`。
+- **验证**：`python android/build.py` → BUILD OK（aapt2/javac 8/d8/min-api 26/zipalign/apksigner v2+v3）；权限恰为 INTERNET、ACCESS_NETWORK_STATE、REQUEST_INSTALL_PACKAGES；Playwright 本地与线上 HTTPS 下载页（1440/390）均无 console error、无横向溢出、无占位符，线上 APK 字节哈希与清单一致；`/healthz`、`/` 正常且 root HTML 哈希部署前后不变，api/worker/beat/nginx 均 active，当次无新增 nginx error。证据见 [`docs/evidence/android/`](docs/evidence/android/README.md)。
+- **未验证（如实）**：本机无 Android 真机或模拟器（`adb devices` 为空），以上仅为构建/静态/无头浏览器/HTTP 发布验证；WebView 内的实际安装、文件选择、下载、返回、错误页与站内更新安装流程均未在设备端运行，需维护者按 `android/README.md` 的真机清单验证。真实 ESP32 硬件、付费 AI、固件改动（本次未触碰）边界不变。
 
 ## 阶段时间线（2026-12-21 晚 → 2026-12-22 凌晨）
 

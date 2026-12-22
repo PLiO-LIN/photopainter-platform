@@ -1,0 +1,77 @@
+{
+  "checked_at_utc": "2026-12-22T07:54:48.210739+00:00",
+  "version": {
+    "name": "1.1.0",
+    "code": 1
+  },
+  "apk": {
+    "size": 107895,
+    "sha256": "53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a",
+    "signer_sha256": "ddee117b1208d73be960f6aab9f05ced1866efb7382cccefa3b6e1c75a1d7872"
+  },
+  "redirect": {
+    "status": 301,
+    "location": "https://<cred.host>:11400/download/android/"
+  },
+  "files": {
+    "index": {
+      "status": 200,
+      "bytes": 38247,
+      "sha256": "9b81e2fbf7df70f8520fd15b676306557e4448bfadb5675f0e26cf62c592a8cc",
+      "content_type": "text/html",
+      "cache_control": "no-cache",
+      "x_content_type_options": "nosniff",
+      "strict_transport_security": "max-age=31536000",
+      "content_length": "38247"
+    },
+    "manifest": {
+      "status": 200,
+      "bytes": 830,
+      "sha256": "07e36eda12799a4f16516e81e510781fa816a61f1c933d1de896dd820589d212",
+      "content_type": "application/json",
+      "cache_control": "no-cache",
+      "x_content_type_options": "nosniff",
+      "strict_transport_security": "max-age=31536000",
+      "content_length": "830"
+    },
+    "apk_versioned": {
+      "status": 200,
+      "bytes": 107895,
+      "sha256": "53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a",
+      "content_type": "application/vnd.android.package-archive",
+      "cache_control": "no-cache",
+      "x_content_type_options": "nosniff",
+      "strict_transport_security": "max-age=31536000",
+      "content_length": "107895"
+    },
+    "apk_stable": {
+      "status": 200,
+      "bytes": 107895,
+      "sha256": "53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a",
+      "content_type": "application/vnd.android.package-archive",
+      "cache_control": "no-cache",
+      "x_content_type_options": "nosniff",
+      "strict_transport_security": "max-age=31536000",
+      "content_length": "107895"
+    }
+  },
+  "healthz": {
+    "status": 200,
+    "sha256": "b02c09e5e017249c5e8a4c04f8f4e8b988b968d8b625a61e20d576b2cb773661"
+  },
+  "root": {
+    "status": 200,
+    "sha256": "bce732753c54c865442c188fd1ae988665ef509b3b1ece2a1b1b388660e72d3c"
+  },
+  "root_unchanged_during_deploy": true,
+  "services_active": [
+    "active",
+    "active",
+    "active",
+    "active"
+  ],
+  "nginx_android_location": true,
+  "nginx_config_backup": "photopainter.conf.pre-android-20261222-075441",
+  "new_nginx_error_log_lines": "",
+  "note": "Verified from the local release host over HTTPS with default CA validation (no verify bypass). Host/IP redacted; full private report stays outside git."
+}

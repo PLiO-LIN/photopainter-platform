@@ -47,6 +47,30 @@ server {
         chunked_transfer_encoding on;
     }
 
+    # Android console: static download page, update manifest and signed APKs.
+    # Files live outside release directories so rolling back the web app never
+    # removes the APK or breaks the in-app update manifest.
+    location = /download/android {
+        return 301 /download/android/;
+    }
+
+    location ^~ /download/android/ {
+        root /srv/photopainter/apk;
+        index index.html;
+        default_type application/octet-stream;
+        types {
+            text/html html htm;
+            application/json json;
+            application/vnd.android.package-archive apk;
+            image/svg+xml svg;
+            text/plain txt;
+        }
+        try_files $uri $uri/ =404;
+        add_header Cache-Control "no-cache" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8140;
         proxy_http_version 1.1;

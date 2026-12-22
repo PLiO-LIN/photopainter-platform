@@ -1,0 +1,28 @@
+{
+  "desktop": {
+    "status": 200,
+    "protocol": "https:",
+    "title": "PhotoPainter Android 控制台 · 下载",
+    "h1": "把相框控制台， 装进手机。",
+    "version": "1.1.0",
+    "sha": "53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a",
+    "overflowX": 0,
+    "placeholderLeft": false,
+    "hasHttps": true,
+    "linksAllHttpsSameHost": true,
+    "errors": []
+  },
+  "mobile": {
+    "status": 200,
+    "protocol": "https:",
+    "title": "PhotoPainter Android 控制台 · 下载",
+    "h1": "把相框控制台， 装进手机。",
+    "version": "1.1.0",
+    "sha": "53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a",
+    "overflowX": 0,
+    "placeholderLeft": false,
+    "hasHttps": true,
+    "linksAllHttpsSameHost": true,
+    "errors": []
+  }
+}

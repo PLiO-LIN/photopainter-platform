@@ -1,0 +1,87 @@
+{
+  "note": "Headless Chromium (Playwright) against local android/dist/index.html served over localhost; no console errors, failed requests or horizontal overflow. Desktop 1440x1100, mobile 390x844 (DPR 2).",
+  "results": {
+    "desktop": {
+      "httpStatus": 200,
+      "title": "PhotoPainter Android 控制台 · 下载",
+      "h1": "把相框控制台， 装进手机。",
+      "readyState": "complete",
+      "versionTexts": [
+        "1.1.0",
+        "1.1.0",
+        "1.1.0",
+        "1.1.0"
+      ],
+      "sizeTexts": [
+        "105 KB",
+        "105 KB"
+      ],
+      "sha256Texts": [
+        "53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a",
+        "53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a"
+      ],
+      "publishedTexts": [
+        "2026-12-22T07:50:52Z"
+      ],
+      "notes": [
+        "PhotoPainter Android 控制台首个版本（Android 8.0 及以上）",
+        "界面、交互与功能与手机网页版一致：设备、相册、工作室、AI、账号与管理员功能",
+        "支持照片/音频/固件选择，支持帧图与固件下载，支持返回键页面导航",
+        "网页界面云端发布后自动同步；应用壳更新在站内确认并交给系统安装，保留登录与数据"
+      ],
+      "apkLinks": [
+        "photopainter-console-1.1.0.apk",
+        "photopainter-console-1.1.0.apk",
+        "photopainter-console-1.1.0.apk"
+      ],
+      "placeholderLeft": false,
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "bodyHeight": 3070,
+      "consoleErrors": [],
+      "screenshot": "download-desktop.png",
+      "fullPageScreenshot": "download-desktop-full.png"
+    },
+    "mobile": {
+      "httpStatus": 200,
+      "title": "PhotoPainter Android 控制台 · 下载",
+      "h1": "把相框控制台， 装进手机。",
+      "readyState": "complete",
+      "versionTexts": [
+        "1.1.0",
+        "1.1.0",
+        "1.1.0",
+        "1.1.0"
+      ],
+      "sizeTexts": [
+        "105 KB",
+        "105 KB"
+      ],
+      "sha256Texts": [
+        "53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a",
+        "53ce0744567f52b84be1cbdfeae1fb94d7ead08070f32cd30dbb5fbeb3f0374a"
+      ],
+      "publishedTexts": [
+        "2026-12-22T07:50:52Z"
+      ],
+      "notes": [
+        "PhotoPainter Android 控制台首个版本（Android 8.0 及以上）",
+        "界面、交互与功能与手机网页版一致：设备、相册、工作室、AI、账号与管理员功能",
+        "支持照片/音频/固件选择，支持帧图与固件下载，支持返回键页面导航",
+        "网页界面云端发布后自动同步；应用壳更新在站内确认并交给系统安装，保留登录与数据"
+      ],
+      "apkLinks": [
+        "photopainter-console-1.1.0.apk",
+        "photopainter-console-1.1.0.apk",
+        "photopainter-console-1.1.0.apk"
+      ],
+      "placeholderLeft": false,
+      "overflowX": 0,
+      "scrollWidth": 390,
+      "bodyHeight": 5217,
+      "consoleErrors": [],
+      "screenshot": "download-mobile.png",
+      "fullPageScreenshot": "download-mobile-full.png"
+    }
+  }
+}
