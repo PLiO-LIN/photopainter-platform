@@ -10,7 +10,7 @@ menu "PhotoPainter Cloud"
 
     config CLOUD_FIRMWARE_VERSION
         string "Semantic version reported by this firmware build"
-        default "2.6.0-cloud.1"
+        default "2.6.1-cloud.2"
         help
             Must exactly equal the version of the matching published OTA
             release manifest when this image is uploaded. The running image
@@ -19,6 +19,18 @@ menu "PhotoPainter Cloud"
 
     config CLOUD_FIRMWARE_BUILD
         string "Human-readable firmware build identifier"
-        default "20261222.1"
+        default "20261224.1"
+
+    config CLOUD_XIAOZHI_VOICE
+        bool "Enable the XiaoZhi cloud voice assistant (wake word + TTS) in Cloud mode"
+        default y
+        help
+            Runs the native XiaoZhi audio service (ESP-SR wake word, Opus,
+            WebSocket protocol) alongside the cloud app. It reuses the
+            existing native device credentials (OTA / websocket NVS) and the
+            cloud board's ES8311/ES7210 codec; it never runs XiaoZhi OTA or
+            touches the cloud sync/display logic. Disable to restore the old
+            cloud-only firmware without the extra RAM/flash and always-awake
+            behaviour.
 
 endmenu

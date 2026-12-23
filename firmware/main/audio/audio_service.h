@@ -134,6 +134,9 @@ public:
     bool IsAfeWakeWord();
 
     void EnableWakeWordDetection(bool enable);
+    // Ask the input task to disable the codec input as soon as nothing needs it.
+    // No-op while wake word detection or voice processing is still running.
+    void RequestAudioInputStop();
     void ReleaseWakeWordResources();
     void EnableVoiceProcessing(bool enable);
     void EnableAudioTesting(bool enable);

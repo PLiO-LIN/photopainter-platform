@@ -10,6 +10,12 @@ extern "C" {
 
 /* Create the shared codec mutex; the ES8311 path and decoders are brought up lazily. */
 bool cloud_audio_init(void);
+/*
+ * Bring up the shared CodecPort lazily and return its raw ESP codec device
+ * handles as (void *). Used by cloud voice to run the native AudioService on
+ * the same single ES8311/ES7210 pair without a second I2S or codec init.
+ */
+bool cloud_audio_codec_handles(void **playback, void **record);
 
 typedef bool (*cloud_audio_pcm_fill_t)(void *ctx, uint32_t frame_offset,
                                        int16_t *stereo_out, uint32_t frame_count);

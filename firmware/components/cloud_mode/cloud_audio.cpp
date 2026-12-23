@@ -1,4 +1,5 @@
 #include "cloud_audio.h"
+#include "sdkconfig.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -70,6 +71,20 @@ bool ensure_codec_locked() {
     return g_codec != nullptr;
 }
 
+#ifdef CONFIG_CLOUD_XIAOZHI_VOICE
+/* Defined in main/cloud_voice.cpp. The voice manager lends the single I2S bus
+ * to cloud cues only while no XiaoZhi session is using it. */
+extern "C" bool cloud_voice_audio_acquire(void);
+extern "C" void cloud_voice_audio_release(void);
+struct CloudVoiceAudioGate {
+    bool held = false;
+    CloudVoiceAudioGate() { held = cloud_voice_audio_acquire(); }
+    ~CloudVoiceAudioGate() {
+        if (held) cloud_voice_audio_release();
+    }
+};
+#endif
+
 bool ensure_decoders() {
     if (g_decoders_registered) return true;
     esp_audio_err_t rc1 = esp_audio_dec_register_default();
@@ -92,6 +107,13 @@ bool decode_and_play(const uint8_t *ogg, size_t len, int volume, char *error_cod
         set_err(error_code, error_size, "AUDIO_DECODER_INIT");
         return false;
     }
+#ifdef CONFIG_CLOUD_XIAOZHI_VOICE
+    CloudVoiceAudioGate voice_gate;
+    if (!voice_gate.held) {
+        set_err(error_code, error_size, "AUDIO_VOICE_BUSY");
+        return false;
+    }
+#endif
     if (volume < 0) volume = 0;
     if (volume > 100) volume = 100;
 
@@ -248,6 +270,19 @@ bool cloud_audio_init(void) {
     return g_codec_mutex != nullptr;
 }
 
+bool cloud_audio_codec_handles(void **playback, void **record) {
+    if (playback == nullptr || record == nullptr) return false;
+    if (!cloud_audio_init()) return false;
+    if (xSemaphoreTake(g_codec_mutex, portMAX_DELAY) != pdTRUE) return false;
+    bool ok = ensure_codec_locked();
+    if (ok) {
+        *playback = static_cast<void *>(g_codec->GetPlaybackHandle());
+        *record = static_cast<void *>(g_codec->GetRecordHandle());
+    }
+    xSemaphoreGive(g_codec_mutex);
+    return ok;
+}
+
 bool cloud_audio_has_last(void) { return g_clip != nullptr && g_clip_len > 0; }
 
 bool cloud_audio_fetch_url(const char *url, uint32_t byte_size, const char *sha256,
@@ -310,6 +345,13 @@ bool cloud_audio_play_pcm(uint32_t sample_rate, uint32_t frame_count,
         set_err(error_code, error_size, "PCM_ARGUMENT");
         return false;
     }
+#ifdef CONFIG_CLOUD_XIAOZHI_VOICE
+    CloudVoiceAudioGate voice_gate;
+    if (!voice_gate.held) {
+        set_err(error_code, error_size, "PCM_VOICE_BUSY");
+        return false;
+    }
+#endif
     if (!cloud_audio_init()) {
         set_err(error_code, error_size, "PCM_LOCK");
         return false;

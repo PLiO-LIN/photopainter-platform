@@ -549,8 +549,10 @@ void AudioService::SetDecodeSampleRate(int sample_rate, int frame_duration) {
     decoder_duration_ms_ = frame_duration;
     decoder_frame_size_ = decoder_sample_rate_ / 1000 * frame_duration;
 
-    auto codec = Board::GetInstance().GetAudioCodec();
-    if (decoder_sample_rate_ != codec->output_sample_rate()) {
+    // The codec was handed to Initialize(); using it directly avoids constructing
+    // the native board in Cloud mode (where Board::GetInstance() is a cloud board).
+    auto codec = codec_;
+    if (codec != nullptr && decoder_sample_rate_ != codec->output_sample_rate()) {
         ESP_LOGI(TAG, "Resampling audio from %d to %d", decoder_sample_rate_,
                  codec->output_sample_rate());
         if (output_resampler_ != nullptr) {
@@ -689,6 +691,21 @@ void AudioService::EnableWakeWordDetection(bool enable) {
             audio_engine_->EnableWakeWordDetection(false);
         }
         xEventGroupClearBits(event_group_, AS_EVENT_WAKE_WORD_RUNNING);
+        // No wake word and no voice processing left: let the input task close
+        // the microphone right away instead of waiting for its idle timer.
+        // Cloud mode uses this to hand the single I2S bus over to cue playback.
+        if ((xEventGroupGetBits(event_group_) &
+             (AS_EVENT_AUDIO_PROCESSOR_RUNNING | AS_EVENT_AUDIO_TESTING_RUNNING)) == 0) {
+            xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_INPUT_STOP_REQUEST);
+        }
+    }
+}
+
+void AudioService::RequestAudioInputStop() {
+    if ((xEventGroupGetBits(event_group_) &
+         (AS_EVENT_WAKE_WORD_RUNNING | AS_EVENT_AUDIO_PROCESSOR_RUNNING |
+          AS_EVENT_AUDIO_TESTING_RUNNING)) == 0) {
+        xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_INPUT_STOP_REQUEST);
     }
 }
 

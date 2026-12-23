@@ -10,6 +10,7 @@
 #include "button_bsp.h"
 #include "cJSON.h"
 #include "cloud_audio.h"
+#include "cloud_environment.h"
 #include "cloud_config.h"
 #include "cloud_crypto.h"
 #include "cloud_display.h"
@@ -18,6 +19,7 @@
 #include "cloud_sound.h"
 #include "cloud_util.h"
 #include "cloud_wifi.h"
+#include "cloud_voice.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -179,6 +181,8 @@ bool read_power(void) {
                              ? p.battery_percent : -1;
     np.battery_mv = (np.valid && p.battery_present && p.battery_mv >= 2500 && p.battery_mv <= 5000)
                         ? p.battery_mv : -1;
+    /* SHTC3 is on this board and is independent of PMIC validity. */
+    np.env_valid = cloud_environment_read(&np.temperature_c, &np.humidity_rh);
     if (!np.valid) {
         snprintf(np.error_code, sizeof(np.error_code), "POWER_READ_FAILED");
     } else if (np.battery_present && (np.battery_percent < 0 || np.battery_mv <= 0)) {
@@ -484,6 +488,13 @@ std::string build_sync_body(const char *request_id, int *acks_added, bool includ
     else cJSON_AddNullToObject(power, "charging");
     if (g_power.error_code[0]) cJSON_AddStringToObject(power, "error_code", g_power.error_code);
     cJSON_AddItemToObject(root, "power", power);
+    if (g_power.env_valid) {
+        cJSON *environment = cJSON_CreateObject();
+        cJSON_AddNumberToObject(environment, "temperature_c", g_power.temperature_c);
+        cJSON_AddNumberToObject(environment, "humidity_rh", g_power.humidity_rh);
+        cJSON_AddStringToObject(environment, "source", "shtc3");
+        cJSON_AddItemToObject(root, "environment", environment);
+    }
 
     cJSON *network = cJSON_CreateObject();
     cJSON_AddNumberToObject(network, "wifi_rssi", cloud_wifi_rssi());
@@ -1784,6 +1795,7 @@ void cloud_main_loop(void) {
         }
         if (g_request_reboot || g_request_provision_confirm || g_sync_requested) continue;
         read_power();
+        cloud_voice_tick();
         now = (int64_t)time(nullptr);
         if (g_next_sync_epoch <= 0) g_next_sync_epoch = now + 15;
         if (g_next_sync_epoch <= now) {
@@ -1791,11 +1803,13 @@ void cloud_main_loop(void) {
             continue;
         }
         bool stay_awake = g_trial_pending || (power_is_usb() && g_settings.usb_realtime);
+        if (cloud_voice_should_stay_awake()) stay_awake = true;
         if (stay_awake) {
             while ((int64_t)time(nullptr) < g_next_sync_epoch) {
                 if (g_trial_pending) maybe_rollback_trial(false);
                 handle_buttons();
                 if (g_request_reboot || g_request_provision_confirm || g_sync_requested) break;
+                cloud_voice_tick();
                 int64_t left = g_next_sync_epoch - (int64_t)time(nullptr);
                 if (left <= 0) break;
                 if (left > 1) vTaskDelay(pdMS_TO_TICKS(200));
@@ -1853,5 +1867,6 @@ void cloud_app_start(void) {
     if (!cloud_net_init()) ESP_LOGE(TAG, "network init failed");
     ESP_LOGI(TAG, "cloud app start fw=%s partition=%s token=%d trial=%d", CLOUD_FW_VERSION,
              g_running_partition, (int)g_token_valid, (int)g_trial_pending);
+    cloud_voice_start((uint8_t)(g_settings.audio_volume > 100 ? 100 : g_settings.audio_volume));
     cloud_main_loop();
 }

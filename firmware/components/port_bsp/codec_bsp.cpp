@@ -6,6 +6,7 @@
 #include "i2c_bsp.h"
 #include "pcm_decode.h"
 #include <esp_heap_caps.h>
+#include "sdkconfig.h"
 
 #define SAMPLE_RATE 24000 // Sampling rate: 24000Hz
 #define BIT_DEPTH 32      // Word size: 32 bits
@@ -34,8 +35,17 @@ i2cbus_(i2cbus)
     set_codec_board_type("USER_CODEC_BOARD");
     codec_init_cfg_t codec_cfg = {};
     codec_cfg.in_mode          = CODEC_I2S_MODE_TDM;
+#ifdef CONFIG_CLOUD_XIAOZHI_VOICE
+    // Same duplex wiring as the native BoxAudioCodec: standard stereo TX plus a
+    // 4-slot TDM RX (ES7210: mic1/mic3 + reference). This is required so the
+    // native AudioService (24 kHz, 4-slot capture with muted reference) and the
+    // cloud cue playback share one I2S port. Without voice keep the old TDM TX.
+    codec_cfg.out_mode         = CODEC_I2S_MODE_STD;
+    codec_cfg.in_use_tdm       = true;
+#else
     codec_cfg.out_mode         = CODEC_I2S_MODE_TDM;
     codec_cfg.in_use_tdm       = false;
+#endif
     codec_cfg.reuse_dev        = false;
     ESP_ERROR_CHECK(init_codec(&codec_cfg));
     playback = get_playback_handle();

@@ -11,6 +11,8 @@
 
 #define TAG "Board"
 
+Board* Board::instance_ = nullptr;
+
 Board::Board() {
     Settings settings("board", true);
     uuid_ = settings.GetString("uuid");

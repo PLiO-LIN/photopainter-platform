@@ -32,4 +32,7 @@ public:
     uint8_t* Codec_GetMusicData(uint8_t value);
     void Codec_SetCodecReg(const char * str,uint8_t reg,uint8_t data);
     uint8_t Codec_GetCodecReg(const char *str, uint8_t reg);
+    /* Raw shared ES8311 playback / ES7210 record devices (codec_board singleton). */
+    esp_codec_dev_handle_t GetPlaybackHandle() const { return playback; }
+    esp_codec_dev_handle_t GetRecordHandle() const { return record; }
 };

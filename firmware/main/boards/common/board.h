@@ -50,6 +50,7 @@ class Board {
 private:
     Board(const Board&) = delete; // 禁用拷贝构造函数
     Board& operator=(const Board&) = delete; // 禁用赋值操作
+    static Board* instance_;
 
 protected:
     Board();
@@ -60,9 +61,15 @@ protected:
 
 public:
     static Board& GetInstance() {
-        static Board* instance = static_cast<Board*>(create_board());
-        return *instance;
+        if (instance_ == nullptr) {
+            instance_ = static_cast<Board*>(create_board());
+        }
+        return *instance_;
     }
+    // Cloud mode has its own board (it shares the already-connected Wi-Fi and the
+    // cloud codec). Inject it before anything calls GetInstance() so the native
+    // board constructor (which starts legacy tasks and its own codec) never runs.
+    static void InjectInstance(Board* instance) { instance_ = instance; }
 
     virtual ~Board() = default;
     virtual std::string GetBoardType() = 0;
