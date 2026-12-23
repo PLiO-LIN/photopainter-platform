@@ -272,7 +272,10 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
     setLinkingAlbum(true)
     try {
       const res = await api.post<{ ok: boolean; album_id: string; config_version?: number }>(`/devices/${deviceId}/albums`, { album_id: albumId })
-      toast.success('相册已关联', `「${album?.name || '相册'}」已加入轮播来源${typeof res.config_version === 'number' ? `，生成配置 v${res.config_version}` : ''}；设备将在下次同步时获取。`)
+      toast.success(
+        '相册已关联',
+        `「${album?.name || '相册'}」已加入轮播来源${typeof res.config_version === 'number' ? `，生成配置 v${res.config_version}` : ''}；可在「切图间隔与轮播」选择要播放的相册与顺序/随机模式。`,
+      )
       setAlbumToLink('')
       linkedQ.reload()
       onChanged()

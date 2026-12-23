@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -337,15 +338,36 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
         raise _invalid("playback.sources must be a list")
     if playback.get("order") not in {"shuffle", "weighted", "sequential", "recent"}:
         raise _invalid("playback.order is not supported")
+    cleaned_sources = []
+    seen_source_ids: set[str] = set()
     for src in playback.get("sources", []):
         if not isinstance(src, dict) or "album_id" not in src:
             raise _invalid("playback.sources entries need album_id")
+        album_id = str(src["album_id"])
+        weight = src.get("weight", 1)
+        if (
+            not isinstance(weight, (int, float))
+            or isinstance(weight, bool)
+            or not math.isfinite(float(weight))
+            or not (0.1 <= float(weight) <= 10)
+        ):
+            raise _invalid("playback.sources weight must be a number in 0.1..10", album_id=album_id)
         if device_id:
             from ..models import DeviceAlbum, Album
-            album = db.get(Album, src["album_id"])
-            linked = db.scalar(select(DeviceAlbum).where(DeviceAlbum.device_id == device_id, DeviceAlbum.album_id == src["album_id"]))
+            album = db.get(Album, album_id)
+            linked = db.scalar(select(DeviceAlbum).where(DeviceAlbum.device_id == device_id, DeviceAlbum.album_id == album_id))
             if album is None or linked is None:
-                raise _invalid("playback source album is not linked to this device", album_id=src.get("album_id"))
+                raise _invalid("playback source album is not linked to this device", album_id=album_id)
+        if album_id in seen_source_ids:
+            continue
+        seen_source_ids.add(album_id)
+        clean_weight: int | float = round(float(weight), 3)
+        if clean_weight == int(clean_weight):
+            clean_weight = int(clean_weight)
+        cleaned_sources.append({"album_id": album_id, "weight": clean_weight})
+    # The list order is meaningful: sequential playback walks albums in this
+    # order, while weighted/shuffle modes use the per-album weights or equal odds.
+    playback["sources"] = cleaned_sources
     scenes = playback.get("scenes", [])
     if not isinstance(scenes, list) or len(scenes) > 16:
         raise _invalid("playback.scenes must be a list of at most 16 entries")

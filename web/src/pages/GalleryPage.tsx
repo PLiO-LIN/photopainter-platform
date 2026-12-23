@@ -679,21 +679,21 @@ function DetailContent({
             <Heart className={cx('size-4', asset.is_favorite && 'fill-[#b04a3c] text-[#b04a3c]')} aria-hidden="true" />
             {asset.is_favorite ? '取消收藏' : '收藏'}
           </Button> : null}
+          {!isTrashed && !isAudio && onEditPhoto ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                onClose()
+                onEditPhoto(asset)
+              }}
+            >
+              <Palette className="size-4" aria-hidden="true" />
+              {readOnly ? '投放 / 导出' : '创作与导出'}
+            </Button>
+          ) : null}
           {!readOnly && (!isTrashed ? (
             <>
-              {!isAudio && onEditPhoto ? (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    onClose()
-                    onEditPhoto(asset)
-                  }}
-                >
-                  <Palette className="size-4" aria-hidden="true" />
-                  创作与导出
-                </Button>
-              ) : null}
               <Button variant="ghost" size="sm" onClick={() => void trash()} disabled={acting} className="text-danger hover:bg-danger-soft">
                 <Trash2 className="size-4" aria-hidden="true" />
                 回收站

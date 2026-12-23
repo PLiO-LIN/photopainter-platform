@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit
@@ -16,6 +16,7 @@ from ..errors import APIError, forbidden, not_found
 from ..models import Frame, MediaAsset, StorageObject, User, VoiceClip, utcnow
 from ..ratelimit import enforce as rl_enforce
 from ..services import media as media_service
+from ..services.public_albums import asset_ids_in_system_albums
 from ..services import quota as quota_service
 from ..services.settings import get_setting
 from ..services.storage import issue_object_url, object_delete_files, purge_media, read_object
@@ -163,12 +164,28 @@ def list_media(
     q: str | None = Query(None, max_length=120),
     tag: str | None = Query(None, max_length=60),
     album_id: str | None = Query(None),
+    include_public: bool = Query(False),
     cursor: str | None = Query(None),
     limit: int = Query(30, ge=1, le=100),
     actor: Actor = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
-    stmt = select(MediaAsset).where(MediaAsset.owner_user_id == actor.user.id)
+    if include_public:
+        # Opt-in discovery pool for share/push pickers.  It contains only the
+        # caller's own assets plus active photos in site-wide public albums;
+        # other users' private library items remain invisible.  Gallery and
+        # management callers keep the default owner-only behaviour.
+        stmt = select(MediaAsset).where(
+            or_(
+                MediaAsset.owner_user_id == actor.user.id,
+                and_(
+                    MediaAsset.status == "active",
+                    MediaAsset.id.in_(asset_ids_in_system_albums()),
+                ),
+            )
+        )
+    else:
+        stmt = select(MediaAsset).where(MediaAsset.owner_user_id == actor.user.id)
     if status in ("active", "trashed", "purged", "all"):
         if status != "all":
             stmt = stmt.where(MediaAsset.status == status)
@@ -186,7 +203,11 @@ def list_media(
     if album_id:
         from ..models import Album, AlbumItem
         album = db.get(Album, album_id)
-        if album is None or album.owner_user_id != actor.user.id:
+        can_read_album = album is not None and (
+            album.owner_user_id == actor.user.id
+            or (include_public and album.is_system)
+        )
+        if not can_read_album:
             raise not_found("Album")
         stmt = stmt.join(AlbumItem, AlbumItem.asset_id == MediaAsset.id).where(AlbumItem.album_id == album_id)
     offset = 0

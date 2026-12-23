@@ -639,7 +639,7 @@ def get_device_queue(device_id: str, limit: int = Query(12, ge=1, le=30), actor:
     if order == "recent":
         ordered = sorted(eligible, key=lambda a: (a.created_at, a.id), reverse=True)
     elif order == "sequential":
-        seq = sorted(eligible, key=lambda a: (a.created_at, a.id))
+        seq = device_sync.order_assets_sequential(db, settings_dict, eligible)
         ids = [a.id for a in seq]
         cur_idx = ids.index(state.current_asset_id) if state and state.current_asset_id in ids else -1
         ordered = [seq[(cur_idx + 1 + i) % len(seq)] for i in range(len(seq))] if seq else []

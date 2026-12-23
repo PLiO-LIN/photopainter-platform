@@ -546,11 +546,11 @@ export default function AlbumDetailPage() {
           assetId={detailId}
           onClose={() => setDetailId(null)}
           readOnly={!canEdit}
-          onEditPhoto={canEdit ? (a) => setEditorAsset(a) : undefined}
+          onEditPhoto={(a) => setEditorAsset(a)}
           onChanged={() => albumQ.reload()}
         />
       ) : null}
-      <PhotoEditorModal open={!!editorAsset} asset={editorAsset} onClose={() => setEditorAsset(null)} />
+      <PhotoEditorModal open={!!editorAsset} asset={editorAsset} allowCaptionWriteback={canEdit} onClose={() => setEditorAsset(null)} />
     </div>
   )
 }

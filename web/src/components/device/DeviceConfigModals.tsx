@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  ArrowDown,
   Bot,
+  ArrowUp,
   CalendarClock,
   Check,
   ChevronRight,
@@ -54,10 +56,10 @@ const DITHER_LABEL: Record<string, string> = {
 }
 
 const ORDER_LABEL: Record<string, string> = {
-  weighted: '加权随机',
-  shuffle: '完全随机',
-  sequential: '顺序播放',
-  recent: '最新优先',
+  weighted: '加权随机 · 相册权重决定出现频率',
+  shuffle: '随机播放 · 每张机会均等',
+  sequential: '顺序播放 · 按相册列表及相册内顺序',
+  recent: '最新优先 · 新照片更常出现',
 }
 
 const BUTTON_ACTION_LABEL: Record<string, string> = {
@@ -786,16 +788,41 @@ export function DeviceScheduleModal({
             {/* Album sources */}
             <div className="rounded-[18px] squircle bg-canvas p-3.5">
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-[13px] font-medium text-ink">轮播相册</span>
-                <span className="text-[12px] text-quiet">{sources.length ? `${sources.length} 个` : '全部图库'}</span>
+                <span className="text-[13px] font-medium text-ink">选择要轮播的相册</span>
+                <span className="text-[12px] text-quiet">{sources.length ? `${sources.length} 个 · 按列表顺序` : '当前：全部可用照片'}</span>
               </div>
               {sources.length > 0 ? (
                 <div className="flex flex-col gap-1.5">
-                  {sources.map((s) => {
+                  {sources.map((s, idx) => {
                     const al = linkedAlbums.find((a) => a.id === s.album_id) || allAlbums.find((a) => a.id === s.album_id)
+                    const moveSource = (delta: number) => {
+                      const j = idx + delta
+                      if (j < 0 || j >= sources.length) return
+                      const next = [...sources]
+                      ;[next[idx], next[j]] = [next[j], next[idx]]
+                      setDraft({ ...draft, playback: { ...draft.playback, sources: next } })
+                    }
                     return (
                       <div key={s.album_id} className="flex items-center gap-2 rounded-[14px] squircle bg-surface px-3 py-2">
                         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{al?.name || s.album_id.slice(0, 8)}</span>
+                        <button
+                          type="button"
+                          aria-label={`上移 ${al?.name || '相册'}`}
+                          disabled={idx === 0}
+                          onClick={() => moveSource(-1)}
+                          className="flex size-7 items-center justify-center rounded-full text-quiet hover:bg-chip hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+                        >
+                          <ArrowUp className="size-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`下移 ${al?.name || '相册'}`}
+                          disabled={idx === sources.length - 1}
+                          onClick={() => moveSource(1)}
+                          className="flex size-7 items-center justify-center rounded-full text-quiet hover:bg-chip hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+                        >
+                          <ArrowDown className="size-3.5" aria-hidden="true" />
+                        </button>
                         <Input
                           aria-label="权重"
                           type="number"
@@ -842,6 +869,9 @@ export function DeviceScheduleModal({
                   ))}
                 </div>
               ) : null}
+              <p className="mt-2 text-[11px] leading-4 text-quiet">
+                从已关联的相册里选择要播放的几个；可用上移 / 下移调整顺序。顺序播放按此列表依次轮遍各相册内照片；随机播放忽略顺序与权重，加权随机按右侧权重抽取。
+              </p>
             </div>
 
             {/* Scenes */}

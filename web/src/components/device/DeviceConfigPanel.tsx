@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CalendarClock,
   Check,
   Clock3,
@@ -38,9 +40,9 @@ import type {
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
 
 const ORDER_LABEL: Record<string, string> = {
-  weighted: '加权随机 · 相册权重决定出现频率',
-  shuffle: '随机 · 每张机会均等',
-  sequential: '顺序 · 按加入时间依次播放',
+  weighted: '加权随机 · 各相册权重决定出现频率',
+  shuffle: '随机播放 · 每张机会均等',
+  sequential: '顺序播放 · 按相册列表及相册内顺序',
   recent: '最近优先 · 新照片更常出现',
 }
 const REFRESH_MODE_LABEL: Record<string, string> = {
@@ -718,8 +720,8 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
 
               <div>
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <p className="text-[13px] text-ink">轮播来源相册</p>
-                  <span className="text-[11px] text-quiet">已关联 {linkedAlbums.length} 个相册</span>
+                  <p className="text-[13px] text-ink">选择要轮播的相册</p>
+                  <span className="text-[11px] text-quiet">已关联 {linkedAlbums.length} 个 · 按列表顺序播放</span>
                 </div>
                 {linkedQ.error && !linkedQ.data ? (
                   <p className="rounded-[16px] bg-warn-soft px-3 py-2 text-[12px] text-warn">关联相册读取失败：{errorMessage(linkedQ.error)}</p>
@@ -729,14 +731,39 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
                   </div>
                 ) : (
                   <div className="flex flex-col gap-1.5">
-                    {sources.map((s) => {
+                    {sources.map((s, idx) => {
                       const album = linkedAlbums.find((a) => a.id === s.album_id) || allAlbums.find((a) => a.id === s.album_id)
+                      const moveSource = (delta: number) => {
+                        const j = idx + delta
+                        if (j < 0 || j >= sources.length) return
+                        const next = [...sources]
+                        ;[next[idx], next[j]] = [next[j], next[idx]]
+                        update('playback', { ...draft.playback, sources: next })
+                      }
                       return (
                         <div key={s.album_id} className="flex items-center gap-2 rounded-[18px] bg-canvas px-3 py-2">
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[13px] font-medium text-ink">{album?.name || `相册 ${s.album_id.slice(0, 8)}`}</span>
                             {!linkedIds.has(s.album_id) ? <span className="block text-[11px] text-warn">尚未关联到本设备，请移除后再保存</span> : null}
                           </span>
+                          <button
+                            type="button"
+                            aria-label={`上移 ${album?.name || '相册'}`}
+                            disabled={idx === 0}
+                            onClick={() => moveSource(-1)}
+                            className="flex size-7 shrink-0 items-center justify-center rounded-full text-quiet hover:bg-chip hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+                          >
+                            <ArrowUp className="size-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`下移 ${album?.name || '相册'}`}
+                            disabled={idx === sources.length - 1}
+                            onClick={() => moveSource(1)}
+                            className="flex size-7 shrink-0 items-center justify-center rounded-full text-quiet hover:bg-chip hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+                          >
+                            <ArrowDown className="size-3.5" aria-hidden="true" />
+                          </button>
                           <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-quiet">
                             权重
                             <Input
@@ -782,7 +809,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
                     ))}
                   </div>
                 ) : null}
-                <p className="mt-2 text-[11px] leading-4 text-quiet">来源中的相册必须已在「共享与相册」中关联；关联 / 取消关联会自动调整来源并生成新的配置版本。</p>
+                <p className="mt-2 text-[11px] leading-4 text-quiet">只能播放已关联的相册；关联 / 取消关联会自动调整来源并生成新的配置版本。顺序模式按此列表和相册内顺序播放；随机模式每张机会均等；加权随机按右侧权重抽取。</p>
               </div>
 
               {/* Time-of-Day Scenes */}

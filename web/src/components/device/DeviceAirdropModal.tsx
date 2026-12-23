@@ -5,8 +5,8 @@ import { Thumb } from '../Thumb'
 import { useToast } from '../../context/ToastContext'
 import { api, errorMessage } from '../../lib/api'
 import { cx } from '../../lib/format'
-import { useAsync } from '../../lib/hooks'
-import type { MediaAsset, VoiceClip } from '../../lib/types'
+import { useAsync, useDebounced } from '../../lib/hooks'
+import type { Album, MediaAsset, VoiceClip } from '../../lib/types'
 
 interface AirdropResult {
   accepted: boolean
@@ -36,8 +36,13 @@ export function DeviceAirdropModal({
   const [message, setMessage] = useState('')
   const [priority, setPriority] = useState('80')
   const [photoQuery, setPhotoQuery] = useState('')
+  const [albumFilter, setAlbumFilter] = useState('')
+  const [extraPhotos, setExtraPhotos] = useState<MediaAsset[]>([])
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const debouncedQuery = useDebounced(photoQuery.trim(), 300)
 
   useEffect(() => {
     if (!open) return
@@ -46,17 +51,54 @@ export function DeviceAirdropModal({
     setMessage('')
     setPriority('80')
     setPhotoQuery('')
+    setAlbumFilter('')
+    setExtraPhotos([])
+    setNextCursor(null)
     setError(null)
   }, [open])
 
+  const albumsQ = useAsync(
+    (signal) => api.get<{ items: Album[] }>('/albums', { signal }),
+    'airdrop-albums',
+    { enabled: open },
+  )
   const photosQ = useAsync(
-    (signal) => api.get<{ items: MediaAsset[] }>('/media', { signal, query: { status: 'active', media_type: 'image', limit: 100 } }),
-    'airdrop-photos',
+    (signal) =>
+      api.get<{ items: MediaAsset[]; next_cursor: string | null }>('/media', {
+        signal,
+        query: {
+          status: 'active',
+          media_type: 'image',
+          limit: 100,
+          include_public: true,
+          album_id: albumFilter || undefined,
+          q: debouncedQuery || undefined,
+        },
+      }),
+    `airdrop-photos:${albumFilter}:${debouncedQuery}`,
     { enabled: open },
   )
   const voiceQ = useAsync((signal) => api.get<{ items: VoiceClip[] }>('/voice', { signal }), 'airdrop-voice', { enabled: open })
 
-  const photos = useMemo(() => (photosQ.data?.items ?? []).filter((p) => p.status === 'active'), [photosQ.data])
+  useEffect(() => {
+    if (!open) return
+    setExtraPhotos([])
+    setNextCursor(null)
+    setAssetId(null)
+  }, [open, albumFilter, debouncedQuery])
+  useEffect(() => {
+    if (!photosQ.data) return
+    setExtraPhotos([])
+    setNextCursor(photosQ.data.next_cursor ?? null)
+  }, [photosQ.data])
+
+  const albums = useMemo(() => albumsQ.data?.items ?? [], [albumsQ.data])
+  const publicAlbums = useMemo(() => albums.filter((a) => a.is_system), [albums])
+  const ownAlbums = useMemo(() => albums.filter((a) => !a.is_system), [albums])
+  const photos = useMemo(
+    () => [...(photosQ.data?.items ?? []), ...extraPhotos].filter((p) => p.status === 'active'),
+    [photosQ.data, extraPhotos],
+  )
   const clips = useMemo(() => (voiceQ.data?.items ?? []).filter((c) => c.status === 'ready'), [voiceQ.data])
   const filteredPhotos = useMemo(() => {
     const q = photoQuery.trim().toLowerCase()
@@ -66,6 +108,30 @@ export function DeviceAirdropModal({
   const selected = photos.find((p) => p.id === assetId) || null
   const selectedClip = clips.find((c) => c.id === voiceId) || null
   const canSubmit = !!selected || !!selectedClip || message.trim().length > 0
+
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return
+    setLoadingMore(true)
+    try {
+      const res = await api.get<{ items: MediaAsset[]; next_cursor: string | null }>('/media', {
+        query: {
+          status: 'active',
+          media_type: 'image',
+          limit: 100,
+          include_public: true,
+          album_id: albumFilter || undefined,
+          q: debouncedQuery || undefined,
+          cursor: nextCursor,
+        },
+      })
+      setExtraPhotos((prev) => [...prev, ...res.items])
+      setNextCursor(res.next_cursor ?? null)
+    } catch (err) {
+      toast.error('更多照片没有加载出来', errorMessage(err))
+    } finally {
+      setLoadingMore(false)
+    }
+  }
 
   async function submit() {
     if (!canSubmit) {
@@ -137,6 +203,31 @@ export function DeviceAirdropModal({
               </div>
             ) : null}
           </div>
+          <div className="mb-3">
+            <Field label="照片来源" htmlFor="airdrop-album">
+              <Select id="airdrop-album" value={albumFilter} onChange={(e) => setAlbumFilter(e.target.value)}>
+                <option value="">全部可用照片（我的图库 + 公共相册）</option>
+                {publicAlbums.length > 0 ? (
+                  <optgroup label="全站公共相册">
+                    {publicAlbums.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        公共 · {a.name}（{a.item_count} 张）
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {ownAlbums.length > 0 ? (
+                  <optgroup label="我的相册">
+                    {ownAlbums.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}（{a.item_count} 张）
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+              </Select>
+            </Field>
+          </div>
           {photosQ.loading && !photosQ.data ? (
             <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
               {Array.from({ length: 6 }).map((_, i) => (
@@ -147,11 +238,12 @@ export function DeviceAirdropModal({
             <ErrorState compact error={photosQ.error} onRetry={photosQ.reload} title="照片列表没有加载出来" />
           ) : photos.length === 0 ? (
             <div className="rounded-[20px] bg-canvas px-4 py-5 text-center text-[13px] text-muted">
-              图库里还没有照片，可以只投送一句话或一段语音。
+              这个来源里还没有可用照片，可以切换来源，或只投送一句话、一段语音。
             </div>
           ) : filteredPhotos.length === 0 ? (
             <div className="rounded-[20px] bg-canvas px-4 py-5 text-center text-[13px] text-muted">没有匹配「{photoQuery.trim()}」的照片。</div>
           ) : (
+            <>
             <div className="scroll-slim grid max-h-[260px] grid-cols-4 gap-2 overflow-y-auto pr-1 sm:grid-cols-6">
               {filteredPhotos.map((p) => {
                 const active = p.id === assetId
@@ -178,6 +270,15 @@ export function DeviceAirdropModal({
                 )
               })}
             </div>
+            {nextCursor ? (
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-quiet">已显示 {photos.length} 张</span>
+                <Button variant="secondary" size="sm" onClick={() => void loadMore()} loading={loadingMore}>
+                  加载更多照片
+                </Button>
+              </div>
+            ) : null}
+            </>
           )}
           {selected ? (
             <div className="mt-2.5 flex items-center justify-between gap-3 rounded-[18px] bg-canvas px-3.5 py-2.5">

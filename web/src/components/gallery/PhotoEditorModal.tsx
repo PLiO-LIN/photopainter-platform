@@ -123,12 +123,14 @@ export function PhotoEditorModal({
   mode = 'photo',
   onClose,
   onSaved,
+  allowCaptionWriteback = true,
 }: {
   open: boolean
   asset: MediaAsset | null
   mode?: 'photo' | 'note'
   onClose: () => void
   onSaved?: () => void
+  allowCaptionWriteback?: boolean
 }) {
   const toast = useToast()
   const { setQuota } = useAuth()
@@ -337,7 +339,7 @@ export function PhotoEditorModal({
       auto_enhance: autoEnhance,
       orientation_deg: orientation,
       device_id: effectiveDeviceId || null,
-      save_caption_to_asset: saveCaptionToAsset,
+      save_caption_to_asset: allowCaptionWriteback && saveCaptionToAsset,
       include_original: false,
       save: true,
     })
@@ -691,7 +693,7 @@ export function PhotoEditorModal({
                   })}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     {!isNoteMode ? (
-                      <Checkbox checked={saveCaptionToAsset} onChange={setSaveCaptionToAsset} label="同步更新照片标题" />
+                      allowCaptionWriteback ? <Checkbox checked={saveCaptionToAsset} onChange={setSaveCaptionToAsset} label="同步更新照片标题" /> : <span className="text-[12px] text-quiet">公共相册只读，不会改动原标题</span>
                     ) : <span />}
                     <Button variant="secondary" size="sm" onClick={() => void handleAiCaption()} loading={aiWriting}>
                       <Sparkles className="size-3.5" aria-hidden="true" />

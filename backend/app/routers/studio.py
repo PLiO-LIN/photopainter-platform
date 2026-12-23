@@ -151,7 +151,11 @@ def frame_public(frame: Frame) -> dict:
 
 @router.post("/studio/render")
 def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    asset = get_owned_asset(db, actor, payload.asset_id, allow_trashed=False) if payload.asset_id else None
+    # Active photos from a site-wide public album can be rendered into the
+    # caller's own frame and pushed to a device they can control.  This grants
+    # read-only source access, never ownership: the caption write-back below is
+    # still restricted to the asset owner or a super administrator.
+    asset = get_owned_asset(db, actor, payload.asset_id, allow_trashed=False, allow_public=True) if payload.asset_id else None
     if asset is not None and asset.media_type != "image":
         raise APIError(422, "NOT_AN_IMAGE", "Only images can be rendered on the photo frame")
     template = payload.template
@@ -191,7 +195,7 @@ def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(ge
     for eid in payload.extra_asset_ids[:3]:
         if asset is not None and eid == asset.id:
             continue
-        extra_assets.append(get_owned_asset(db, actor, eid, allow_trashed=False))
+        extra_assets.append(get_owned_asset(db, actor, eid, allow_trashed=False, allow_public=True))
     result = render_service.render_composition(
         db, asset=asset, owner_user_id=actor.user.id, config=config, template=template,
         template_params=params or None, edit=payload.edit, dither=payload.dither,
@@ -203,7 +207,10 @@ def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(ge
     frame = persist_frame(db, asset=asset, owner_user_id=actor.user.id, result=result, device_id=payload.device_id) if payload.save else None
     # Read-only previews must never mutate the source asset; caption writeback is
     # part of saving a frame, not of rendering one.
-    if frame is not None and payload.save_caption_to_asset and asset is not None and isinstance(params.get("texts"), dict):
+    may_write_caption = asset is not None and (
+        asset.owner_user_id == actor.user.id or actor.user.role == "super_admin"
+    )
+    if frame is not None and payload.save_caption_to_asset and may_write_caption and isinstance(params.get("texts"), dict):
         texts = params["texts"]
         new_title = next((str(texts[k]).strip() for k in ("title", "headline", "motto", "event_title", "photo_caption") if k in texts and str(texts[k]).strip()), None)
         new_story = next((str(texts[k]).strip() for k in ("story", "message", "body", "subnote", "caption", "subtitle") if k in texts and texts[k] is not None), None)
@@ -250,7 +257,7 @@ def studio_ai_caption(payload: AiCaptionIn, request: Request, actor: Actor = Dep
     """Generate concise gallery caption / seal text via configured LLM provider (honest 503 if unconfigured)."""
     import json as _json
     rl_enforce(f"ai_caption:{actor.user.id}", 15, 300, "AI 帮写请求过于频繁，请稍后再试")
-    asset = get_owned_asset(db, actor, payload.asset_id, allow_trashed=False) if payload.asset_id else None
+    asset = get_owned_asset(db, actor, payload.asset_id, allow_trashed=False, allow_public=True) if payload.asset_id else None
     tpl = TEMPLATE_MAP.get(payload.template)
     tpl_name = tpl.name if tpl else payload.template
     title = payload.current_title.strip() or (asset.title if asset else "")

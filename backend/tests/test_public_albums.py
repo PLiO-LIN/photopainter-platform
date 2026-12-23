@@ -259,3 +259,144 @@ def test_linking_system_album_flushes_link_before_config_validation(monkeypatch)
     assert out == {"ok": True, "album_id": album.id, "config_version": 2}
     assert seen == {"sources": [{"album_id": album.id, "weight": 1}], "version": 1}
     assert db.flushed and db.committed
+
+
+class _PlaybackDB:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def execute(self, _stmt):
+        return SimpleNamespace(all=lambda: list(self.rows))
+
+    def scalars(self, _stmt):
+        return iter([])
+
+
+def _play_asset(asset_id, created_at, favorite=False):
+    return SimpleNamespace(id=asset_id, created_at=created_at, is_favorite=favorite)
+
+
+def _playback_cfg(order, sources, **extra):
+    return {
+        "playback": {
+            "order": order,
+            "sources": sources,
+            "no_repeat_last": 0,
+            "history_today_first": False,
+            "favorites_boost": 1,
+            **extra,
+        }
+    }
+
+
+def test_sequential_playback_follows_selected_album_order_then_curated_order():
+    from datetime import datetime, timedelta, timezone
+    from app.services import device_sync
+
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    # Creation time is deliberately the reverse of curated album order.
+    a1 = _play_asset("a1", now + timedelta(seconds=3))
+    a2 = _play_asset("a2", now + timedelta(seconds=2))
+    b1 = _play_asset("b1", now + timedelta(seconds=1))
+    assets = [a1, a2, b1]
+    rows = [("album-a", "a1", 0), ("album-a", "a2", 1), ("album-b", "b1", 0)]
+    db = _PlaybackDB(rows)
+    device = SimpleNamespace(id="dev-order")
+    state = SimpleNamespace(current_asset_id=None)
+    cfg = _playback_cfg("sequential", [{"album_id": "album-a", "weight": 1}, {"album_id": "album-b", "weight": 3}])
+
+    first, _, _ = device_sync._pick_asset(db, device, state, cfg, assets, now)
+    assert first.id == "a1", "first selected album's first curated item must play first"
+    state.current_asset_id = "a1"
+    second, _, _ = device_sync._pick_asset(db, device, state, cfg, assets, now)
+    assert second.id == "a2", "curated item order inside an album must win over creation time"
+    state.current_asset_id = "a2"
+    third, _, _ = device_sync._pick_asset(db, device, state, cfg, assets, now)
+    assert third.id == "b1"
+    state.current_asset_id = "b1"
+    wrapped, _, _ = device_sync._pick_asset(db, device, state, cfg, assets, now)
+    assert wrapped.id == "a1"
+
+    # Moving album-b in front of album-a changes the sequential order.
+    state.current_asset_id = None
+    cfg2 = _playback_cfg("sequential", [{"album_id": "album-b", "weight": 1}, {"album_id": "album-a", "weight": 1}])
+    reordered, _, _ = device_sync._pick_asset(db, device, state, cfg2, assets, now)
+    assert reordered.id == "b1"
+    assert [a.id for a in device_sync.order_assets_sequential(db, cfg, assets)] == ["a1", "a2", "b1"]
+
+
+def test_weighted_playback_uses_selected_album_weights():
+    from datetime import datetime, timezone
+    from app.services import device_sync
+
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    a = _play_asset("light", now)
+    b = _play_asset("heavy", now)
+    db = _PlaybackDB([("album-light", "light", 0), ("album-heavy", "heavy", 0)])
+    cfg = _playback_cfg("weighted", [{"album_id": "album-light", "weight": 1}, {"album_id": "album-heavy", "weight": 9}])
+    state = SimpleNamespace(current_asset_id=None)
+    picks = [device_sync._pick_asset(db, SimpleNamespace(id=f"device-{i}"), state, cfg, [a, b], now)[0].id for i in range(240)]
+    assert picks.count("heavy") > 160, f"higher-weight album should be selected more often: {picks.count('heavy')}/240"
+    assert picks.count("light") > 5
+
+
+class _EmptyScalars(list):
+    def unique(self):
+        return self
+
+
+def test_media_picker_scope_includes_only_public_system_photos_opt_in():
+    from sqlalchemy.dialects import postgresql
+    from app.routers import media as media_router
+
+    captured = {}
+
+    class DB:
+        def scalars(self, stmt):
+            captured["sql"] = str(stmt.compile(dialect=postgresql.dialect()))
+            return _EmptyScalars()
+
+    common = dict(status="active", media_type="image", favorite=None, q=None, tag=None, album_id=None, cursor=None, limit=100, actor=_actor(OTHER, "user"))
+    media_router.list_media(**common, include_public=False, db=DB())
+    assert "media_assets.owner_user_id =" in captured["sql"]
+    assert "albums.is_system" not in captured["sql"]
+
+    media_router.list_media(**common, include_public=True, db=DB())
+    sql = captured["sql"]
+    assert " OR " in sql and "media_assets.owner_user_id =" in sql
+    # Public discovery requires membership in a system album AND active status.
+    assert "albums.is_system IS true" in sql
+    assert "media_assets.status =" in sql
+    assert "FROM album_items JOIN albums ON albums.id = album_items.album_id" in sql
+
+
+def test_media_picker_public_album_filter_is_limited_to_system_album():
+    from types import SimpleNamespace
+    from sqlalchemy.dialects import postgresql
+    from app.errors import APIError
+    from app.routers import media as media_router
+
+    class DB:
+        def __init__(self, album):
+            self.album = album
+
+        def get(self, _model, _key):
+            return self.album
+
+        def scalars(self, stmt):
+            self.last_sql = str(stmt.compile(dialect=postgresql.dialect()))
+            return _EmptyScalars()
+
+    common = dict(status="active", media_type="image", favorite=None, q=None, tag=None, cursor=None, limit=100, actor=_actor(OTHER, "user"))
+    public = SimpleNamespace(id="pub", owner_user_id=OWNER, is_system=True)
+    db = DB(public)
+    assert media_router.list_media(**common, album_id="pub", include_public=True, db=db)["items"] == []
+    assert "JOIN album_items" in db.last_sql
+    private = SimpleNamespace(id="prv", owner_user_id=OWNER, is_system=False)
+    with pytest.raises(APIError) as raised:
+        media_router.list_media(**common, album_id="prv", include_public=True, db=DB(private))
+    assert raised.value.status_code == 404
+    # Without the discovery opt-in, even a system album is not accessible via the old owner path.
+    with pytest.raises(APIError) as raised:
+        media_router.list_media(**common, album_id="pub", include_public=False, db=DB(public))
+    assert raised.value.status_code == 404

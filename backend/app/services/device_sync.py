@@ -515,6 +515,54 @@ def _eligible_assets(db: Session, device: Device, cfg: dict, *, scene_album_id: 
     return assets
 
 
+def _source_preferences(
+    db: Session, assets: list[MediaAsset], playback: dict
+) -> tuple[dict[str, tuple[int, int]], dict[str, float]]:
+    """Return each asset's position in the selected album playlist and its weight.
+
+    The selected source order is significant for sequential playback.  Within
+    an album, ``AlbumItem.position`` (the curated order) wins over creation time.
+    Assets reachable through more than one selected source use the first source
+    in the playlist for ordering and weighting.
+    """
+    sources = [s for s in (playback.get("sources") or []) if isinstance(s, dict) and s.get("album_id")]
+    source_ids = [str(s["album_id"]) for s in sources]
+    asset_ids = [a.id for a in assets]
+    if not source_ids or not asset_ids:
+        return {}, {}
+    source_rank = {album_id: idx for idx, album_id in enumerate(source_ids)}
+    source_weight = {
+        str(s["album_id"]): max(0.1, float(s.get("weight", 1) or 1))
+        for s in sources
+    }
+    rows = db.execute(
+        select(AlbumItem.album_id, AlbumItem.asset_id, AlbumItem.position).where(
+            AlbumItem.album_id.in_(source_ids), AlbumItem.asset_id.in_(asset_ids)
+        )
+    ).all()
+    placements: dict[str, tuple[int, int]] = {}
+    weights: dict[str, float] = {}
+    for album_id, asset_id, position in rows:
+        if album_id not in source_rank:
+            continue
+        placement = (source_rank[album_id], int(position))
+        if asset_id not in placements or placement < placements[asset_id]:
+            placements[asset_id] = placement
+            weights[asset_id] = source_weight[album_id]
+    return placements, weights
+
+
+def order_assets_sequential(db: Session, cfg: dict, assets: list[MediaAsset]) -> list[MediaAsset]:
+    """Order assets by playlist source order, then curated order inside each album."""
+    if not assets:
+        return []
+    placements, _weights = _source_preferences(db, assets, cfg.get("playback") or {})
+    if placements:
+        missing = (10**9, 10**9)
+        return sorted(assets, key=lambda a: (placements.get(a.id, missing), a.created_at, a.id))
+    return sorted(assets, key=lambda a: (a.created_at, a.id))
+
+
 def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, assets: list[MediaAsset], now: datetime) -> tuple[MediaAsset | None, list[MediaAsset], int | None]:
     if not assets:
         return None, [], None
@@ -559,7 +607,7 @@ def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, asse
         pool.sort(key=lambda a: (a.created_at, a.id), reverse=True)
         chosen = pool[0]
     elif order == "sequential":
-        ordered = sorted(assets, key=lambda a: (a.created_at, a.id))
+        ordered = order_assets_sequential(db, cfg, assets)
         ids = [a.id for a in ordered]
         cur_idx = ids.index(state.current_asset_id) if state.current_asset_id in ids else -1
         for step in range(1, len(ordered) + 1):
@@ -572,7 +620,11 @@ def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, asse
         rng = random.Random(int(seed[:16], 16))
         if order == "weighted":
             boost = max(1, int(pb.get("favorites_boost") or 2))
-            weights = [boost if a.is_favorite else 1 for a in pool]
+            _placements, album_weights = _source_preferences(db, assets, pb)
+            weights = [
+                max(0.1, album_weights.get(a.id, 1.0)) * (boost if a.is_favorite else 1)
+                for a in pool
+            ]
             chosen = rng.choices(pool, weights=weights, k=1)[0]
         else:
             chosen = rng.choice(pool)
