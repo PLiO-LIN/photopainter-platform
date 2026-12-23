@@ -75,6 +75,8 @@ export interface MediaAsset {
   purge_after: string | null
   auto_compressed: boolean
   thumbnail_url: string | null
+  /** Smaller uncropped WebP for dense album walls. */
+  gallery_url: string | null
   preview_url: string | null
   original_url: string
   content_url: string

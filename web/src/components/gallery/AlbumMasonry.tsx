@@ -77,8 +77,8 @@ export function AlbumMasonry({ items, coverId, canEdit, busy, onOpen, onSetCover
   const tiles =
     layout && columnWidth > 0
       ? items.map((asset) => {
-          // The preview endpoint keeps the original ratio. The thumbnail endpoint is
-          // still a 4:3 centre crop and must not be used on this wall.
+          // The small gallery image keeps the original ratio. The thumbnail endpoint
+          // is a 4:3 centre crop and must not be used on this wall.
           const rowSpan = Math.max(1, Math.ceil(columnWidth / photoRatio(asset)))
           return { asset, ...placeNext(rowSpan) }
         })
@@ -224,7 +224,7 @@ function PhotoTile({
         style={{ aspectRatio: `${width} / ${height}` }}
       >
         <Thumb
-          src={asset.preview_url || asset.thumbnail_url}
+          src={asset.gallery_url || asset.preview_url || asset.thumbnail_url}
           alt={title}
           eager={eager}
           fetchPriority={fetchPriority}

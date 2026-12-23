@@ -15,6 +15,7 @@ from ..deps import Actor, client_ip, get_current_actor, get_current_user, iso
 from ..errors import APIError, forbidden, not_found
 from ..models import Frame, MediaAsset, StorageObject, User, VoiceClip, utcnow
 from ..ratelimit import enforce as rl_enforce
+from ..services import gallery_images
 from ..services import media as media_service
 from ..services.public_albums import asset_ids_in_system_albums
 from ..services import quota as quota_service
@@ -38,6 +39,7 @@ def asset_summary(asset: MediaAsset) -> dict:
         "deleted_at": iso(asset.deleted_at), "purge_after": iso(asset.purge_after),
         "auto_compressed": asset.auto_compressed,
         "thumbnail_url": f"/api/v1/media/{asset.id}/thumbnail" if asset.media_type == "image" else None,
+        "gallery_url": f"/api/v1/media/{asset.id}/gallery" if asset.media_type == "image" else None,
         "preview_url": f"/api/v1/media/{asset.id}/preview" if asset.media_type == "image" else f"/api/v1/media/{asset.id}/content",
         "original_url": f"/api/v1/media/{asset.id}/original",
         "content_url": f"/api/v1/media/{asset.id}/content",
@@ -342,6 +344,27 @@ def media_preview(asset_id: str, actor: Actor = Depends(get_current_actor), db: 
     if asset.media_type == "image":
         return _serve_object(db, asset.preview_object_id)
     return _serve_object(db, asset.preview_object_id)
+
+
+@router.get("/media/{asset_id}/gallery")
+def media_gallery(asset_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    """A light, uncropped wall image. The original and preview stay untouched."""
+    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True, allow_public=True)
+    if asset.media_type != "image" or not asset.preview_object_id:
+        raise APIError(404, "GALLERY_IMAGE_NOT_AVAILABLE", "This media has no gallery image")
+    obj = db.get(StorageObject, asset.preview_object_id)
+    if obj is None:
+        raise not_found("Object")
+    try:
+        data = gallery_images.get_gallery_variant(
+            obj.id, obj.sha256, lambda: read_object(db, obj),
+        )
+    except (OSError, ValueError):
+        raise APIError(422, "INVALID_GALLERY_IMAGE", "The stored preview could not be resized") from None
+    return Response(content=data, media_type="image/webp", headers={
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/media/{asset_id}/original")
