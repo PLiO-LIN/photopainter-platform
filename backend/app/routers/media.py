@@ -125,7 +125,11 @@ async def upload_media(
     actor: Actor = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
-    rl_enforce(f"upload:{actor.user.id}", 120, 3600, "上传过于频繁，请稍后再试")
+    # The site administrator also performs bulk curation of the public library;
+    # allow that account a larger hourly upload budget without weakening the
+    # spam guard for ordinary members.
+    upload_limit = 5000 if actor.user.role == "super_admin" else 120
+    rl_enforce(f"upload:{actor.user.id}", upload_limit, 3600, "上传过于频繁，请稍后再试")
     filename = file.filename or "upload.bin"
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     ctype = (file.content_type or "").lower()

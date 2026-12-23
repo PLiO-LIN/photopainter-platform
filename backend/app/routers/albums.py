@@ -72,8 +72,11 @@ def list_albums(actor: Actor = Depends(get_current_actor), db: Session = Depends
     if shared_ids:
         linked = list(db.scalars(select(Album).join(DeviceAlbum, DeviceAlbum.album_id == Album.id).where(DeviceAlbum.device_id.in_(shared_ids), Album.owner_user_id != actor.user.id).distinct()))
         rows.extend([a for a in linked if a.id not in seen])
-    rows.sort(key=lambda a: (a.is_system, a.created_at), reverse=True)
-    return {"items": [album_public(db, a, actor) for a in rows]}
+    # Public category albums are ordered by their curator-set name (the
+    # numbered category titles sort reliably); personal albums stay newest first.
+    system_rows = sorted((a for a in rows if a.is_system), key=lambda a: a.name)
+    own_rows = sorted((a for a in rows if not a.is_system), key=lambda a: a.created_at, reverse=True)
+    return {"items": [album_public(db, a, actor) for a in system_rows + own_rows]}
 
 
 @router.post("", status_code=201)
