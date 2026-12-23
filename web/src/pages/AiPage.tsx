@@ -134,7 +134,7 @@ export default function AiPage() {
       setDraft(synced)
       cfgQ.reload()
       devicesQ.reload()
-      toast.info('小智偏好已保存为平台草稿', '当前云端固件尚未接入语音会话，这些设置不会在相框上生效。')
+      toast.info('小智偏好草稿已保存', '这些偏好不会下发或更改原生小智语音；实际服务凭据和唤醒词仍由设备内已有配置与固件决定。')
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CONFIG_VERSION_CONFLICT') {
         setError('配置已被更新，请刷新后重试')
@@ -195,8 +195,9 @@ export default function AiPage() {
       ) : draft ? (
         <div className="flex flex-col gap-4">
           {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
-          <InlineNotice tone="warn" title="这里保存的是平台草稿，不会让相框说话">
-            当前相框运行的是云端画框固件：它没有运行原版小智的麦克风采集、唤醒词引擎和语音会话，平台也没有连接小智语音网关。因此此页的启用开关、唤醒方式、音色、人设和音色参数只会被保存，<strong>相框不会据此应答</strong>；原来的“已开启”状态不能说明语音已生效。要真正支持，需要独立接入小智服务、给固件启用麦克风与离线唤醒，并重新编译验证。
+          <InlineNotice tone="info" title="原生小智语音由相框固件提供，不由此页草稿控制">
+            已运行原生语音固件的相框会直接复用设备里原有小智服务配置：说“你好小智”即可本地唤醒、连接小智服务并得到语音回答，相册与同步继续照常工作；尚未升级到该固件的相框不会启用此能力。
+            此页的启用开关、服务地址、智能体、音色、唤醒词、人设和语速<strong>仍只是平台偏好草稿</strong>，不会下发或改写固件里的原生语音配置。当前原生唤醒词为“你好小智”，音色和人设由现有小智服务决定。
           </InlineNotice>
 
           <section className="rounded-[24px] squircle bg-surface p-5 shadow-soft md:p-6">
@@ -218,11 +219,11 @@ export default function AiPage() {
                       {selectedDevice.online ? '在线' : selectedDevice.recently_synced ? '最近同步' : '离线'}
                     </Badge>
                   </div>
-                  <p className="mt-0.5 text-[12px] text-quiet">{draft.enabled ? '草稿已勾选启用 · 尚未接入，不会生效' : '草稿未启用 · 当前固件不支持小智语音'}</p>
+                  <p className="mt-0.5 text-[12px] text-quiet">{draft.enabled ? '平台草稿已勾选 · 不控制固件原生语音' : '平台草稿未启用 · 固件原生语音仍可使用'}</p>
                 </div>
               </div>
               <Switch
-                label="启用小智（仅草稿）"
+                label="平台草稿开关（不控制固件语音）"
                 checked={draft.enabled}
                 onChange={(v) => setDraft({ ...draft, enabled: v })}
                 disabled={!canManage || saving}
@@ -230,7 +231,7 @@ export default function AiPage() {
             </div>
 
             <fieldset disabled={!canManage || saving} className="mt-5 flex flex-col gap-4">
-              <Field label="小智 WebSocket 地址" htmlFor="xz-ws">
+              <Field label="小智 WebSocket 地址（仅草稿）" htmlFor="xz-ws">
                 <Input
                   id="xz-ws"
                   value={draft.xiaozhi_ws_url}
@@ -242,7 +243,7 @@ export default function AiPage() {
               </Field>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="智能体 ID" htmlFor="xz-agent">
+                <Field label="智能体 ID（仅草稿）" htmlFor="xz-agent">
                   <Input
                     id="xz-agent"
                     value={draft.agent_ref}
@@ -251,7 +252,7 @@ export default function AiPage() {
                     maxLength={120}
                   />
                 </Field>
-                <Field label="音色" htmlFor="xz-voice">
+                <Field label="音色（仅草稿）" htmlFor="xz-voice">
                   <Input
                     id="xz-voice"
                     value={draft.voice}
@@ -266,7 +267,7 @@ export default function AiPage() {
                 <Field
                   label="唤醒词（偏好草稿）"
                   htmlFor="xz-wake-word"
-                  hint="例如“小智”或“你好小智”。原版固件还要求对应的离线唤醒模型；当前云端固件不会加载它。"
+                  hint="仅记录偏好，不会修改固件。原生固件当前使用离线模型唤醒词“你好小智”。"
                 >
                   <Input
                     id="xz-wake-word"
@@ -342,6 +343,7 @@ export default function AiPage() {
 
               {/* Paired hardware voice controls */}
               <div className="mt-1 rounded-[18px] squircle bg-canvas p-4">
+                <p className="mb-2 text-[11px] leading-4 text-quiet">扬声器、麦克风和音量用于画框原有语音播放；原生小智会话由固件运行，不由此处草稿启用或禁用。</p>
                 <ToggleRow
                   label={
                     <span className="inline-flex items-center gap-2">

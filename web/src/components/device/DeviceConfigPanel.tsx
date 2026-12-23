@@ -1048,7 +1048,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
               <ToggleRow label="操作提示音" checked={draft.audio.prompt_tone} onChange={(v) => update('audio', { ...draft.audio, prompt_tone: v })} />
               <ToggleRow label="自动播放照片语音" description="展示带语音的照片时，自动播放随附语音。" checked={draft.audio.auto_play_photo_voice} onChange={(v) => update('audio', { ...draft.audio, auto_play_photo_voice: v })} />
               <div className="mt-1 rounded-[20px] bg-canvas p-3.5">
-                <ToggleRow label="启用 AI 语音能力" description="需要管理员在管理后台配置模型与语音服务，并由固件支持；未部署时请保持关闭。" checked={draft.ai.enabled} onChange={(v) => update('ai', { ...draft.ai, enabled: v })} />
+                <ToggleRow label="平台草稿：启用 AI 语音能力" description="仅保存为平台草稿，不控制已内置的原生小智。原生语音由相框固件与设备内原有小智服务配置决定。" checked={draft.ai.enabled} onChange={(v) => update('ai', { ...draft.ai, enabled: v })} />
                 <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px]">
                   <dt className="text-quiet">唤醒方式</dt>
                   <dd className="text-right text-muted">{draft.ai.wake_mode || '未设置'}</dd>
@@ -1059,7 +1059,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
                   <dt className="text-quiet">外部智能体</dt>
                   <dd className="truncate text-right text-muted">{draft.ai.agent_ref || '未绑定'}</dd>
                 </dl>
-                <p className="mt-2 text-[11px] leading-4 text-quiet">这些只读字段由固件 / 服务端配置决定；如需更改语音唤醒或外部智能体，请先在 AI 与集成中完成配置。</p>
+                <p className="mt-2 text-[11px] leading-4 text-quiet">以上是平台草稿记录，不会下发为原生语音配置。原生小智使用设备里已有小智服务凭据，当前唤醒词为“你好小智”；音色或智能体请在原小智服务侧调整。</p>
               </div>
             </div>
           </ConfigSection>
