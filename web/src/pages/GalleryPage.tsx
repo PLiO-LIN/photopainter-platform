@@ -488,7 +488,7 @@ function StoryWithLinks({ text }: { text: string }) {
             href={part}
             target="_blank"
             rel="noreferrer"
-            className="font-medium break-all text-link underline decoration-link/30 underline-offset-2 hover:decoration-link"
+            className="font-medium break-words text-link underline decoration-link/30 underline-offset-2 hover:decoration-link"
           >
             {part}
           </a>
