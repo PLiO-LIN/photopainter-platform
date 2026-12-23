@@ -32,6 +32,7 @@ from .e6 import (
     rotate_rgb_for_orientation,
 )
 from .environment import device_fields, summarize_environment, weather_settings
+from .photo_presets import normalize_recipe, photo_preset_for_asset
 from .settings import get_setting
 from .templates import TEMPLATE_MAP, compose_template, compose_to_codes, compose_to_rgb
 from .weather import get_weather
@@ -446,6 +447,7 @@ def render_composition(
     qr_url: str | None = None,
     on_this_day_years: int | None = None,
     author: str | None = None,
+    use_photo_preset: bool = True,
 ) -> dict:
     """Returns frame_bytes, preview_png, optional original_png, and metadata. Does not persist anything."""
     config = config or {}
@@ -458,25 +460,55 @@ def render_composition(
     tpl_def = TEMPLATE_MAP[tpl_id]
     if asset is None and not tpl_def.supports_no_photo:
         raise APIError(422, "ASSET_REQUIRED", "当前模板需要选择一张照片，或切换为「今日便签」纯文字模板")
+    # A curated per-photo preset is the baseline for this photo. Explicit
+    # request fields still win (manual editing), while global device settings
+    # fill anything the preset does not specify. It never changes the template
+    # or user copy, and never edits the stored source master.
+    preset = photo_preset_for_asset(db, asset.id) if asset is not None and use_photo_preset else None
+    preset_recipe: dict = {}
+    if preset is not None:
+        try:
+            preset_recipe = normalize_recipe(preset.recipe or {}, width=asset.width, height=asset.height)
+        except APIError as exc:
+            # A bad saved row must not brick device playback; fall back to the
+            # device defaults and leave the invalid data visible to operators.
+            logger.warning("Ignoring invalid photo preset %s v%s: %s", preset.asset_id, preset.version, exc.code)
+            preset_recipe = {}
+    preset_tp = preset_recipe.get("template_params") or {}
+    preset_edit = dict(preset_recipe.get("edit") or {})
     tpl_params = dict(display.get("template_params") or {})
+    tpl_params.update(preset_tp)
     if template_params:
         tpl_params.update(template_params)
-    dither_algo = dither or display.get("dither") or DEFAULT_DITHER
+    dither_algo = dither or preset_recipe.get("dither") or display.get("dither") or DEFAULT_DITHER
     if dither_algo not in SUPPORTED_DITHERS:
         raise APIError(422, "INVALID_DITHER", f"dither must be one of {', '.join(SUPPORTED_DITHERS)}")
-    pal_id = palette_id or display.get("palette_id") or "e6_default"
+    pal_id = palette_id or preset_recipe.get("palette_id") or display.get("palette_id") or "e6_default"
     if pal_id not in PALETTE_PROFILES:
         raise APIError(422, "INVALID_PALETTE", f"palette_id must be one of {', '.join(PALETTE_PROFILES)}")
-    auto_enh = bool(auto_enhance if auto_enhance is not None else display.get("auto_enhance", False))
+    if auto_enhance is not None:
+        auto_enh = bool(auto_enhance)
+    elif "auto_enhance" in preset_recipe:
+        auto_enh = bool(preset_recipe["auto_enhance"])
+    else:
+        auto_enh = bool(display.get("auto_enhance", False))
     dparams = display.get("dither_params") or {}
-    str_value = float(strength if strength is not None else dparams.get("strength", 1.0))
-    # Build edit recipe from explicit edit, then config display effect fields and orientation.
-    recipe = dict(edit or {})
+    str_value = float(strength if strength is not None else preset_recipe.get("strength", dparams.get("strength", 1.0)))
+    # Build the pixel recipe: saved preset < explicit request < global defaults
+    # only where neither supplied a value. An explicit `crop: null` clears a
+    # preset crop, which lets the editor really remove it when the user resets.
+    recipe = dict(preset_edit)
+    recipe.update(edit or {})
     for key in ("brightness", "contrast", "saturation", "sharpness"):
         if key not in recipe and key in display:
             recipe[key] = display.get(key, 0)
     if "orientation_deg" not in recipe:
-        recipe["orientation_deg"] = orientation_deg if orientation_deg is not None else display.get("orientation_deg", 0)
+        if orientation_deg is not None:
+            recipe["orientation_deg"] = orientation_deg
+        elif "orientation_deg" in preset_recipe:
+            recipe["orientation_deg"] = preset_recipe["orientation_deg"]
+        else:
+            recipe["orientation_deg"] = display.get("orientation_deg", 0)
     orient = int(recipe.get("orientation_deg", 0) or 0)
     if orient not in (0, 90, 180, 270):
         raise APIError(422, "INVALID_EDIT", "orientation_deg must be 0/90/180/270")

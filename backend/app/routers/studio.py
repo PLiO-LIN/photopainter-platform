@@ -116,6 +116,7 @@ class RenderIn(BaseModel):
     include_original: bool = True
     save_caption_to_asset: bool = False
     device_id: str | None = None
+    use_photo_preset: bool = True
 
 
 def persist_frame(db: Session, *, asset: MediaAsset | None, owner_user_id: str, result: dict, device_id: str | None = None) -> Frame:
@@ -174,21 +175,8 @@ def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(ge
         if cfg is not None:
             disp = cfg.settings.get("display", {})
             config = {"display": disp, "refresh": cfg.settings.get("refresh", {})}
-            orientation = payload.orientation_deg if payload.orientation_deg is not None else disp.get("orientation_deg", 0)
             if template is None:
                 template = disp.get("template")
-            if payload.dither is None:
-                payload.dither = disp.get("dither")
-            if payload.strength is None:
-                dparams = disp.get("dither_params") or {}
-                payload.strength = dparams.get("strength", 1.0)
-            if palette_id is None:
-                palette_id = disp.get("palette_id")
-            if auto_enhance is None:
-                auto_enhance = disp.get("auto_enhance")
-            cfg_params = disp.get("template_params") or {}
-            if payload.template_params is None:
-                params.update(cfg_params)
     template = template or ("note_card_v1" if asset is None else "pure_canvas_v1")
     if template == "none":
         template = "pure_canvas_v1"
@@ -203,7 +191,7 @@ def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(ge
         strength=payload.strength, palette_id=palette_id, auto_enhance=auto_enhance,
         orientation_deg=orientation, extra_assets=extra_assets,
         include_original=payload.include_original, device_state=device_state,
-        author=actor.user.display_name or None,
+        author=actor.user.display_name or None, use_photo_preset=payload.use_photo_preset,
     )
     frame = persist_frame(db, asset=asset, owner_user_id=actor.user.id, result=result, device_id=payload.device_id) if payload.save else None
     # Read-only previews must never mutate the source asset; caption writeback is

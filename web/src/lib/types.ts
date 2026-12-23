@@ -191,6 +191,53 @@ export interface StudioPreset {
   auto_enhance?: boolean
 }
 
+export interface PhotoPresetCrop {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface PhotoPresetEdit {
+  crop?: PhotoPresetCrop | null
+  rotate?: number
+  flip_h?: boolean
+  flip_v?: boolean
+  brightness: number
+  contrast: number
+  saturation: number
+  sharpness: number
+}
+
+export interface PhotoPresetTemplateParams {
+  fit_mode?: string
+  matte_color?: string
+}
+
+export interface PhotoPresetRecipe {
+  orientation_deg: number
+  template_params: PhotoPresetTemplateParams
+  edit: PhotoPresetEdit
+  dither: string
+  strength: number
+  palette_id: string
+  auto_enhance: boolean
+}
+
+export interface PhotoPreset {
+  asset_id: string
+  version: number
+  name: string
+  note: string
+  recipe: PhotoPresetRecipe
+  updated_at: string | null
+}
+
+/** GET /api/v1/media/{asset_id}/photo-preset */
+export interface PhotoPresetResponse {
+  preset: PhotoPreset | null
+}
+
 export interface Frame {
   id: string
   media_id: string | null

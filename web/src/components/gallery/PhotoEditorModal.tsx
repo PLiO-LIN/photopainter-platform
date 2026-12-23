@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
+  BookmarkCheck,
   Download,
   FlipHorizontal2,
   FlipVertical2,
@@ -21,7 +22,19 @@ import { useToast } from '../../context/ToastContext'
 import { api, appUrl, errorMessage } from '../../lib/api'
 import { cx } from '../../lib/format'
 import { useAsync } from '../../lib/hooks'
-import type { DeviceSummary, Frame, MediaAsset, PaletteInfo, StudioPreset, StudioRenderResult, TemplateDef } from '../../lib/types'
+import type {
+  DeviceSummary,
+  Frame,
+  MediaAsset,
+  PaletteInfo,
+  PhotoPreset,
+  PhotoPresetCrop,
+  PhotoPresetRecipe,
+  PhotoPresetResponse,
+  StudioPreset,
+  StudioRenderResult,
+  TemplateDef,
+} from '../../lib/types'
 
 type EditorTab = 'template' | 'text' | 'tune'
 type AccentKey = 'red' | 'blue' | 'green' | 'yellow' | 'ink'
@@ -60,6 +73,42 @@ const DITHERS: Array<{ id: string; label: string }> = [
   { id: 'burkes', label: 'Burkes · 锐利' },
   { id: 'blue_noise', label: '蓝噪有序' },
 ]
+
+function isQuarterTurn(value: unknown): value is 0 | 90 | 180 | 270 {
+  return value === 0 || value === 90 || value === 180 || value === 270
+}
+
+function isFitMode(value: unknown): value is FitMode {
+  return value === 'cover' || value === 'contain' || value === 'smart' || value === 'blur'
+}
+
+function isMatteColor(value: unknown): value is MatteColor {
+  return value === 'paper' || value === 'ink' || value === 'auto'
+}
+
+function presetTuneValue(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0
+  return Math.max(-100, Math.min(100, Math.round(value)))
+}
+
+function normalizePhotoPresetCrop(value: unknown): PhotoPresetCrop | null {
+  if (!value || typeof value !== 'object') return null
+  const { x, y, w, h } = value as Record<string, unknown>
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    typeof w !== 'number' ||
+    typeof h !== 'number' ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(w) ||
+    !Number.isFinite(h)
+  ) {
+    return null
+  }
+  if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.0001 || y + h > 1.0001) return null
+  return { x, y, w, h }
+}
 
 function isAndroidWebView(): boolean {
   if (typeof navigator === 'undefined') return false
@@ -185,6 +234,12 @@ export function PhotoEditorModal({
   const [panX, setPanX] = useState(0)
   const [panY, setPanY] = useState(0)
 
+  // Curated per-photo preset loaded from the server.
+  const [photoPreset, setPhotoPreset] = useState<PhotoPreset | null>(null)
+  const [presetReadyFor, setPresetReadyFor] = useState<string | null>(null)
+  const [presetCrop, setPresetCrop] = useState<PhotoPresetCrop | null>(null)
+  const [cropOverridden, setCropOverridden] = useState(false)
+
   // Template parameters & editable slots
   const [accentColor, setAccentColor] = useState<AccentKey>('red')
   const [fontStyle, setFontStyle] = useState<FontKey>('serif')
@@ -202,6 +257,12 @@ export function PhotoEditorModal({
   const [aiWriting, setAiWriting] = useState(false)
   const [savedFrame, setSavedFrame] = useState<{ key: string; frame: Frame } | null>(null)
   const [pushInfo, setPushInfo] = useState<{ planId: string | null; deviceId: string; deviceName: string; message: string } | null>(null)
+  const [preview, setPreview] = useState<{ key: string; loading: boolean; result: StudioRenderResult | null; error: string | null }>({
+    key: '',
+    loading: false,
+    result: null,
+    error: null,
+  })
 
   const effectiveDeviceId = deviceId || devices.find((d) => d.online)?.id || devices.find((d) => d.recently_synced)?.id || devices[0]?.id || ''
   const currentTemplate = templates.find((t) => t.id === template) || null
@@ -214,10 +275,51 @@ export function PhotoEditorModal({
   const matteOptions = allowedMattes?.length ? MATTE_OPTIONS.filter((o) => allowedMattes.includes(o.value)) : MATTE_OPTIONS
   const fitHint = FIT_OPTIONS.find((o) => o.value === fitMode)?.hint ?? ''
   const matteHint = MATTE_OPTIONS.find((o) => o.value === matteColor)?.hint ?? ''
+  const presetReady = isNoteMode || (!!asset?.id && presetReadyFor === asset.id)
+  const activePhotoPreset = !isNoteMode && presetReady ? photoPreset : null
+  const presetPending = !isNoteMode && !!asset?.id && !presetReady
 
-  // Reset state when switching asset / opening modal
-  useEffect(() => {
-    if (!open) return
+  const applyPhotoPreset = useCallback((saved: PhotoPreset) => {
+    const rawRecipe = saved.recipe
+    const recipe: Partial<PhotoPresetRecipe> | null = rawRecipe && typeof rawRecipe === 'object' ? rawRecipe : null
+    const edit: Partial<PhotoPresetRecipe['edit']> = recipe?.edit && typeof recipe.edit === 'object' ? recipe.edit : {}
+    const templateParams: Partial<PhotoPresetRecipe['template_params']> =
+      recipe?.template_params && typeof recipe.template_params === 'object' ? recipe.template_params : {}
+
+    const nextOrientation = recipe?.orientation_deg
+    setOrientation(isQuarterTurn(nextOrientation) ? nextOrientation : 0)
+
+    const nextDither = recipe?.dither
+    setDither(typeof nextDither === 'string' && DITHERS.some((item) => item.id === nextDither) ? nextDither : 'stucki')
+    const nextStrength = recipe?.strength
+    setStrength(typeof nextStrength === 'number' && Number.isFinite(nextStrength) ? Math.max(0, Math.min(2, nextStrength)) : 1)
+    const nextPalette = recipe?.palette_id
+    setPaletteId(typeof nextPalette === 'string' && nextPalette ? nextPalette : 'e6_default')
+    setAutoEnhance(recipe?.auto_enhance === true)
+
+    setBrightness(presetTuneValue(edit.brightness))
+    setContrast(presetTuneValue(edit.contrast))
+    setSaturation(presetTuneValue(edit.saturation))
+    setSharpness(presetTuneValue(edit.sharpness))
+    setRotate(isQuarterTurn(edit.rotate) ? edit.rotate : 0)
+    setFlipH(edit.flip_h === true)
+    setFlipV(edit.flip_v === true)
+    setPresetCrop(normalizePhotoPresetCrop(edit.crop))
+
+    // The saved crop is the entire manual crop state; zoom/pan/aspect start neutral.
+    setCropAspect('free')
+    setZoom(1)
+    setPanX(0)
+    setPanY(0)
+    setCropOverridden(false)
+
+    setFitMode(isFitMode(templateParams.fit_mode) ? templateParams.fit_mode : 'cover')
+    setMatteColor(isMatteColor(templateParams.matte_color) ? templateParams.matte_color : 'paper')
+  }, [])
+
+  // Reset editable state on open/close and when the asset changes. Resetting while
+  // closed too avoids flashing the previous photo's values when the modal reopens.
+  useLayoutEffect(() => {
     setTab(isNoteMode ? 'text' : 'template')
     setTemplate(isNoteMode ? 'note_card_v1' : 'pure_canvas_v1')
     setOrientation(0)
@@ -245,10 +347,52 @@ export function PhotoEditorModal({
     setSaveCaptionToAsset(false)
     setSavedFrame(null)
     setPushInfo(null)
+    setPreview({ key: '', loading: false, result: null, error: null })
+    setPhotoPreset(null)
+    setPresetCrop(null)
+    setCropOverridden(false)
+    setPresetReadyFor(null)
   }, [open, asset?.id, isNoteMode])
 
+  // Load the curated preset for this photo. Preview stays gated until the request
+  // settles (preset, empty result, 404 or failure) so a baseline render can never
+  // flash over or replace the saved recipe. Note mode never fetches or applies one.
+  useEffect(() => {
+    if (!open || isNoteMode || !asset?.id) return
+    const assetId = asset.id
+    let alive = true
+    const ac = new AbortController()
+    setPresetReadyFor(null)
+    void (async () => {
+      let loaded: PhotoPreset | null = null
+      try {
+        const res = await api.get<PhotoPresetResponse>(`/media/${encodeURIComponent(assetId)}/photo-preset`, { signal: ac.signal })
+        if (!alive) return
+        const candidate = res?.preset
+        if (candidate && typeof candidate === 'object' && candidate.recipe && typeof candidate.recipe === 'object') {
+          loaded = candidate
+        }
+      } catch (err) {
+        if (!alive) return
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        // 404 (no preset / endpoint not available yet) and transient failures both
+        // fall through to the editor defaults and unlock preview.
+      }
+      if (!alive) return
+      if (loaded) {
+        setPhotoPreset(loaded)
+        applyPhotoPreset(loaded)
+      }
+      setPresetReadyFor(assetId)
+    })()
+    return () => {
+      alive = false
+      ac.abort()
+    }
+  }, [open, isNoteMode, asset?.id, applyPhotoPreset])
+
   const editPayload = useMemo(() => {
-    let crop: { x: number; y: number; w: number; h: number } | undefined
+    let computedCrop: PhotoPresetCrop | undefined
     if (zoom > 1.001 || cropAspect !== 'free') {
       const targetRatio = cropAspect === '5:3' ? 5 / 3 : cropAspect === '3:5' ? 3 / 5 : cropAspect === '1:1' ? 1 : null
       const srcW = asset?.width || 800
@@ -264,8 +408,12 @@ export function PhotoEditorModal({
       const h = Math.max(0.15, Math.min(1, baseH / zoom))
       const x = Math.max(0, Math.min(1 - w, (1 - w) * (0.5 + panX * 0.5)))
       const y = Math.max(0, Math.min(1 - h, (1 - h) * (0.5 + panY * 0.5)))
-      crop = { x: Number(x.toFixed(4)), y: Number(y.toFixed(4)), w: Number(w.toFixed(4)), h: Number(h.toFixed(4)) }
+      computedCrop = { x: Number(x.toFixed(4)), y: Number(y.toFixed(4)), w: Number(w.toFixed(4)), h: Number(h.toFixed(4)) }
     }
+    // Presets may use an arbitrary normalized crop that zoom/aspect/pan cannot
+    // represent, so keep it verbatim until those manual crop controls are used.
+    // Always send `crop` (null clears it) to stop the backend reviving an old crop.
+    const crop = !cropOverridden && presetCrop ? presetCrop : computedCrop ?? null
     return {
       brightness,
       contrast,
@@ -274,9 +422,25 @@ export function PhotoEditorModal({
       rotate,
       flip_h: flipH,
       flip_v: flipV,
-      ...(crop ? { crop } : {}),
+      crop,
     }
-  }, [asset?.width, asset?.height, brightness, contrast, saturation, sharpness, rotate, flipH, flipV, cropAspect, zoom, panX, panY])
+  }, [
+    asset?.width,
+    asset?.height,
+    brightness,
+    contrast,
+    saturation,
+    sharpness,
+    rotate,
+    flipH,
+    flipV,
+    cropAspect,
+    zoom,
+    panX,
+    panY,
+    cropOverridden,
+    presetCrop,
+  ])
 
   const templateParams = useMemo(
     () => ({
@@ -308,16 +472,10 @@ export function PhotoEditorModal({
     [isNoteMode, asset?.id, template, templateParams, editPayload, dither, strength, paletteId, autoEnhance, orientation, effectiveDeviceId],
   )
 
-  const [preview, setPreview] = useState<{ key: string; loading: boolean; result: StudioRenderResult | null; error: string | null }>({
-    key: '',
-    loading: false,
-    result: null,
-    error: null,
-  })
-
   useEffect(() => {
     if (!open) return
     if (!isNoteMode && !asset?.id) return
+    if (!presetReady) return
     let alive = true
     const ac = new AbortController()
     setPreview((prev) => ({ key: renderKey, loading: true, result: prev.result, error: null }))
@@ -353,7 +511,22 @@ export function PhotoEditorModal({
       window.clearTimeout(timer)
       ac.abort()
     }
-  }, [open, isNoteMode, asset?.id, renderKey, template, templateParams, editPayload, dither, strength, paletteId, autoEnhance, orientation, effectiveDeviceId])
+  }, [
+    open,
+    isNoteMode,
+    asset?.id,
+    presetReady,
+    renderKey,
+    template,
+    templateParams,
+    editPayload,
+    dither,
+    strength,
+    paletteId,
+    autoEnhance,
+    orientation,
+    effectiveDeviceId,
+  ])
 
   async function ensureSavedFrame(): Promise<Frame> {
     if (savedFrame && savedFrame.key === renderKey) return savedFrame.frame
@@ -488,10 +661,37 @@ export function PhotoEditorModal({
     setZoom(1)
     setPanX(0)
     setPanY(0)
+    setPresetCrop(null)
+    setCropOverridden(true)
     setDither('stucki')
     setStrength(1)
     setPaletteId('e6_default')
     setAutoEnhance(false)
+  }
+
+  function updateZoom(next: number) {
+    setCropOverridden(true)
+    setZoom(next)
+  }
+
+  function updatePanX(next: number) {
+    setCropOverridden(true)
+    setPanX(next)
+  }
+
+  function updatePanY(next: number) {
+    setCropOverridden(true)
+    setPanY(next)
+  }
+
+  function updateCropAspect(next: CropAspect) {
+    setCropOverridden(true)
+    setCropAspect(next)
+  }
+
+  function restorePhotoPreset() {
+    if (!activePhotoPreset) return
+    applyPhotoPreset(activePhotoPreset)
   }
 
   const visibleTemplates = useMemo(
@@ -549,6 +749,35 @@ export function PhotoEditorModal({
       }
     >
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-start">
+        <p className="sr-only" role="status" aria-live="polite">
+          {presetPending ? '正在读取本张照片预设…' : activePhotoPreset ? `正在使用本张照片预设：${activePhotoPreset.name}` : ''}
+        </p>
+        {activePhotoPreset ? (
+          <section
+            aria-label="本张照片预设"
+            className="flex flex-col gap-3 rounded-[18px] squircle bg-canvas px-3.5 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4 lg:col-span-2"
+          >
+            <div className="flex min-w-0 items-start gap-2.5">
+              <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-surface text-ink shadow-soft">
+                <BookmarkCheck className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[13px] leading-5 text-muted">
+                  本张照片预设
+                  <span aria-hidden="true" className="mx-1.5 text-quiet">·</span>
+                  <span className="font-medium break-words text-ink">{activePhotoPreset.name}</span>
+                </p>
+                {activePhotoPreset.note ? (
+                  <p className="mt-0.5 text-[12px] leading-5 text-quiet text-pretty">{activePhotoPreset.note}</p>
+                ) : null}
+              </div>
+            </div>
+            <Button type="button" variant="secondary" size="sm" className="shrink-0 self-start max-sm:self-stretch" onClick={restorePhotoPreset}>
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              恢复本张预设
+            </Button>
+          </section>
+        ) : null}
         {/* Left: Live E6 before/after comparison preview */}
         <div className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-0">
           {preview.error ? <InlineNotice tone="danger">{preview.error}</InlineNotice> : null}
@@ -556,7 +785,7 @@ export function PhotoEditorModal({
             previewDataUrl={preview.result?.preview_data_url}
             originalDataUrl={preview.result?.original_preview_data_url}
             portrait={isPortrait}
-            loading={preview.loading}
+            loading={preview.loading || presetPending}
             colorHistogram={preview.result?.color_histogram}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -833,7 +1062,7 @@ export function PhotoEditorModal({
                 <SliderRow id="ed-sharp" label="锐度" value={sharpness} min={-100} max={100} onChange={setSharpness} />
                 <SliderRow id="ed-str" label="抖动强度" value={strength} min={0} max={2} step={0.05} onChange={setStrength} format={(v) => v.toFixed(2)} />
                 {!isNoteMode ? (
-                  <SliderRow id="ed-zoom" label="缩放裁切" value={zoom} min={1} max={2.5} step={0.05} onChange={setZoom} format={(v) => `${v.toFixed(2)}×`} />
+                  <SliderRow id="ed-zoom" label="缩放裁切" value={zoom} min={1} max={2.5} step={0.05} onChange={updateZoom} format={(v) => `${v.toFixed(2)}×`} />
                 ) : null}
               </div>
 
@@ -850,7 +1079,7 @@ export function PhotoEditorModal({
                     <button
                       key={id}
                       type="button"
-                      onClick={() => setCropAspect(id)}
+                      onClick={() => updateCropAspect(id)}
                       className={cx(
                         'h-8 rounded-[10px] squircle px-3 text-[12px] transition-colors',
                         cropAspect === id ? 'bg-ink font-medium text-white' : 'bg-chip text-muted hover:text-ink',
@@ -864,8 +1093,8 @@ export function PhotoEditorModal({
 
               {!isNoteMode && zoom > 1.01 ? (
                 <div className="grid grid-cols-2 gap-3">
-                  <SliderRow id="ed-panx" label="水平偏移" value={panX} min={-1} max={1} step={0.05} onChange={setPanX} format={(v) => `${Math.round(v * 100)}%`} />
-                  <SliderRow id="ed-pany" label="垂直偏移" value={panY} min={-1} max={1} step={0.05} onChange={setPanY} format={(v) => `${Math.round(v * 100)}%`} />
+                  <SliderRow id="ed-panx" label="水平偏移" value={panX} min={-1} max={1} step={0.05} onChange={updatePanX} format={(v) => `${Math.round(v * 100)}%`} />
+                  <SliderRow id="ed-pany" label="垂直偏移" value={panY} min={-1} max={1} step={0.05} onChange={updatePanY} format={(v) => `${Math.round(v * 100)}%`} />
                 </div>
               ) : null}
             </div>

@@ -205,6 +205,19 @@ class MediaAsset(TimestampMixin, Base):
     __table_args__ = (Index("ix_media_owner_status_created", "owner_user_id", "status", "created_at"),)
 
 
+class PhotoPreset(Base):
+    """Curated, per-photo render defaults (never mutates the source master)."""
+    __tablename__ = "photo_presets"
+    asset_id: Mapped[str] = mapped_column(ForeignKey("media_assets.id"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    note: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    recipe: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    updated_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 class Frame(Base):
     __tablename__ = "frames"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
