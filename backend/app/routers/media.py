@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Text, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit
@@ -197,7 +197,12 @@ def list_media(
         stmt = stmt.where(MediaAsset.is_favorite == True)  # noqa: E712
     if q:
         like = "%" + q.replace("%", "\\%").replace("_", "\\_") + "%"
-        stmt = stmt.where(or_(MediaAsset.title.ilike(like, escape="\\"), MediaAsset.story_text.ilike(like, escape="\\"), MediaAsset.location_name.ilike(like, escape="\\")))
+        stmt = stmt.where(or_(
+            MediaAsset.title.ilike(like, escape="\\"),
+            MediaAsset.story_text.ilike(like, escape="\\"),
+            MediaAsset.location_name.ilike(like, escape="\\"),
+            cast(MediaAsset.tags, Text).ilike(like, escape="\\"),
+        ))
     if tag:
         stmt = stmt.where(MediaAsset.tags.contains([tag]))
     if album_id:
