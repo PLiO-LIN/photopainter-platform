@@ -129,6 +129,8 @@ export function DeliveryProgress({
   const prefix = deviceName ? `${deviceName} · ` : ''
   const eta = formatClock(state?.next_sync_at)
   const lastSync = formatClock(state?.last_sync_at)
+  const refreshSeconds =
+    typeof state?.last_refresh_ms === 'number' && state.last_refresh_ms > 0 ? Math.round(state.last_refresh_ms / 1000) : null
 
   const title =
     phase === 'applied'
@@ -136,10 +138,12 @@ export function DeliveryProgress({
       : phase === 'failed'
         ? prefix + '这次更新未完成'
         : phase === 'picked'
-          ? prefix + '相框已取走画面，等待屏幕回执'
-          : phase === 'missing'
-            ? prefix + '暂未查到这次更新'
-            : prefix + '画面已保存，等待相框下次联网'
+        ? prefix + '相框已取走画面，等待屏幕回执'
+        : phase === 'missing'
+          ? snapshot.loading
+            ? prefix + '画面已保存，正在查询投递状态'
+            : prefix + '暂未查到这次更新'
+          : prefix + '画面已保存，等待相框下次联网'
 
   const body =
     phase === 'applied'
@@ -149,7 +153,9 @@ export function DeliveryProgress({
           ? `相框返回：${plan.error_code}。可重新推送，或在相框详情查看状态。`
           : '更新已取消或被新的画面替代。若你刚刚重新投放，这条进度已失效。'
         : phase === 'picked'
-          ? `相框于 ${lastSync || '刚刚'} 已同步，正在刷新电子纸并等待回执。这不是实时推送：刷新通常约十几秒，回执可能在下一次联网；页面会自动更新。`
+          ? `相框于 ${lastSync || '刚刚'} 已取走画面，正在刷新电子纸并等待回执。${
+              refreshSeconds ? `相框最近一次上报的面板刷新耗时约 ${refreshSeconds} 秒；` : '电子纸刷新本身需要数十秒；'
+            }回执可能在下一次联网，页面会自动更新。`
           : phase === 'missing'
             ? snapshot.loading
               ? '正在查询相框状态…'
