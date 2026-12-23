@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     winter_enabled: bool = True
     weather_fetch_timeout_seconds: float = 1.8
     reraise_server_exceptions: bool = False
+    # Bounded, process-local preview caches (see services/render_cache.py).
+    # Decoded/processed source images are the large entries (w*h*3 bytes); the
+    # rendered-result cache stores frame bytes + preview PNGs.  Keep the total
+    # comfortably below systemd MemoryHigh=520M on the single API worker.
+    render_image_cache_bytes: int = 128 * 1024 * 1024
+    render_result_cache_bytes: int = 24 * 1024 * 1024
+    render_result_cache_max_items: int = 32
 
     @property
     def data_path(self) -> Path:

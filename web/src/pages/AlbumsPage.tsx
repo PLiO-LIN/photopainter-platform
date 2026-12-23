@@ -74,6 +74,7 @@ export default function AlbumsPage() {
   useDocumentTitle('相册')
   const navigate = useNavigate()
   const [createOpen, setCreateOpen] = useState(false)
+  const [tab, setTab] = useState<'mine' | 'public'>('mine')
   const albumsQ = useAsync((signal) => api.get<{ items: Album[] }>('/albums', { signal }), 'albums-list')
   const albums = albumsQ.data?.items ?? []
   const publicAlbums = albums.filter((a) => a.is_system).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
@@ -104,51 +105,79 @@ export default function AlbumsPage() {
         </div>
       ) : albumsQ.error && !albumsQ.data ? (
         <ErrorState error={albumsQ.error} onRetry={albumsQ.reload} title="相册加载失败" />
-      ) : albums.length === 0 ? (
-        <EmptyState
-          icon={AlbumIcon}
-          title="还没有相册"
-          action={
-            <Button variant="primary" onClick={() => setCreateOpen(true)}>
-              <Plus className="size-4" aria-hidden="true" />
-              新建相册
-            </Button>
-          }
-        />
       ) : (
         <>
-          {publicAlbums.length > 0 ? (
-            <section aria-labelledby="public-albums-title" className="flex flex-col gap-3">
-              <div>
-                <h2 id="public-albums-title" className="text-[18px] font-medium text-ink">全站公共相册</h2>
-                <p className="mt-0.5 text-[12px] text-muted">按类目整理，由管理员维护；所有已登录用户可只读浏览、查看大图，并选择其中几个相册关联到设备轮播或投放到相框。</p>
-              </div>
+          <div
+            role="tablist"
+            aria-label="相册分类"
+            className="grid w-full grid-cols-2 gap-1.5 rounded-[18px] squircle bg-chip p-1.5 sm:w-fit sm:max-w-full sm:grid-cols-[minmax(10rem,1fr)_minmax(10rem,1fr)]"
+          >
+            <button
+              id="albums-tab-mine"
+              type="button"
+              role="tab"
+              aria-selected={tab === 'mine'}
+              aria-controls="albums-panel-mine"
+              tabIndex={tab === 'mine' ? 0 : -1}
+              onClick={() => setTab('mine')}
+              className={`flex min-h-11 items-center justify-center gap-2 rounded-[14px] squircle px-4 text-[14px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${tab === 'mine' ? 'bg-surface text-ink shadow-soft' : 'text-muted hover:text-ink'}`}
+            >
+              我的相册
+              <span className={`tabular rounded-full px-2 py-0.5 text-[11px] ${tab === 'mine' ? 'bg-primary-soft text-ink' : 'bg-surface/70 text-quiet'}`}>{ownAlbums.length}</span>
+            </button>
+            <button
+              id="albums-tab-public"
+              type="button"
+              role="tab"
+              aria-selected={tab === 'public'}
+              aria-controls="albums-panel-public"
+              tabIndex={tab === 'public' ? 0 : -1}
+              onClick={() => setTab('public')}
+              className={`flex min-h-11 items-center justify-center gap-2 rounded-[14px] squircle px-4 text-[14px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${tab === 'public' ? 'bg-surface text-ink shadow-soft' : 'text-muted hover:text-ink'}`}
+            >
+              公共相册
+              <span className={`tabular rounded-full px-2 py-0.5 text-[11px] ${tab === 'public' ? 'bg-primary-soft text-ink' : 'bg-surface/70 text-quiet'}`}>{publicAlbums.length}</span>
+            </button>
+          </div>
+
+          {tab === 'mine' ? (
+            <section id="albums-panel-mine" role="tabpanel" aria-labelledby="albums-tab-mine" className="flex flex-col gap-3">
+              <p className="text-[13px] leading-5 text-muted">你自己的相册都在这里，不会和公共图库混在一起。相册仅你与获得设备访问权的合作者可见，也可以加入播放队列。</p>
+              {ownAlbums.length > 0 ? (
               <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
-                {publicAlbums.map((al) => (
-                  <AlbumCard key={al.id} album={al} />
-                ))}
+                {ownAlbums.map((al) => <AlbumCard key={al.id} album={al} />)}
               </div>
+              ) : (
+                <div className="rounded-[24px] squircle bg-surface px-5 py-8 text-center shadow-soft">
+                  <div className="mx-auto flex size-12 items-center justify-center rounded-[16px] squircle bg-primary-soft text-ink">
+                    <AlbumIcon className="size-5" strokeWidth={1.6} aria-hidden="true" />
+                  </div>
+                  <p className="mt-3 text-[15px] font-medium text-ink">还没有自己的相册</p>
+                  <p className="mx-auto mt-1 max-w-md text-[13px] leading-5 text-muted">把喜欢的照片收进来，之后也更容易按相册加入播放队列。</p>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+                      <Plus className="size-4" aria-hidden="true" />
+                      新建我的相册
+                    </Button>
+                    {publicAlbums.length > 0 ? (
+                      <Button variant="secondary" size="sm" onClick={() => setTab('public')}>先逛逛公共相册</Button>
+                    ) : null}
+                  </div>
+                </div>
+              )}
             </section>
-          ) : null}
-          <section aria-labelledby="my-albums-title" className="flex flex-col gap-3">
-            <div className="flex items-end justify-between gap-3">
-              <div>
-                <h2 id="my-albums-title" className="text-[18px] font-medium text-ink">我的相册</h2>
-                <p className="mt-0.5 text-[12px] text-muted">仅你和获得你设备访问权的合作者可见；用于整理自己的照片，也可关联到设备轮播。</p>
-              </div>
-            </div>
-            {ownAlbums.length > 0 ? (
-              <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
-                {ownAlbums.map((al) => (
-                  <AlbumCard key={al.id} album={al} />
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-[20px] squircle bg-surface px-4 py-5 text-[13px] text-muted shadow-soft">
-                还没有自己的相册。<button type="button" className="font-medium text-link underline underline-offset-2" onClick={() => setCreateOpen(true)}>新建一个</button>，把喜欢的照片收进来。
-              </div>
-            )}
-          </section>
+          ) : (
+            <section id="albums-panel-public" role="tabpanel" aria-labelledby="albums-tab-public" className="flex flex-col gap-3">
+              <p className="text-[13px] leading-5 text-muted">全站公共图库，由管理员按类目整理。所有已登录用户可只读浏览、查看大图，并选择其中几个相册或照片加入自己的播放队列或投放到相框。</p>
+              {publicAlbums.length > 0 ? (
+                <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
+                  {publicAlbums.map((al) => <AlbumCard key={al.id} album={al} />)}
+                </div>
+              ) : (
+                <EmptyState icon={AlbumIcon} title="暂时没有公共相册" description="公共图库更新后会显示在这里。" />
+              )}
+            </section>
+          )}
         </>
       )}
 

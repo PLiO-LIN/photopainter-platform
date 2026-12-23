@@ -359,6 +359,32 @@ export interface DeviceState {
   clock_estimated: boolean
   error_code: string | null
   checked_at: string
+  /** Present on GET /devices/{id}/state: device readings first, networked fallback labelled. */
+  environment?: EnvironmentSummary
+}
+
+export interface EnvironmentField {
+  value: number
+  unit: string
+  source: 'device' | 'weather'
+  source_label: string
+  observed_at: string | null
+}
+
+export interface EnvironmentSummary {
+  temperature_c: number | null
+  humidity_rh: number | null
+  source: 'device' | 'weather' | 'mixed' | 'unavailable'
+  source_label: string
+  is_fallback: boolean
+  location: { name: string; latitude: number | null; longitude: number | null } | null
+  observed_at: string | null
+  fetched_at: string
+  fields: {
+    temperature_c?: EnvironmentField
+    humidity_rh?: EnvironmentField
+  }
+  fallback_reason: string | null
 }
 
 export interface TelemetrySample {
@@ -477,7 +503,7 @@ export interface DeviceSettings {
   }
   delivery: { sleep_poll_minutes: number; usb_realtime: boolean; airdrop_enabled: boolean; wake_for_reminders: boolean }
   dnd: { enabled: boolean; start: string; end: string; allow_critical: boolean }
-  playback: { order: string; sources: Array<{ album_id: string; weight?: number }>; history_today_first: boolean; favorites_boost: number; no_repeat_last: number; scenes: PlaybackScene[] }
+  playback: { order: string; sources: Array<{ album_id: string; weight?: number }>; asset_ids?: string[]; history_today_first: boolean; favorites_boost: number; no_repeat_last: number; scenes: PlaybackScene[] }
   content: { source_ids: string[] }
   buttons: Record<string, { short: string; double: string; long: string }>
   offline: { enabled: boolean; cache_count: number; fallback: string }
@@ -548,6 +574,7 @@ export interface DeviceQueueResponse {
     favorites_boost: number
     no_repeat_last: number
     source_album_ids: string[]
+    asset_ids?: string[]
   }
   schedule: {
     timezone: string
@@ -557,6 +584,60 @@ export interface DeviceQueueResponse {
     next_sync_reason: string | null
   }
   checked_at: string
+}
+
+export interface PlaybackTemplateAlbum {
+  id: string
+  name: string
+  is_system: boolean
+  item_count: number
+  cover_url: string | null
+}
+
+export interface PlaybackTemplateAsset {
+  id: string
+  media_type: string
+  title: string | null
+  is_favorite: boolean
+  created_at: string | null
+  captured_at: string | null
+  thumbnail_url: string | null
+  preview_url: string | null
+}
+
+/** A user-owned reusable selection of whole albums plus individually pinned photos. */
+export interface PlaybackTemplate {
+  id: string
+  name: string
+  version: number
+  album_ids: string[]
+  asset_ids: string[]
+  albums: PlaybackTemplateAlbum[]
+  assets: PlaybackTemplateAsset[]
+  created_at: string
+  updated_at: string
+}
+
+export interface PlaybackTemplateApplyResult {
+  ok: boolean
+  saved: boolean
+  template_id: string
+  template_name: string
+  device_id: string
+  device_name: string
+  config_version: number
+  applied_version: number
+  pending: boolean
+  playback: {
+    order: string
+    sources: Array<{ album_id: string; weight?: number }>
+    asset_ids: string[]
+  }
+  eligible_count: number
+  skipped_album_ids: string[]
+  skipped_asset_ids: string[]
+  updated_at: string
+  message: string
 }
 
 export interface Collaborator {

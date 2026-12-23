@@ -858,19 +858,58 @@ def _weather_fields(ctx: dict) -> dict:
     low = w.get("low") if w.get("low") is not None else w.get("temp_min")
     city = w.get("city") or ctx.get("weather_city") or ""
     advice = w.get("dress_advice") or w.get("advice") or ""
-    return {"temp": temp, "condition": cond, "icon": icon, "high": high, "low": low, "city": city, "advice": advice}
+    humidity = w.get("humidity_rh")
+    return {"temp": temp, "condition": cond, "icon": icon, "high": high, "low": low, "city": city, "advice": advice, "humidity": humidity}
 
 
 def _indoor_str(ctx: dict) -> str:
-    indoor = ctx.get("indoor") or {}
-    t = indoor.get("temperature_c")
-    rh = indoor.get("humidity_rh")
+    """Environment line with an honest per-field source label.
+
+    Device readings read "设备 …".  Networked fallback reads "联网·<city> …";
+    it is outdoor weather and must never be presented as "室内" or hardware.
+    A missing/unavailable reading produces no line at all.
+    """
+    env = ctx.get("environment") or ctx.get("indoor") or {}
+    fields = env.get("fields") if isinstance(env, dict) else None
+    if isinstance(fields, dict) and fields:
+        t_entry = fields.get("temperature_c") or {}
+        h_entry = fields.get("humidity_rh") or {}
+        t = t_entry.get("value")
+        rh = h_entry.get("value")
+        t_label = str(t_entry.get("source_label") or "")
+        h_label = str(h_entry.get("source_label") or "")
+        if t is None and rh is None:
+            return ""
+        if t is not None and rh is not None and t_label and t_label == h_label:
+            return f"{t_label} {float(t):.1f}°C · 湿度 {int(round(float(rh)))}%"
+        parts = []
+        if t is not None:
+            parts.append(f"{t_label} {float(t):.1f}°C".strip())
+        if rh is not None:
+            parts.append(f"{h_label} 湿度 {int(round(float(rh)))}%".strip())
+        return " · ".join(parts)
+    # Backwards-compatible plain shape for callers that provide only values.
+    t = env.get("temperature_c") if isinstance(env, dict) else None
+    rh = env.get("humidity_rh") if isinstance(env, dict) else None
+    source = str((env or {}).get("source") or "") if isinstance(env, dict) else ""
+    label = "联网" if source == "weather" else ("设备" if source == "device" else "环境")
     parts = []
     if t is not None:
-        parts.append(f"室内 {float(t):.1f}°C")
+        parts.append(f"{label} {float(t):.1f}°C")
     if rh is not None:
         parts.append(f"湿度 {int(round(float(rh)))}%")
     return " · ".join(parts)
+
+
+def _humidity_text(wf: dict) -> str:
+    """Weather-widget humidity (networked outdoor weather); empty when unavailable."""
+    h = wf.get("humidity")
+    if h is None:
+        return ""
+    try:
+        return f"湿度 {int(round(float(h)))}%"
+    except (TypeError, ValueError):
+        return ""
 
 
 def _battery_val(ctx: dict) -> tuple[int | None, bool]:
@@ -1516,8 +1555,13 @@ def t_info_panel(img: Image.Image | None, ctx: dict, params: dict, extras: list[
             t_str = f"{int(round(float(wf['temp'])))}°" if wf.get("temp") is not None else "--°"
             c.text((rx + 48, y - 2), t_str, _font(36, "bold", ff), C_INK)
             c.text((cw - 24, y + 4), f"{city_label} · {wf['condition']}", _font(13, "bold", "sans"), C_INK, anchor="ra")
+            hi_lo = ""
             if wf.get("low") is not None and wf.get("high") is not None:
-                c.text((cw - 24, y + 24), f"{int(round(float(wf['low'])))}° / {int(round(float(wf['high'])))}°", _font(12, "regular", "mono"), C_INK, anchor="ra")
+                hi_lo = f"{int(round(float(wf['low'])))}° / {int(round(float(wf['high'])))}°"
+            hum_txt = _humidity_text(wf)
+            extra_weather = " · ".join(s for s in (hi_lo, hum_txt) if s)
+            if extra_weather:
+                c.text((cw - 24, y + 24), extra_weather, _font(12, "regular", "mono"), C_INK, anchor="ra")
             y += 50
 
         indoor = _indoor_str(ctx)
@@ -1656,8 +1700,10 @@ def t_weather_dress(img: Image.Image | None, ctx: dict, params: dict, extras: li
             c.weather_glyph(cw - 88, 72, wf["icon"], size=48, ink=C_INK, accent=C_YELLOW)
             c.text((26, 114), f"{int(round(float(wf['temp'])))}°", _font(72, "bold", ff), C_INK)
             c.text((156, 128), wf["condition"], _font(20, "bold", "sans"), accent)
-            if wf.get("low") is not None and wf.get("high") is not None:
-                c.text((156, 160), f"LOW {int(round(float(wf['low'])))}°  —  HIGH {int(round(float(wf['high'])))}°", _font(12, "regular", "mono"), C_INK)
+            hi_lo = f"LOW {int(round(float(wf['low'])))}°  —  HIGH {int(round(float(wf['high'])))}°" if wf.get("low") is not None and wf.get("high") is not None else ""
+            extra_weather = "  ·  ".join(s for s in (hi_lo, _humidity_text(wf)) if s)
+            if extra_weather:
+                c.text((156, 160), extra_weather, _font(12, "regular", "mono"), C_INK)
         c.line((24, 204, cw - 24, 204), C_INK, width=1)
         if advice:
             c.text((26, 218), advice, _font(16, "regular", ff), C_INK, max_width=cw - 52, max_lines=2)
@@ -1676,8 +1722,10 @@ def t_weather_dress(img: Image.Image | None, ctx: dict, params: dict, extras: li
             c.weather_glyph(346, 68, wf["icon"], size=46, ink=C_INK, accent=C_YELLOW)
             c.text((26, 114), f"{int(round(float(wf['temp'])))}°", _font(74, "bold", ff), C_INK)
             c.text((178, 128), wf["condition"], _font(22, "bold", "sans"), accent)
-            if wf.get("low") is not None and wf.get("high") is not None:
-                c.text((178, 162), f"{int(round(float(wf['low'])))}° — {int(round(float(wf['high'])))}°", _font(14, "regular", "mono"), C_INK)
+            hi_lo = f"{int(round(float(wf['low'])))}° — {int(round(float(wf['high'])))}°" if wf.get("low") is not None and wf.get("high") is not None else ""
+            extra_weather = " · ".join(s for s in (hi_lo, _humidity_text(wf)) if s)
+            if extra_weather:
+                c.text((178, 162), extra_weather, _font(14, "regular", "mono"), C_INK)
         else:
             c.text((28, 134), "--°", _font(64, "bold", ff), C_INK)
             c.text((146, 152), "待联网更新", _font(16, "regular", "sans"), accent)
@@ -1813,7 +1861,11 @@ def t_note_card(img: Image.Image | None, ctx: dict, params: dict, extras: list[I
         c.text((left_x, 42), eyebrow, _font(13, "bold", "mono"), accent)
     wf = _weather_fields(ctx)
     if wf and wf.get("temp") is not None:
-        c.text((right_x, 42), f"{wf['city']} {int(round(float(wf['temp'])))}° {wf['condition']}", _font(12, "regular", "mono"), C_INK, anchor="ra")
+        top_weather = f"{wf['city']} {int(round(float(wf['temp'])))}° {wf['condition']}"
+        hum_txt = _humidity_text(wf)
+        if hum_txt:
+            top_weather += f" · {hum_txt}"
+        c.text((right_x, 42), top_weather, _font(12, "regular", "mono"), C_INK, anchor="ra")
     c.line((left_x, 68, right_x, 68), C_INK, width=1)
 
     if has_thumb and not portrait:

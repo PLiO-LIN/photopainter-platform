@@ -18,7 +18,7 @@ from .config import settings
 from .db import Base, SessionLocal, engine
 from .errors import APIError, install_error_handlers
 from .models import utcnow
-from .routers import admin, ai, albums, auth, device_protocol, devices, files, integrations, mcp, media, public, studio
+from .routers import admin, ai, albums, auth, device_protocol, devices, files, integrations, mcp, media, playback_queues, public, studio
 from .services.settings import ensure_default_system_settings
 from .services.storage import ensure_local_backend
 from .ws_hub import hub
@@ -71,7 +71,7 @@ async def security_and_size_middleware(request: Request, call_next):
 
 
 for r in (auth.router, media.router, albums.router, studio.router, devices.router, device_protocol.router, files.router,
-          integrations.router, public.router, admin.router, ai.router, mcp.router):
+          integrations.router, public.router, admin.router, ai.router, mcp.router, playback_queues.router):
     app.include_router(r)
 
 

@@ -16,7 +16,7 @@ import { Badge, Button, EmptyState, ErrorState, StatTile } from '../ui'
 import { api } from '../../lib/api'
 import { cx, fmtDateTime, fmtTime, timeAgo } from '../../lib/format'
 import { useAsync } from '../../lib/hooks'
-import type { DeviceAlert, DeviceStateResponse, PlayHistoryItem, SyncLogItem, TelemetrySample } from '../../lib/types'
+import type { DeviceAlert, DeviceStateResponse, EnvironmentSummary, PlayHistoryItem, SyncLogItem, TelemetrySample } from '../../lib/types'
 
 interface TelemetryResponse {
   samples: TelemetrySample[]
@@ -212,8 +212,11 @@ function DualClimateChart({ temp, hum }: { temp: Point[]; hum: Point[] }) {
   if (count === 0) {
     return (
       <div className="rounded-[22px] squircle bg-surface p-5 shadow-soft">
-        <p className="text-[14px] font-medium text-ink">室内温湿度</p>
-        <div className="flex h-[132px] items-center justify-center text-[12px] text-quiet">暂无数据</div>
+        <p className="text-[14px] font-medium text-ink">设备温湿度</p>
+        <div className="flex h-[132px] flex-col items-center justify-center gap-1 text-center text-[12px] text-quiet">
+          <span>设备尚未上报温湿度读数</span>
+          <span className="text-[11px]">联网补充仅显示在上方，不计入设备遥测曲线</span>
+        </div>
       </div>
     )
   }
@@ -259,7 +262,7 @@ function DualClimateChart({ temp, hum }: { temp: Point[]; hum: Point[] }) {
   return (
     <div className="rounded-[22px] squircle bg-surface p-5 shadow-soft">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-[14px] font-medium text-ink">室内温湿度</span>
+        <span className="text-[14px] font-medium text-ink">设备温湿度</span>
         <div className="flex items-center gap-3 text-[14px] font-[450]">
           {temp[idxT] ? (
             <span className="tabular inline-flex items-center gap-1 text-[#c26a2b]">
@@ -280,7 +283,7 @@ function DualClimateChart({ temp, hum }: { temp: Point[]; hum: Point[] }) {
         viewBox={`0 0 ${W} ${H}`}
         className="mt-3 h-[128px] w-full cursor-crosshair touch-none overflow-visible"
         role="img"
-        aria-label="室内温湿度趋势"
+        aria-label="设备上报的温湿度趋势"
         onPointerMove={(e) => onPointer(e.clientX, e.currentTarget)}
         onPointerDown={(e) => onPointer(e.clientX, e.currentTarget)}
         onPointerLeave={() => setHoverIdx(null)}
@@ -306,7 +309,7 @@ function DualClimateChart({ temp, hum }: { temp: Point[]; hum: Point[] }) {
       </svg>
 
       <div className="mt-2 flex items-center justify-between text-[11px] text-quiet">
-        <span>{temp.length} 个采样</span>
+        <span>{temp.length} 个设备采样 · 不含联网补充</span>
         <span>{temp[idxT]?.t ? fmtTime(temp[idxT].t) : hum[idxH]?.t ? fmtTime(hum[idxH].t) : '—'}</span>
       </div>
     </div>
@@ -390,6 +393,63 @@ function durationMs(item: PlayHistoryItem): number | null {
   return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, b - a) : null
 }
 
+const ENV_REASON_TEXT: Record<string, string> = {
+  device_missing: '设备尚未上报温度与湿度。',
+  device_partial: '设备只上报了部分读数，缺失项由联网天气补充。',
+  device_partial_weather_unavailable: '设备只上报了部分读数，联网天气暂时不可用。',
+  weather_disabled: '设备尚未上报温湿度，且系统已关闭联网天气。',
+  weather_not_requested: '设备尚未上报温湿度，本次未请求联网天气。',
+  weather_unavailable: '设备尚未上报温湿度，联网天气暂时不可用。',
+}
+
+function envTime(value: string | null | undefined): string {
+  return value ? fmtDateTime(value) : '时间未知'
+}
+
+/** Explains why a temperature/humidity value is missing or networked (never "indoor"). */
+function EnvironmentNotice({ environment }: { environment: EnvironmentSummary }) {
+  if (!environment.is_fallback && environment.source !== 'unavailable') return null
+  const unavailable = environment.source === 'unavailable'
+  const locationName = environment.location?.name ?? '默认地点'
+  const parts: string[] = []
+  if (environment.temperature_c !== null) parts.push(`${environment.temperature_c.toFixed(1)}°C`)
+  if (environment.humidity_rh !== null) parts.push(`${environment.humidity_rh.toFixed(0)}%`)
+  return (
+    <section className="rounded-[18px] squircle bg-surface p-4 text-[12px] leading-5 shadow-soft">
+      <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-ink">
+        <Thermometer className="size-4 text-icon" aria-hidden="true" />
+        {unavailable ? '温度与湿度暂无读数' : '设备读数缺失，已用联网天气补充'}
+        <Badge tone={unavailable ? 'neutral' : 'warn'}>{unavailable ? '暂无读数' : environment.source_label}</Badge>
+      </div>
+      {unavailable ? (
+        <>
+          <p className="mt-1.5 text-muted">
+            {ENV_REASON_TEXT[environment.fallback_reason ?? ''] ?? '设备尚未上报温湿度，联网天气也不可用。'}
+          </p>
+          <p className="mt-1 text-quiet">
+            设备固件尚未上报温湿度（部分设备带 SHTC3 传感器，但需要固件采集并上报）；页面与模板不会在缺少真实读数时编造数值。
+            检查时间 {envTime(environment.fetched_at)}。
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="mt-1.5 text-muted">
+            <span className="font-medium text-ink">{environment.source_label}</span>
+            {parts.length ? ` ${parts.join(' / ')}` : ''} · 观测 {envTime(environment.observed_at)}
+          </p>
+          <p className="mt-1 text-quiet">
+            {ENV_REASON_TEXT[environment.fallback_reason ?? ''] ?? ''}
+            联网数据是{locationName}的室外天气，不是室内读数或硬件测量，也不会写入设备历史；设备上报温湿度后会自动优先设备。
+          </p>
+          <p className="mt-1 text-quiet">
+            来源 Open-Meteo · 获取 {envTime(environment.fetched_at)}
+          </p>
+        </>
+      )}
+    </section>
+  )
+}
+
 export function DeviceDataPanel({ deviceId }: { deviceId: string }) {
   const [hours, setHours] = useState(24)
   const [showRawLogs, setShowRawLogs] = useState(false)
@@ -410,14 +470,35 @@ export function DeviceDataPanel({ deviceId }: { deviceId: string }) {
 
   const latest = samples.length > 0 ? samples[samples.length - 1] : null
   const live = stateQ.data ?? null
+  const environment = live?.environment ?? null
   const kpiBattery = latest?.battery_percent ?? live?.battery_percent ?? null
   const kpiBatteryMv = latest?.battery_mv ?? live?.battery_mv ?? null
   const kpiCharging = latest?.charging ?? live?.charging ?? null
-  const kpiTemp = latest?.temperature_c ?? live?.temperature_c ?? null
-  const kpiHum = latest?.humidity_rh ?? live?.humidity_rh ?? null
-  const kpiRssi = latest?.wifi_rssi ?? live?.wifi_rssi ?? null
-  const kpiUptime = latest?.uptime_s ?? live?.uptime_s ?? null
+  const liveTemp = live?.temperature_c ?? null
+  const liveHum = live?.humidity_rh ?? null
+  const envTempField = environment?.fields?.temperature_c
+  const envHumField = environment?.fields?.humidity_rh
+  // Prefer the current device state; only when it is missing use the labelled
+  // networked fallback, and only then an older real telemetry sample.
+  const kpiTemp = liveTemp ?? envTempField?.value ?? latest?.temperature_c ?? null
+  const kpiHum = liveHum ?? envHumField?.value ?? latest?.humidity_rh ?? null
   const kpiRecordedAt = latest?.recorded_at ?? live?.telemetry_recorded_at ?? null
+  const deviceStamp = kpiRecordedAt ? ` · ${timeAgo(kpiRecordedAt)}` : ''
+  const tempSourceSub = liveTemp !== null
+    ? `设备${deviceStamp}`
+    : envTempField
+      ? `${envTempField.source_label} · ${envTempField.observed_at ? timeAgo(envTempField.observed_at) : '观测时间未知'}`
+      : latest?.temperature_c !== null && latest?.temperature_c !== undefined
+        ? `设备${deviceStamp}`
+        : undefined
+  const humSourceSub = liveHum !== null
+    ? `设备${deviceStamp}`
+    : envHumField
+      ? `${envHumField.source_label} · ${envHumField.observed_at ? timeAgo(envHumField.observed_at) : '观测时间未知'}`
+      : latest?.humidity_rh !== null && latest?.humidity_rh !== undefined
+        ? `设备${deviceStamp}`
+        : undefined
+  const kpiRssi = latest?.wifi_rssi ?? live?.wifi_rssi ?? null
   const batterySeries = useMemo(
     () => makeSeries(samples, (s) => s.battery_percent, (s) => (s.battery_mv ? `${s.battery_mv}mV` : undefined)),
     [samples],
@@ -499,14 +580,14 @@ export function DeviceDataPanel({ deviceId }: { deviceId: string }) {
             className="bg-surface shadow-soft"
             label="温度"
             value={kpiTemp !== null ? `${kpiTemp.toFixed(1)}°C` : '—'}
-            sub={kpiRecordedAt ? timeAgo(kpiRecordedAt) : undefined}
+            sub={kpiTemp !== null ? tempSourceSub : '尚未上报，暂无可用读数'}
             icon={Thermometer}
           />
           <StatTile
             className="bg-surface shadow-soft"
             label="湿度"
             value={kpiHum !== null ? `${kpiHum.toFixed(0)}%` : '—'}
-            sub={kpiUptime ? `运行 ${formatDuration(kpiUptime)}` : undefined}
+            sub={kpiHum !== null ? humSourceSub : '尚未上报，暂无可用读数'}
             icon={Droplets}
           />
           <StatTile
@@ -518,6 +599,9 @@ export function DeviceDataPanel({ deviceId }: { deviceId: string }) {
           />
         </div>
       )}
+      {environment && (environment.is_fallback || environment.source === 'unavailable') ? (
+        <EnvironmentNotice environment={environment} />
+      ) : null}
 
       {/* Animated Charts 2x2 Grid */}
       {telemetryQ.loading && !telemetryQ.data ? (

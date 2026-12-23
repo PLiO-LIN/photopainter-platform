@@ -45,7 +45,7 @@ SYSTEM_SETTINGS_DEFAULTS: dict = {
     "auto_compress_max_edge": 4096,
     "jpeg_quality": 90,
     "default_weather_location": {
-        "name": "深圳", "latitude": 22.5431, "longitude": 114.0579, "timezone": "Asia/Shanghai"
+        "name": "上海", "latitude": 31.2304, "longitude": 121.4737, "timezone": "Asia/Shanghai"
     },
     "voice_prompt": "录一段不超过 60 秒的话，随照片一起留在相框里。",
     "retention": {
@@ -177,7 +177,7 @@ def default_device_settings(db: Session) -> dict:
             "widgets": {
                 "date": {"enabled": True, "show_weekday": True},
                 "lunar": {"enabled": True},
-                "weather": {"enabled": True, "city": loc.get("name", "深圳"), "dress_advice": True},
+                "weather": {"enabled": True, "city": loc.get("name", "上海"), "dress_advice": True},
                 "indoor": {"enabled": False},
                 "anniversary": {"enabled": True},
                 "battery": {"mode": "low_only"},
@@ -202,7 +202,7 @@ def default_device_settings(db: Session) -> dict:
             "allow_critical": bool(get_setting(db, "dnd_allow_critical_default")),
         },
         "playback": {
-            "order": "weighted", "sources": [], "history_today_first": True,
+            "order": "weighted", "sources": [], "asset_ids": [], "history_today_first": True,
             "favorites_boost": 2, "no_repeat_last": 5, "scenes": [],
         },
         "content": {"source_ids": []},
@@ -369,6 +369,27 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
     # The list order is meaningful: sequential playback walks albums in this
     # order, while weighted/shuffle modes use the per-album weights or equal odds.
     playback["sources"] = cleaned_sources
+    # Individually pinned photos live next to album sources.  They are deliberately not
+    # existence-checked here: an applied queue may outlive a trashed photo and the runtime
+    # skips stale/unavailable entries instead of letting an unrelated settings save fail.
+    raw_asset_ids = playback.get("asset_ids")
+    if raw_asset_ids is None:
+        raw_asset_ids = []
+    if not isinstance(raw_asset_ids, list):
+        raise _invalid("playback.asset_ids must be a list")
+    cleaned_asset_ids: list[str] = []
+    seen_asset_ids: set[str] = set()
+    for raw_asset_id in raw_asset_ids:
+        if not isinstance(raw_asset_id, str):
+            raise _invalid("playback.asset_ids entries must be strings")
+        asset_id = raw_asset_id.strip()
+        if not asset_id or asset_id in seen_asset_ids:
+            continue
+        seen_asset_ids.add(asset_id)
+        cleaned_asset_ids.append(asset_id)
+    if len(cleaned_asset_ids) > 500:
+        raise _invalid("playback.asset_ids may contain at most 500 photos")
+    playback["asset_ids"] = cleaned_asset_ids
     scenes = playback.get("scenes", [])
     if not isinstance(scenes, list) or len(scenes) > 16:
         raise _invalid("playback.scenes must be a list of at most 16 entries")

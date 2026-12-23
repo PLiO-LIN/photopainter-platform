@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import calendar as pycalendar
+import copy
 import io
 import logging
 from datetime import date, datetime, timedelta, timezone
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..errors import APIError
 from ..models import DeviceState, MediaAsset, SpecialDate, StorageObject
+from . import render_cache
 from .e6 import (
     CALIBRATED_RGB,
     DEFAULT_DITHER,
@@ -29,6 +31,7 @@ from .e6 import (
     rotate_codes_for_hardware,
     rotate_rgb_for_orientation,
 )
+from .environment import device_fields, summarize_environment, weather_settings
 from .settings import get_setting
 from .templates import TEMPLATE_MAP, compose_template, compose_to_codes, compose_to_rgb
 from .weather import get_weather
@@ -58,18 +61,47 @@ def lunar_label(day: date) -> str:
 def _load_rgb(data: bytes) -> Image.Image:
     try:
         im = Image.open(io.BytesIO(data))
-        im = ImageOps.exif_transpose(im)
-        return im.convert("RGB")
+        # Pillow's exif_transpose() copies the whole decoded bitmap even when
+        # there is no orientation tag (or it is already upright).  The old
+        # unconditional copy cost ~0.15s / 66MB for a 22MP photo without
+        # changing a single pixel.  Only transpose when EXIF actually asks.
+        try:
+            orientation = im.getexif().get(0x0112)
+        except Exception:
+            orientation = None
+        if orientation in (2, 3, 4, 5, 6, 7, 8):
+            im = ImageOps.exif_transpose(im)
+        if im.mode != "RGB":
+            im = im.convert("RGB")
+        else:
+            im.load()
+        return im
     except Exception as exc:
         raise APIError(422, "IMAGE_DECODE_FAILED", "Image could not be decoded") from exc
 
 
-def load_asset_image(db: Session, asset: MediaAsset) -> Image.Image:
-    from .storage import read_object
+def _asset_storage_object(db: Session, asset: MediaAsset) -> StorageObject:
     obj = db.get(StorageObject, asset.original_object_id)
     if obj is None:
         raise APIError(404, "OBJECT_MISSING", "Original image object not found")
-    return _load_rgb(read_object(db, obj))
+    return obj
+
+
+def _source_image(db: Session, obj: StorageObject) -> Image.Image:
+    """Decode once per immutable source object; repeated previews reuse the RGB bitmap."""
+    from .storage import read_object
+
+    key = ("source", obj.id, obj.sha256, obj.size_bytes)
+
+    def loader():
+        return _load_rgb(read_object(db, obj))
+
+    image, _hit = render_cache.image_cache.get_or_load(key, loader)
+    return image
+
+
+def load_asset_image(db: Session, asset: MediaAsset) -> Image.Image:
+    return _source_image(db, _asset_storage_object(db, asset))
 
 
 def _clamp(v, lo, hi):
@@ -78,7 +110,9 @@ def _clamp(v, lo, hi):
 
 def apply_edits(image: Image.Image, edit: dict | None, *, apply_orientation: bool = True) -> Image.Image:
     edit = edit or {}
-    im = image.convert("RGB")
+    # Never mutate the caller's image; all edits below return a new image.
+    # Avoid an unconditional full-size RGB copy when the source is already RGB.
+    im = image if image.mode == "RGB" else image.convert("RGB")
     crop = edit.get("crop")
     if isinstance(crop, dict):
         try:
@@ -111,6 +145,83 @@ def apply_edits(image: Image.Image, edit: dict | None, *, apply_orientation: boo
     if orientation and orientation not in (0, 90, 180, 270):
         raise APIError(422, "INVALID_EDIT", "orientation_deg must be 0/90/180/270")
     return rotate_rgb_for_orientation(im, orientation) if apply_orientation else im
+
+
+_EDIT_RECIPE_KEYS = ("crop", "rotate", "flip_h", "flip_v", "brightness", "contrast", "saturation", "sharpness")
+
+
+def _edit_recipe_is_identity(recipe: dict) -> bool:
+    """Cheap check for a recipe that changes no pixel (orientation is applied later)."""
+    if not recipe:
+        return True
+    crop = recipe.get("crop")
+    if isinstance(crop, dict):
+        try:
+            x = float(crop.get("x", 0))
+            y = float(crop.get("y", 0))
+            w = float(crop.get("w", 1))
+            h = float(crop.get("h", 1))
+        except (TypeError, ValueError):
+            return False
+        if not (x == 0 and y == 0 and w == 1 and h == 1):
+            return False
+    elif crop is not None:
+        return False
+    try:
+        if int(recipe.get("rotate", 0) or 0) != 0:
+            return False
+    except (TypeError, ValueError):
+        return False
+    if recipe.get("flip_h") or recipe.get("flip_v"):
+        return False
+    for key in ("brightness", "contrast", "saturation", "sharpness"):
+        try:
+            if float(recipe.get(key, 0) or 0) != 0:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
+def _edited_source_image(db: Session, obj: StorageObject, recipe: dict) -> Image.Image:
+    """Apply the full edit recipe, reusing a cached full-size result for identical recipes.
+
+    The key covers every geometric and colour parameter that ``apply_edits`` reads.
+    ``orientation_deg`` is intentionally excluded: render passes it to the canvas
+    layout/rotation stage, not to this function.
+    """
+    base = _source_image(db, obj)
+    if _edit_recipe_is_identity(recipe):
+        return base
+    part = {k: recipe.get(k) for k in _EDIT_RECIPE_KEYS if k in recipe}
+    key = (
+        "edited", obj.id, obj.sha256, obj.size_bytes,
+        render_cache.canonical_digest(part),
+    )
+
+    def loader():
+        return apply_edits(base, recipe, apply_orientation=False)
+
+    image, _hit = render_cache.image_cache.get_or_load(key, loader)
+    return image
+
+
+def _original_png_from_comp(comp, palette_id: str) -> bytes:
+    buf = io.BytesIO()
+    compose_to_rgb(comp, palette_id=palette_id).save(buf, format="PNG", optimize=False)
+    return buf.getvalue()
+
+
+def _extra_images(db: Session, extra_sources: list) -> tuple[list[Image.Image], bool]:
+    """Decode/apply extras; the bool says whether every resolved extra rendered."""
+    images: list[Image.Image] = []
+    ok = True
+    for _ex, obj in extra_sources:
+        try:
+            images.append(_edited_source_image(db, obj, {}))
+        except Exception:
+            ok = False
+    return images, ok
 
 
 def _format_exif(asset: MediaAsset | None) -> str:
@@ -215,12 +326,15 @@ def build_context(
     now = (now_utc or datetime.now(timezone.utc)).astimezone(tz)
     today = now.date()
     widgets = display.get("widgets") or {}
+    wcfg = weather_settings(db, config)
+    wcity = wcfg["city"]
+    weather_enabled = wcfg["enabled"]
     weather = None
-    if fetch_weather and bool(get_setting(db, "weather_enabled")) and (widgets.get("weather") or {}).get("enabled", True):
-        loc = get_setting(db, "default_weather_location") or {}
-        wcity = (widgets.get("weather") or {}).get("city") or loc.get("name") or "深圳"
-        wloc = loc if wcity == loc.get("name") else {}
+    weather_attempted = False
+    if fetch_weather and weather_enabled and wcfg["widget_enabled"]:
+        wloc = wcfg["location"] or {}
         weather = get_weather(wcity, wloc.get("latitude"), wloc.get("longitude"), enabled=True)
+        weather_attempted = True
     sd = _nearest_special_date(db, owner_user_id, today) if (widgets.get("anniversary") or {}).get("enabled", True) else None
     title = ""
     story = ""
@@ -247,9 +361,23 @@ def build_context(
         if battery_mode == "always" or (battery_mode == "low_only" and battery_percent <= 20):
             battery = max(0.0, min(1.0, battery_percent / 100.0))
     indoor = None
+    environment = None
     indoor_enabled = (widgets.get("indoor") or {}).get("enabled", True) if "indoor" in widgets else True
-    if indoor_enabled and device_state is not None and (device_state.temperature_c is not None or device_state.humidity_rh is not None):
-        indoor = {"temperature_c": device_state.temperature_c, "humidity_rh": device_state.humidity_rh}
+    if indoor_enabled:
+        dev_t, dev_h, _dev_obs = device_fields(device_state)
+        device_complete = dev_t is not None and dev_h is not None
+        # Weather is fetched only when actually needed: either the weather
+        # widget asked for it above, or a missing device reading may fall back.
+        if fetch_weather and weather_enabled and not device_complete and not weather_attempted:
+            wloc = wcfg["location"] or {}
+            weather = get_weather(wcity, wloc.get("latitude"), wloc.get("longitude"), enabled=True)
+            weather_attempted = True
+        environment = summarize_environment(
+            device_state, weather=weather, weather_settings=wcfg,
+            weather_enabled=weather_enabled, weather_attempted=weather_attempted, now_utc=now_utc,
+        )
+        if environment["temperature_c"] is not None or environment["humidity_rh"] is not None:
+            indoor = environment
     if on_this_day_years and on_this_day_years > 0:
         tag = f"{on_this_day_years} 年前的今天"
         if not story:
@@ -264,8 +392,9 @@ def build_context(
         "lunar": lunar_label(today) if (widgets.get("lunar") or {}).get("enabled", True) else "",
         "time_label": now.strftime("%H:%M"),
         "weather": weather,
-        "weather_city": ((widgets.get("weather") or {}).get("city") or (get_setting(db, "default_weather_location") or {}).get("name") or "深圳"),
+        "weather_city": wcity,
         "indoor": indoor,
+        "environment": environment,
         "special_date": sd,
         "title": title[:120],
         "story": story[:500],
@@ -353,13 +482,17 @@ def render_composition(
         raise APIError(422, "INVALID_EDIT", "orientation_deg must be 0/90/180/270")
     canvas_size = (480, 800) if orient in (90, 270) else (800, 480)
 
-    edited = apply_edits(load_asset_image(db, asset), recipe, apply_orientation=False) if asset is not None else None
-    extras_imgs: list[Image.Image] = []
+    # Resolve immutable storage identities first.  A missing extra object keeps
+    # the old behaviour: it is skipped instead of failing the composition.
+    asset_obj = _asset_storage_object(db, asset) if asset is not None else None
+    extra_sources: list = []
     for ex in extra_assets or []:
         try:
-            extras_imgs.append(apply_edits(load_asset_image(db, ex), {}, apply_orientation=False))
+            ex_obj = _asset_storage_object(db, ex)
         except Exception:
             continue
+        extra_sources.append((ex, ex_obj))
+
     voice_text = None
     if asset is not None:
         from ..models import VoiceClip
@@ -372,6 +505,50 @@ def render_composition(
         message_override=message_override, content_item=content_item, qr_url=qr_url,
         on_this_day_years=on_this_day_years, author=author,
     )
+
+    # A preview is a pure function of everything below.  Include the whole
+    # canonical render context (date, lunar, weather, environment, special date,
+    # voice caption, author, content item, ...), not just the obvious knobs.
+    # `include_original` is deliberately absent: it only controls the optional
+    # undithered PNG, which lives beside the same cached base result.
+    cache_payload = {
+        "template": tpl_id,
+        "template_params": tpl_params,
+        "edit": recipe,
+        "dither": dither_algo,
+        "strength": str_value,
+        "palette_id": pal_id,
+        "auto_enhance": auto_enh,
+        "orientation_deg": orient,
+        "canvas": list(canvas_size),
+        "context": render_cache.canonical_context(ctx),
+        "asset": render_cache.asset_fingerprint(asset, asset_obj) if asset is not None else None,
+        "extras": [render_cache.asset_fingerprint(ex, obj) for ex, obj in extra_sources],
+        "extra_asset_ids": [a.id for a in (extra_assets or [])],
+    }
+    cache_key = render_cache.result_cache_key(cache_payload)
+    cached = render_cache.result_cache.get_entry(cache_key)
+    if cached is not None:
+        cached_base = cached["base"]
+        cached_original = cached.get("original_png")
+        if include_original and cached_original is None:
+            # Base was previously rendered without the original preview.  Only
+            # the undithered RGB composition + PNG encode are missing; source
+            # decode, edits and quantisation all stay cached upstream.
+            cached_edited = _edited_source_image(db, asset_obj, recipe) if asset_obj is not None else None
+            cached_extras, cached_extras_ok = _extra_images(db, extra_sources)
+            if cached_extras_ok:
+                cached_comp = compose_template(tpl_id, cached_edited, ctx, tpl_params, cached_extras, size=canvas_size)
+                cached_original = _original_png_from_comp(cached_comp, pal_id)
+                render_cache.result_cache.attach_original(cache_key, cached_original)
+        if not include_original or cached_original is not None:
+            out = copy.deepcopy(cached_base)
+            if include_original:
+                out["original_png"] = cached_original
+            return out
+
+    edited = _edited_source_image(db, asset_obj, recipe) if asset_obj is not None else None
+    extras_imgs, extras_ok = _extra_images(db, extra_sources)
     comp = compose_template(tpl_id, edited, ctx, tpl_params, extras_imgs, size=canvas_size)
     upright_codes = compose_to_codes(comp, dither=dither_algo, strength=str_value, palette_id=pal_id, auto_enhance=auto_enh)
     hw_codes = rotate_codes_for_hardware(upright_codes, orient)
@@ -388,10 +565,10 @@ def render_composition(
     edit_out["auto_enhance"] = auto_enh
     edit_out["strength"] = str_value
     edit_out["extra_asset_ids"] = [a.id for a in (extra_assets or [])]
-    return {
+    base_result = {
         "frame_bytes": frame,
         "preview_png": preview,
-        "original_png": original_png,
+        "original_png": None,
         "template": tpl_id,
         "template_params": tpl_params,
         "dither": dither_algo,
@@ -408,9 +585,19 @@ def render_composition(
             "date": ctx["date_short"], "weekday": ctx["weekday"], "lunar": ctx["lunar"],
             "weather_available": ctx["weather"] is not None, "special_date": ctx["special_date"],
             "indoor_available": ctx["indoor"] is not None,
+            "environment_source": (ctx.get("environment") or {}).get("source"),
+            "environment_location": ((ctx.get("environment") or {}).get("location") or {}).get("name"),
+            "weather_source": (ctx.get("weather") or {}).get("source"),
         },
         "frame": decode_e6(frame),
     }
+    entry = {"base": base_result, "original_png": original_png}
+    if extras_ok:
+        render_cache.result_cache.put(cache_key, entry, render_cache.result_entry_size(entry))
+    out = copy.deepcopy(base_result)
+    if include_original:
+        out["original_png"] = original_png
+    return out
 
 
 def data_url(png_bytes: bytes) -> str:

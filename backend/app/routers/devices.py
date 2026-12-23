@@ -28,6 +28,7 @@ from ..models import (
 from ..ratelimit import clear as rl_clear, hit as rl_hit, enforce as rl_enforce
 from ..security import hash_password, hash_token, new_token, sha256_hex
 from ..services import device_sync, render as render_service
+from ..services.environment import get_environment
 from ..services.public_albums import asset_in_system_album
 from ..services.e6 import FRAME_LEN, SUPPORTED_DITHERS, palette_profiles_public
 from ..services.media import AUDIO_EXTS
@@ -68,7 +69,7 @@ def _online(state: DeviceState | None) -> bool:
     return (utcnow() - last) <= timedelta(seconds=90)
 
 
-def _device_state_dict(db: Session, device: Device, state: DeviceState | None, cfg: DeviceConfig | None) -> dict:
+def _device_state_dict(db: Session, device: Device, state: DeviceState | None, cfg: DeviceConfig | None, *, include_environment: bool = False) -> dict:
     now = utcnow()
     # "online" means a live real-time doorbell connection (WebSocket) exists.
     # A recent HTTP sync only proves polling; it must not be presented as
@@ -89,7 +90,7 @@ def _device_state_dict(db: Session, device: Device, state: DeviceState | None, c
         }
     plan = db.get(DisplayPlan, state.current_plan_id) if state and state.current_plan_id else None
     locked_asset = db.get(MediaAsset, state.locked_asset_id) if state and state.locked_asset_id else None
-    return {
+    out = {
         "connection_state": state.connection_state if state else "unknown",
         "online": ws_online,
         "ws_online": ws_online,
@@ -131,6 +132,14 @@ def _device_state_dict(db: Session, device: Device, state: DeviceState | None, c
         "error_code": state.error_code if state else None,
         "checked_at": iso(now),
     }
+    if include_environment:
+        # The state endpoint is the device-data page's source.  Only here do we
+        # pay for the short, cached weather fallback; list/detail endpoints stay
+        # network-free.  Legacy temperature_c/humidity_rh above remain the real
+        # device telemetry values (or null).
+        config = cfg.settings if cfg is not None and isinstance(cfg.settings, dict) else None
+        out["environment"] = get_environment(db, state, config)
+    return out
 
 
 def _role_for(db: Session, user: User, device: Device) -> str | None:
@@ -387,7 +396,7 @@ async def unbind_device(device_id: str, request: Request, actor: Actor = Depends
 def get_device_state(device_id: str, hours: int = Query(24, ge=1, le=168), actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     device, role = _get_device(db, actor, device_id, "viewer")
     cfg = db.get(DeviceConfig, device.id); state = db.get(DeviceState, device.id)
-    out = _device_state_dict(db, device, state, cfg)
+    out = _device_state_dict(db, device, state, cfg, include_environment=True)
     out.update({"device_id": device.id, "name": device.name, "role": role, "model": device.model})
     since = utcnow() - timedelta(hours=hours)
     rows = list(db.scalars(select(DeviceTelemetry).where(DeviceTelemetry.device_id == device.id, DeviceTelemetry.recorded_at >= since).order_by(DeviceTelemetry.recorded_at.asc()).limit(1000)))
@@ -669,6 +678,7 @@ def get_device_queue(device_id: str, limit: int = Query(12, ge=1, le=30), actor:
             "favorites_boost": pb.get("favorites_boost", 2),
             "no_repeat_last": no_repeat,
             "source_album_ids": [s.get("album_id") for s in (pb.get("sources") or []) if isinstance(s, dict) and s.get("album_id")],
+            "asset_ids": [x for x in (pb.get("asset_ids") or []) if isinstance(x, str)],
         },
         "schedule": {
             "timezone": ref.get("timezone", "Asia/Shanghai"),

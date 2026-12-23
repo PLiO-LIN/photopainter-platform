@@ -6,6 +6,7 @@ import {
   Frame,
   House,
   Images,
+  ListMusic,
   LogOut,
   Menu,
   MoreHorizontal,
@@ -34,6 +35,7 @@ const primaryNav: NavItem[] = [
   { to: '/', label: '首页', icon: House, end: true },
   { to: '/gallery', label: '图库', icon: Images },
   { to: '/albums', label: '相册', icon: Album },
+  { to: '/queues', label: '播放队列', icon: ListMusic },
   { to: '/devices', label: '设备', icon: Frame },
   { to: '/ai', label: '小智', icon: Bot },
 ]
@@ -135,7 +137,7 @@ function LogoutButton({ compact = false }: { compact?: boolean }) {
 function MobileDock({ onMore }: { onMore: () => void }) {
   const location = useLocation()
   const isActive = (to: string, end?: boolean) => (end ? location.pathname === to : location.pathname === to || location.pathname.startsWith(`${to}/`))
-  const moreActive = ['/albums', '/ai', '/pair', '/account', '/admin'].some((p) => isActive(p))
+  const moreActive = ['/albums', '/queues', '/ai', '/pair', '/account', '/admin'].some((p) => isActive(p))
   return (
     <nav
       className="floating-bar fixed bottom-[max(10px,env(safe-area-inset-bottom))] left-1/2 z-40 flex w-[calc(100%-20px)] max-w-[430px] -translate-x-1/2 items-center justify-around rounded-[24px] squircle px-2 py-1.5 md:hidden"
@@ -216,6 +218,7 @@ export function Shell() {
     () =>
       [
         { to: '/albums', label: '相册', icon: Album },
+        { to: '/queues', label: '播放队列', icon: ListMusic },
         { to: '/ai', label: '小智', icon: Bot },
         { to: '/pair', label: '配对设备', icon: QrCode },
         { to: '/account', label: '账户与设置', icon: UserRound },

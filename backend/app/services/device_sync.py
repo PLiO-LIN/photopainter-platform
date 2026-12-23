@@ -22,7 +22,7 @@ from ..models import (
 )
 from . import render as render_service
 from .ota import HARDWARE_MODEL, compare_versions, is_downgrade
-from .public_albums import asset_ids_in_device_system_albums, asset_in_system_album
+from .public_albums import asset_ids_in_device_system_albums, asset_ids_in_system_albums, asset_in_system_album
 from .schedule import compute_next_sync, in_dnd
 from .settings import default_device_settings, get_setting
 from .storage import issue_object_url
@@ -494,6 +494,12 @@ def _eligible_assets(db: Session, device: Device, cfg: dict, *, scene_album_id: 
     visible = (MediaAsset.owner_user_id == owner_id) | MediaAsset.id.in_(public_ids)
     if collab_ids:
         visible = visible | ((MediaAsset.owner_user_id.in_(collab_ids)) & (MediaAsset.source_device_id == device.id))
+    playback = cfg.get("playback") or {}
+    # Individually pinned photos from a template queue.  Public/system-album
+    # photos stay readable even when their album is not linked to this device.
+    pinned_ids = [str(x) for x in (playback.get("asset_ids") or []) if isinstance(x, str) and x.strip()]
+    if pinned_ids:
+        visible = visible | (MediaAsset.id.in_(pinned_ids) & MediaAsset.id.in_(asset_ids_in_system_albums()))
     assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "active", MediaAsset.media_type == "image", visible)))
     if scene_album_id:
         linked = db.get(DeviceAlbum, (device.id, scene_album_id))
@@ -503,15 +509,21 @@ def _eligible_assets(db: Session, device: Device, cfg: dict, *, scene_album_id: 
         # A scene tied to an album is intentionally scoped: an empty album must
         # not silently fall back to the wider photo pool.
         return [a for a in assets if a.id in sc_ids]
-    sources = ((cfg.get("playback") or {}).get("sources") or [])
+    sources = playback.get("sources") or []
     album_ids = [s.get("album_id") for s in sources if isinstance(s, dict) and s.get("album_id")]
-    if album_ids:
+    if album_ids or pinned_ids:
+        # A queue selection exists: the candidate pool is exactly the union of
+        # selected album contents (live: later additions join automatically)
+        # and explicitly pinned photos.  Never fall back to the whole library
+        # when every selected source has gone away.
+        allowed_ids: set[str] = set(pinned_ids)
         linked = {d.album_id for d in db.scalars(select(DeviceAlbum).where(DeviceAlbum.device_id == device.id))}
         allowed_albums = [aid for aid in album_ids if aid in linked]
-        if not allowed_albums:
-            return []
-        asset_ids = {i.asset_id for i in db.scalars(select(AlbumItem).where(AlbumItem.album_id.in_(allowed_albums)))}
-        assets = [a for a in assets if a.id in asset_ids]
+        if allowed_albums:
+            allowed_ids.update(
+                i.asset_id for i in db.scalars(select(AlbumItem).where(AlbumItem.album_id.in_(allowed_albums)))
+            )
+        assets = [a for a in assets if a.id in allowed_ids]
     return assets
 
 

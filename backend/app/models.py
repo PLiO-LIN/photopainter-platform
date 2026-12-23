@@ -245,6 +245,27 @@ class AlbumItem(Base):
     __table_args__ = (UniqueConstraint("album_id", "asset_id", name="uq_album_asset"),)
 
 
+class PlaybackQueueTemplate(TimestampMixin, Base):
+    """A reusable, user-owned playback queue: whole albums plus individually pinned photos.
+
+    Applying a template snapshots these selections into ``DeviceConfig.settings.playback``
+    (``sources`` for album ids and ``asset_ids`` for pinned photos), so the template itself
+    is never consulted by the device sync runtime and deleting it cannot change a device.
+    Album references stay dynamic: photos added to a selected album later enter the queue.
+    """
+
+    __tablename__ = "playback_queue_templates"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    album_ids: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    asset_ids: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    __table_args__ = (
+        Index("ix_playback_queue_templates_owner_updated", "owner_user_id", "updated_at"),
+    )
+
+
 class DeviceGroup(TimestampMixin, Base):
     __tablename__ = "device_groups"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

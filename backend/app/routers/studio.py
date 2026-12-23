@@ -23,6 +23,7 @@ from ..services.e6 import (
     FRAME_LEN, decode_e6, palette_profiles_public, preview_png_from_codes,
 )
 from ..services.settings import default_device_settings, get_setting
+from ..services.environment import weather_settings
 from ..services.storage import (
     StagedFile, delete_and_release_objects, object_delete_files, read_object, store_files,
 )
@@ -362,11 +363,12 @@ def frame_binary(frame_id: str, actor: Actor = Depends(get_current_actor), db: S
 
 @router.get("/weather")
 def weather(city: str | None = Query(None, max_length=60), lat: float | None = Query(None, ge=-90, le=90), lon: float | None = Query(None, ge=-180, le=180), actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    loc = get_setting(db, "default_weather_location") or {}
-    if not get_setting(db, "weather_enabled", True):
+    wcfg = weather_settings(db)
+    loc = wcfg["location"] or wcfg["default_location"]
+    if not wcfg["enabled"]:
         raise APIError(503, "WEATHER_DISABLED", "天气服务已在系统设置中关闭")
-    c = city or loc.get("name") or "深圳"
-    if city and city != loc.get("name"):
+    c = city or wcfg["city"]
+    if city and city != wcfg["city"]:
         data = get_weather(city, lat, lon)
     else:
         data = get_weather(c, lat if lat is not None else loc.get("latitude"), lon if lon is not None else loc.get("longitude"))
