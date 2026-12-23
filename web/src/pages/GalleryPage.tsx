@@ -477,6 +477,29 @@ function VoiceSection({ asset, onChanged }: { asset: MediaDetail; onChanged: () 
   )
 }
 
+function StoryWithLinks({ text }: { text: string }) {
+  const parts = text.split(/(https?:\/\/[^\s]+)/g)
+  return (
+    <>
+      {parts.map((part, index) =>
+        /^https?:\/\//.test(part) ? (
+          <a
+            key={`${index}-${part}`}
+            href={part}
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium break-all text-link underline decoration-link/30 underline-offset-2 hover:decoration-link"
+          >
+            {part}
+          </a>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  )
+}
+
 function DetailContent({
   asset,
   onChanged,
@@ -750,7 +773,9 @@ function DetailContent({
           <div className="flex min-w-0 flex-col gap-4">
             <div>
               <h3 className="text-[13px] font-medium text-muted">作品说明</h3>
-              <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-6 text-ink">{asset.story_text || '暂无说明'}</p>
+              <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-6 text-ink">
+                {asset.story_text ? <StoryWithLinks text={asset.story_text} /> : '暂无说明'}
+              </p>
             </div>
             {asset.location_name ? (
               <div>
