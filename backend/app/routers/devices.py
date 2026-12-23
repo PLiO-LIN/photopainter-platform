@@ -392,6 +392,24 @@ async def unbind_device(device_id: str, request: Request, actor: Actor = Depends
     return {"ok": True, "message": "设备已解绑，设备令牌和待执行队列已撤销；屏幕保留最后画面直到重新配对"}
 
 
+def _recent_telemetry_rows(db: Session, device_id: str, since: datetime, limit: int) -> list[DeviceTelemetry]:
+    """Return the most recent samples that fit the limit, in chronological order.
+
+    Devices can upload much faster than once a minute.  Applying LIMIT to an
+    ascending query silently returned only the oldest rows of a busy 24-hour
+    window: the dashboard then showed stale KPIs and missed fresh SHTC3
+    readings.  Select newest-first so the limit trims history, not live data.
+    """
+    rows = list(db.scalars(
+        select(DeviceTelemetry)
+        .where(DeviceTelemetry.device_id == device_id, DeviceTelemetry.recorded_at >= since)
+        .order_by(DeviceTelemetry.recorded_at.desc(), DeviceTelemetry.id.desc())
+        .limit(limit)
+    ))
+    rows.reverse()
+    return rows
+
+
 @router.get("/devices/{device_id}/state")
 def get_device_state(device_id: str, hours: int = Query(24, ge=1, le=168), actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     device, role = _get_device(db, actor, device_id, "viewer")
@@ -399,7 +417,7 @@ def get_device_state(device_id: str, hours: int = Query(24, ge=1, le=168), actor
     out = _device_state_dict(db, device, state, cfg, include_environment=True)
     out.update({"device_id": device.id, "name": device.name, "role": role, "model": device.model})
     since = utcnow() - timedelta(hours=hours)
-    rows = list(db.scalars(select(DeviceTelemetry).where(DeviceTelemetry.device_id == device.id, DeviceTelemetry.recorded_at >= since).order_by(DeviceTelemetry.recorded_at.asc()).limit(1000)))
+    rows = _recent_telemetry_rows(db, device.id, since, 1000)
     out["telemetry"] = [{
         "recorded_at": iso(t.recorded_at), "source": t.source, "battery_percent": t.battery_percent,
         "battery_mv": t.battery_mv, "charging": t.charging, "power_source": t.power_source,
@@ -418,7 +436,7 @@ def get_device_state(device_id: str, hours: int = Query(24, ge=1, le=168), actor
 def get_telemetry(device_id: str, hours: int = Query(24, ge=1, le=720), limit: int = Query(500, ge=1, le=2000), actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     device, _ = _get_device(db, actor, device_id, "viewer")
     since = utcnow() - timedelta(hours=hours)
-    rows = list(db.scalars(select(DeviceTelemetry).where(DeviceTelemetry.device_id == device.id, DeviceTelemetry.recorded_at >= since).order_by(DeviceTelemetry.recorded_at.asc()).limit(limit)))
+    rows = _recent_telemetry_rows(db, device.id, since, limit)
     hourly = list(db.scalars(select(DeviceTelemetryHourly).where(DeviceTelemetryHourly.device_id == device.id, DeviceTelemetryHourly.hour_start >= since).order_by(DeviceTelemetryHourly.hour_start.asc()).limit(limit)))
     return {"samples": [{"recorded_at": iso(t.recorded_at), "received_at": iso(t.received_at), "battery_percent": t.battery_percent, "battery_mv": t.battery_mv, "charging": t.charging, "power_source": t.power_source, "temperature_c": t.temperature_c, "humidity_rh": t.humidity_rh, "wifi_rssi": t.wifi_rssi, "uptime_s": t.uptime_s, "free_heap_bytes": t.free_heap_bytes, "clock_estimated": t.clock_estimated} for t in rows], "hourly": [{"hour_start": iso(h.hour_start), "sample_count": h.sample_count, "aggregates": h.aggregates or {}} for h in hourly]}
 
