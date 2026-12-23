@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowRight,
   BatteryCharging,
@@ -224,7 +224,7 @@ function GroupsModal({
 export default function DevicesPage() {
   useDocumentTitle('设备')
   const toast = useToast()
-  const [groupFilter, setGroupFilter] = useState<string>('all')
+  const [searchParams, setSearchParams] = useSearchParams()
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [syncingId, setSyncingId] = useState<string | null>(null)
   const [voiceBusyId, setVoiceBusyId] = useState<string | null>(null)
@@ -234,7 +234,18 @@ export default function DevicesPage() {
   const devices = useMemo(() => devicesQ.data?.items ?? [], [devicesQ.data])
   const groups = useMemo(() => groupsQ.data?.items ?? [], [groupsQ.data])
 
-  const activeFilter = groupFilter !== 'all' && groupFilter !== 'none' && !groups.some((g) => g.id === groupFilter) ? 'all' : groupFilter
+  const requestedGroup = searchParams.get('group') || 'all'
+  const activeFilter = requestedGroup === 'all' || requestedGroup === 'none' || (!groupsQ.data && !groupsQ.error)
+    ? requestedGroup
+    : groups.some((g) => g.id === requestedGroup) ? requestedGroup : 'all'
+  const setGroupFilter = (next: string) => {
+    const params = new URLSearchParams(searchParams)
+    if (next === 'all') params.delete('group')
+    else params.set('group', next)
+    setSearchParams(params, { replace: true })
+  }
+  const detailHref = (deviceId: string) =>
+    activeFilter === 'all' ? `/devices/${deviceId}` : `/devices/${deviceId}?group=${encodeURIComponent(activeFilter)}`
   const visible = useMemo(() => {
     if (activeFilter === 'all') return devices
     if (activeFilter === 'none') return devices.filter((d) => !d.group_id)
@@ -366,7 +377,8 @@ export default function DevicesPage() {
                 className="group flex flex-col rounded-[24px] squircle bg-surface p-3 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float"
               >
                 <Link
-                  to={`/devices/${d.id}`}
+                  to={detailHref(d.id)}
+                  state={{ fromDevices: true }}
                   className="relative block aspect-[5/3] overflow-hidden rounded-[16px] squircle bg-[#e5e0d8] outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]"
                   aria-label={`打开 ${d.name}`}
                 >
@@ -399,7 +411,7 @@ export default function DevicesPage() {
 
                 <div className="flex flex-1 flex-col px-1.5 pt-3.5 pb-1">
                   <div className="flex items-center justify-between gap-2">
-                    <Link to={`/devices/${d.id}`} className="truncate text-[18px] leading-6 font-medium text-ink hover:text-link">
+                    <Link to={detailHref(d.id)} state={{ fromDevices: true }} className="truncate text-[18px] leading-6 font-medium text-ink hover:text-link">
                       {d.name}
                     </Link>
                     {d.battery_percent !== null ? (
@@ -444,7 +456,8 @@ export default function DevicesPage() {
                       <RefreshCw className={cx('size-4', syncingId === d.id && 'animate-spin')} aria-hidden="true" />
                     </IconButton>
                     <Link
-                      to={`/devices/${d.id}`}
+                      to={detailHref(d.id)}
+                      state={{ fromDevices: true }}
                       className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-full bg-chip px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-chip-strong"
                     >
                       管理

@@ -922,15 +922,17 @@ export default function GalleryPage() {
   const toast = useToast()
   const confirm = useConfirm()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [status, setStatus] = useState<StatusTab>('active')
-  const [type, setType] = useState<TypeFilter>('image')
-  const [favOnly, setFavOnly] = useState(false)
-  const [query, setQuery] = useState('')
+  const rawStatus = searchParams.get('status')
+  const status: StatusTab = rawStatus === 'trashed' ? 'trashed' : 'active'
+  const rawType = searchParams.get('type')
+  const type: TypeFilter = rawType === 'audio' || rawType === 'all' ? rawType : 'image'
+  const favOnly = status === 'active' && searchParams.get('fav') === '1'
+  const query = searchParams.get('q') || ''
   const debounced = useDebounced(query.trim(), 350)
   const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [targetAlbumId, setTargetAlbumId] = useState('')
-  const [detailId, setDetailId] = useState<string | null>(() => searchParams.get('asset'))
+  const detailId = searchParams.get('asset') || null
   const [editorTarget, setEditorTarget] = useState<{ asset: MediaAsset | null; mode: 'photo' | 'note' } | null>(null)
   const [manualUpload, setManualUpload] = useState(false)
   const [favBusy, setFavBusy] = useState<string | null>(null)
@@ -1009,27 +1011,55 @@ export default function GalleryPage() {
   }
 
   function clearFilters() {
-    setQuery('')
-    setFavOnly(false)
-    setType('image')
+    const next = new URLSearchParams(searchParams)
+    next.delete('q')
+    next.delete('fav')
+    next.delete('type')
+    setSearchParams(next, { replace: true })
     setSelected(new Set())
     setSelectMode(false)
   }
 
   function switchStatus(next: StatusTab) {
     if (next === status) return
-    setStatus(next)
+    const params = new URLSearchParams(searchParams)
+    if (next === 'active') params.delete('status')
+    else params.set('status', next)
+    params.delete('fav')
+    setSearchParams(params, { replace: true })
     setSelected(new Set())
     setSelectMode(false)
-    setFavOnly(false)
     setPageState({ key: '', cursors: [null] })
   }
 
   function switchType(next: TypeFilter) {
-    setType(next)
+    const params = new URLSearchParams(searchParams)
+    if (next === 'image') params.delete('type')
+    else params.set('type', next)
+    setSearchParams(params, { replace: true })
     setSelected(new Set())
     setSelectMode(false)
     setPageState({ key: '', cursors: [null] })
+  }
+
+  function updateFilters(change: (params: URLSearchParams) => void) {
+    const next = new URLSearchParams(searchParams)
+    change(next)
+    setSearchParams(next, { replace: true })
+  }
+
+  function setQuery(value: string) {
+    updateFilters((params) => {
+      if (value) params.set('q', value)
+      else params.delete('q')
+    })
+  }
+
+  function setFavOnly(value: boolean) {
+    updateFilters((params) => {
+      if (value) params.set('fav', '1')
+      else params.delete('fav')
+    })
   }
 
   function removeQueryParam(key: string) {
@@ -1039,15 +1069,13 @@ export default function GalleryPage() {
   }
 
   function openAsset(id: string) {
-    setDetailId(id)
     const next = new URLSearchParams(searchParams)
     next.set('asset', id)
     next.delete('upload')
-    setSearchParams(next, { replace: true })
+    setSearchParams(next)
   }
 
   function closeAsset() {
-    setDetailId(null)
     removeQueryParam('asset')
   }
 
@@ -1255,7 +1283,7 @@ export default function GalleryPage() {
                 type="button"
                 aria-pressed={favOnly}
                 onClick={() => {
-                  setFavOnly((v) => !v)
+                  setFavOnly(!favOnly)
                   setSelected(new Set())
                   setSelectMode(false)
                 }}

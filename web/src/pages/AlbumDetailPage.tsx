@@ -1,5 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useMemo, useState, type FormEvent, type MouseEvent } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   Album as AlbumIcon,
   ArrowLeft,
@@ -265,6 +265,7 @@ export default function AlbumDetailPage() {
   // The route is declared as `/albums/:id` in App.tsx — read the matching `id` param.
   const { id: albumId = '' } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const toast = useToast()
   const confirm = useConfirm()
   const [editOpen, setEditOpen] = useState(false)
@@ -277,6 +278,19 @@ export default function AlbumDetailPage() {
   const albumQ = useAsync((signal) => api.get<AlbumWithItems>(`/albums/${albumId}`, { signal }), `album-detail:${albumId}`)
   const album = albumQ.data
   useDocumentTitle(album?.name || '相册详情')
+
+  // A public album always belongs back to the public tab, including when it was
+  // opened from a shared/direct link that has no list navigation state.
+  const fromAlbumsTab = (location.state as { fromAlbumsTab?: string } | null)?.fromAlbumsTab
+  const backToPublic = album?.is_system === true || (!album && fromAlbumsTab === 'public')
+  const albumsHref = backToPublic ? '/albums?tab=public' : '/albums'
+  const backLabel = backToPublic ? '返回公共相册' : album ? '返回我的相册' : '返回相册'
+  const cameFromAlbums = (fromAlbumsTab === 'mine' || fromAlbumsTab === 'public') && location.key !== 'default'
+  function goBack(event: MouseEvent<HTMLAnchorElement>) {
+    if (!cameFromAlbums || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    navigate(-1)
+  }
 
   const items = album?.items ?? []
   const coverId = album?.cover_asset_id ?? null
@@ -330,7 +344,7 @@ export default function AlbumDetailPage() {
     try {
       await api.delete(`/albums/${album.id}`)
       toast.success('相册已删除', '里面的照片还在图库里。')
-      navigate('/albums', { replace: true })
+      navigate(album.is_system ? '/albums?tab=public' : '/albums', { replace: true })
     } catch (err) {
       toast.error('删除相册失败', errorMessage(err))
       setDeleting(false)
@@ -340,9 +354,9 @@ export default function AlbumDetailPage() {
   if (albumQ.loading && !album) {
     return (
       <div className="flex flex-col gap-5">
-        <Link to="/albums" className="inline-flex w-fit items-center gap-1.5 rounded-full px-2 py-1 text-[13px] text-muted hover:text-ink">
+        <Link replace={!cameFromAlbums} to={albumsHref} onClick={goBack} className="inline-flex w-fit items-center gap-1.5 rounded-full px-2 py-1 text-[13px] text-muted hover:text-ink">
           <ArrowLeft className="size-4" aria-hidden="true" />
-          返回相册
+          {backLabel}
         </Link>
         <PageLoader label="正在打开相册…" />
       </div>
@@ -352,9 +366,9 @@ export default function AlbumDetailPage() {
   if (albumQ.error && !album) {
     return (
       <div className="flex flex-col gap-5">
-        <Link to="/albums" className="inline-flex w-fit items-center gap-1.5 rounded-full px-2 py-1 text-[13px] text-muted hover:text-ink">
+        <Link replace={!cameFromAlbums} to={albumsHref} onClick={goBack} className="inline-flex w-fit items-center gap-1.5 rounded-full px-2 py-1 text-[13px] text-muted hover:text-ink">
           <ArrowLeft className="size-4" aria-hidden="true" />
-          返回相册
+          {backLabel}
         </Link>
         <ErrorState error={albumQ.error} onRetry={albumQ.reload} title="这个相册没有加载出来" />
       </div>
@@ -366,9 +380,9 @@ export default function AlbumDetailPage() {
   return (
     <div className="flex flex-col gap-6 md:gap-8">
       <div className="flex flex-col gap-4">
-        <Link to="/albums" className="inline-flex w-fit items-center gap-1.5 rounded-full px-2 py-1 text-[13px] text-muted transition-colors hover:text-ink">
+        <Link replace={!cameFromAlbums} to={albumsHref} onClick={goBack} className="inline-flex w-fit items-center gap-1.5 rounded-full px-2 py-1 text-[13px] text-muted transition-colors hover:text-ink">
           <ArrowLeft className="size-4" aria-hidden="true" />
-          全部相册
+          {backLabel}
         </Link>
         <PageHeader
           eyebrow="相册"

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Album as AlbumIcon, ArrowRight, Plus } from 'lucide-react'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Textarea } from '../components/ui'
 import { Thumb } from '../components/Thumb'
@@ -73,8 +73,15 @@ export function CreateAlbumModal({ onClose, onCreated }: { onClose: () => void; 
 export default function AlbumsPage() {
   useDocumentTitle('相册')
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [createOpen, setCreateOpen] = useState(false)
-  const [tab, setTab] = useState<'mine' | 'public'>('mine')
+  const tab: 'mine' | 'public' = searchParams.get('tab') === 'public' ? 'public' : 'mine'
+  const setTab = (next: 'mine' | 'public') => {
+    const params = new URLSearchParams(searchParams)
+    if (next === 'public') params.set('tab', 'public')
+    else params.delete('tab')
+    setSearchParams(params, { replace: true })
+  }
   const albumsQ = useAsync((signal) => api.get<{ items: Album[] }>('/albums', { signal }), 'albums-list')
   const albums = albumsQ.data?.items ?? []
   const publicAlbums = albums.filter((a) => a.is_system).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
@@ -145,7 +152,7 @@ export default function AlbumsPage() {
               <p className="text-[13px] leading-5 text-muted">你自己的相册都在这里，不会和公共图库混在一起。相册仅你与获得设备访问权的合作者可见，也可以加入播放队列。</p>
               {ownAlbums.length > 0 ? (
               <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
-                {ownAlbums.map((al) => <AlbumCard key={al.id} album={al} />)}
+                {ownAlbums.map((al) => <AlbumCard key={al.id} album={al} fromTab="mine" />)}
               </div>
               ) : (
                 <div className="rounded-[24px] squircle bg-surface px-5 py-8 text-center shadow-soft">
@@ -171,7 +178,7 @@ export default function AlbumsPage() {
               <p className="text-[13px] leading-5 text-muted">全站公共图库，由管理员按类目整理。所有已登录用户可只读浏览、查看大图，并选择其中几个相册或照片加入自己的播放队列或投放到相框。</p>
               {publicAlbums.length > 0 ? (
                 <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
-                  {publicAlbums.map((al) => <AlbumCard key={al.id} album={al} />)}
+                  {publicAlbums.map((al) => <AlbumCard key={al.id} album={al} fromTab="public" />)}
                 </div>
               ) : (
                 <EmptyState icon={AlbumIcon} title="暂时没有公共相册" description="公共图库更新后会显示在这里。" />
@@ -195,10 +202,11 @@ export default function AlbumsPage() {
   )
 }
 
-function AlbumCard({ album: al }: { album: Album }) {
+function AlbumCard({ album: al, fromTab }: { album: Album; fromTab: 'mine' | 'public' }) {
   return (
     <Link
       to={`/albums/${al.id}`}
+      state={{ fromAlbumsTab: fromTab }}
       className="group flex flex-col rounded-[24px] squircle bg-surface p-3 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float"
     >
       <div className="relative aspect-[4/3] overflow-hidden rounded-[16px] squircle bg-chip">

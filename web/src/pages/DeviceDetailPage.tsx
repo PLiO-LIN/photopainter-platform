@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   Activity,
   ArrowLeft,
@@ -134,9 +134,22 @@ export default function DeviceDetailPage() {
   const { id } = useParams<{ id: string }>()
   const deviceId = id || ''
   const navigate = useNavigate()
+  const location = useLocation()
   const toast = useToast()
   const confirm = useConfirm()
   const [searchParams, setSearchParams] = useSearchParams()
+  const groupParam = searchParams.get('group')
+  const devicesHref = groupParam && groupParam !== 'all' ? `/devices?group=${encodeURIComponent(groupParam)}` : '/devices'
+  const cameFromDevices = (location.state as { fromDevices?: boolean } | null)?.fromDevices === true && location.key !== 'default'
+  function returnToDevices() {
+    if (cameFromDevices) navigate(-1)
+    else navigate(devicesHref, { replace: true })
+  }
+  function goBackToDevices(event: MouseEvent<HTMLAnchorElement>) {
+    if (!cameFromDevices || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    navigate(-1)
+  }
 
   const detailQ = useAsync((signal) => api.get<DeviceDetail>(`/devices/${deviceId}`, { signal }), `device-detail-${deviceId}`, { enabled: !!deviceId })
   const stateQ = useAsync((signal) => api.get<DeviceStateResponse>(`/devices/${deviceId}/state`, { signal, query: { hours: 24 } }), `device-state-${deviceId}`, { enabled: !!deviceId })
@@ -237,7 +250,7 @@ export default function DeviceDetailPage() {
   if (detailQ.error && !detail) {
     return (
       <div className="flex flex-col gap-4">
-        <Link to="/devices" className="inline-flex w-fit items-center gap-1.5 text-[13px] text-muted hover:text-ink">
+        <Link replace={!cameFromDevices} to={devicesHref} onClick={goBackToDevices} className="inline-flex w-fit items-center gap-1.5 text-[13px] text-muted hover:text-ink">
           <ArrowLeft className="size-4" aria-hidden="true" />
           设备
         </Link>
@@ -503,7 +516,7 @@ export default function DeviceDetailPage() {
     try {
       await api.post(`/devices/${deviceId}/unbind`)
       toast.success('已解绑')
-      navigate('/devices', { replace: true })
+      returnToDevices()
     } catch (err) {
       toast.error('解绑失败', errorMessage(err))
     } finally {
@@ -513,7 +526,7 @@ export default function DeviceDetailPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <Link to="/devices" className="inline-flex w-fit items-center gap-1.5 text-[13px] text-muted hover:text-ink">
+      <Link replace={!cameFromDevices} to={devicesHref} onClick={goBackToDevices} className="inline-flex w-fit items-center gap-1.5 text-[13px] text-muted hover:text-ink">
         <ArrowLeft className="size-4" aria-hidden="true" />
         设备
       </Link>
