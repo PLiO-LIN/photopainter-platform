@@ -10,7 +10,6 @@ import {
   Search,
   Star,
   Trash2,
-  X,
 } from 'lucide-react'
 import {
   Badge,
@@ -27,11 +26,12 @@ import {
 } from '../components/ui'
 import { Thumb } from '../components/Thumb'
 import { MediaDetailModal } from './GalleryPage'
+import { AlbumMasonry } from '../components/gallery/AlbumMasonry'
 import { PhotoEditorModal } from '../components/gallery/PhotoEditorModal'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
-import { cx, fmtBytes, fmtDateTime, timeAgo } from '../lib/format'
+import { cx, fmtDateTime, timeAgo } from '../lib/format'
 import { useAsync, useDocumentTitle } from '../lib/hooks'
 import type { Album, MediaAsset } from '../lib/types'
 
@@ -271,7 +271,7 @@ export default function AlbumDetailPage() {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [editorAsset, setEditorAsset] = useState<MediaAsset | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
+  const [busy, setBusy] = useState<{ id: string; action: 'cover' | 'remove' } | null>(null)
   const [deleting, setDeleting] = useState(false)
 
   const albumQ = useAsync((signal) => api.get<AlbumWithItems>(`/albums/${albumId}`, { signal }), `album-detail:${albumId}`)
@@ -283,9 +283,9 @@ export default function AlbumDetailPage() {
   const canEdit = album?.can_edit === true
 
   async function setCover(asset: MediaAsset) {
-    if (!album || busyId) return
+    if (!album || busy) return
     if (album.cover_asset_id === asset.id) return
-    setBusyId(asset.id)
+    setBusy({ id: asset.id, action: 'cover' })
     try {
       const updated = await api.patch<AlbumWithItems>(`/albums/${album.id}`, { cover_asset_id: asset.id })
       albumQ.setData(updated)
@@ -293,19 +293,19 @@ export default function AlbumDetailPage() {
     } catch (err) {
       toast.error('设置封面失败', errorMessage(err))
     } finally {
-      setBusyId(null)
+      setBusy(null)
     }
   }
 
   async function removeItem(asset: MediaAsset) {
-    if (!album || busyId) return
+    if (!album || busy) return
     const ok = await confirm({
       title: `把「${asset.title || '未命名照片'}」移出相册？`,
       message: '照片本身仍会保留在图库里，只是不再属于这个相册。使用该相册的设备轮播会随之更新。',
       confirmLabel: '移出相册',
     })
     if (!ok) return
-    setBusyId(asset.id)
+    setBusy({ id: asset.id, action: 'remove' })
     try {
       const updated = await api.delete<AlbumWithItems>(`/albums/${album.id}/items/${asset.id}`)
       albumQ.setData(updated)
@@ -313,7 +313,7 @@ export default function AlbumDetailPage() {
     } catch (err) {
       toast.error('移出相册失败', errorMessage(err))
     } finally {
-      setBusyId(null)
+      setBusy(null)
     }
   }
 
@@ -446,80 +446,16 @@ export default function AlbumDetailPage() {
           ) : undefined}
         />
       ) : (
-        <section aria-label="相册照片">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-            {items.map((a) => {
-              const isCover = coverId === a.id
-              return (
-                <article
-                  key={a.id}
-                  className={cx(
-                    'group relative rounded-[26px] bg-surface p-2 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float',
-                    isCover && 'ring-2 ring-[#e8c53a]/80',
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setDetailId(a.id)}
-                    className="block w-full rounded-[22px] text-left outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]"
-                    aria-label={`查看 ${a.title || '未命名照片'} 详情`}
-                  >
-                    <div className="relative aspect-[4/3] overflow-hidden rounded-[20px] bg-chip">
-                      <Thumb src={a.thumbnail_url || a.preview_url} alt={a.title || '照片'} rounded="rounded-[20px]" className="h-full w-full" imgClassName="transition-transform duration-500 group-hover:scale-[1.035]" />
-                      {isCover ? (
-                        <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-medium text-ink shadow-soft backdrop-blur">
-                          <Star className="size-3 fill-[#e8c53a] text-[#b8961f]" aria-hidden="true" />
-                          相册封面
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="px-2 pt-2.5 pb-1">
-                      <p className="line-clamp-1 text-[14px] leading-5 font-medium text-ink">{a.title || '未命名照片'}</p>
-                      <p className="mt-0.5 truncate text-[12px] text-quiet">
-                        {a.width || '—'} × {a.height || '—'} · {fmtBytes(a.original_bytes)}
-                        {a.tags?.length ? ` · ${a.tags.slice(0, 2).join(' / ')}` : ''}
-                      </p>
-                    </div>
-                  </button>
-                  {canEdit ? <div className="flex items-center gap-1 px-1.5 pt-1 pb-1.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 px-2.5 text-[12px]"
-                      onClick={() => void setCover(a)}
-                      loading={busyId === a.id}
-                      disabled={isCover || busyId !== null}
-                    >
-                      <Star className={cx('size-3.5', isCover && 'fill-[#e8c53a] text-[#b8961f]')} aria-hidden="true" />
-                      {isCover ? '当前封面' : '设为封面'}
-                    </Button>
-                    <span className="flex-1" />
-                    <IconButton
-                      label={`把 ${a.title || '未命名照片'} 移出相册`}
-                      size="sm"
-                      className="size-8 text-quiet hover:text-danger"
-                      onClick={() => void removeItem(a)}
-                      disabled={busyId !== null}
-                    >
-                      <X className="size-4" aria-hidden="true" />
-                    </IconButton>
-                  </div> : null}
-                </article>
-              )
-            })}
-
-            {canEdit ? <button
-              type="button"
-              onClick={() => setPickerOpen(true)}
-              className="flex min-h-[210px] flex-col items-center justify-center gap-2 rounded-[26px] bg-surface/75 text-muted shadow-soft transition-all hover:bg-surface hover:text-ink hover:shadow-float"
-            >
-              <span className="flex size-11 items-center justify-center rounded-full bg-chip text-ink">
-                <Plus className="size-5" aria-hidden="true" />
-              </span>
-              <span className="text-[13px] font-medium">继续添加照片</span>
-            </button> : null}
-          </div>
-        </section>
+        <AlbumMasonry
+          items={items}
+          coverId={coverId}
+          canEdit={canEdit}
+          busy={busy}
+          onOpen={(asset) => setDetailId(asset.id)}
+          onSetCover={(asset) => void setCover(asset)}
+          onRemove={(asset) => void removeItem(asset)}
+          onAdd={canEdit ? () => setPickerOpen(true) : undefined}
+        />
       )}
 
       {editOpen ? (

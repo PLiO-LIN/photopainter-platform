@@ -12,6 +12,8 @@ export function Thumb({
   rounded = 'rounded-[20px]',
   children,
   eager,
+  fadeIn,
+  fetchPriority,
 }: {
   src: string | null | undefined
   alt: string
@@ -20,10 +22,15 @@ export function Thumb({
   rounded?: string
   children?: ReactNode
   eager?: boolean
+  /** Fade the image in after it decodes, with a loading wash behind it. */
+  fadeIn?: boolean
+  fetchPriority?: 'high' | 'low' | 'auto'
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
   const url = src ? appUrl(src) : ''
   const failed = !url || failedSrc === url
+  const loaded = loadedSrc === url
   return (
     <div className={cx('photo-frame isolate', rounded, className)}>
       {failed ? (
@@ -37,11 +44,16 @@ export function Thumb({
           src={url}
           alt={alt}
           loading={eager ? 'eager' : 'lazy'}
+          fetchPriority={fetchPriority}
           decoding="async"
+          onLoad={() => {
+            if (fadeIn) setLoadedSrc(url)
+          }}
           onError={() => setFailedSrc(url)}
-          className={cx('h-full w-full object-cover', imgClassName)}
+          className={cx('h-full w-full object-cover', fadeIn && !loaded && 'opacity-0', imgClassName)}
         />
       )}
+      {fadeIn && !failed && !loaded ? <div className="photo-loading absolute inset-0" aria-hidden="true" /> : null}
       {children}
     </div>
   )

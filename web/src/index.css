@@ -401,6 +401,88 @@
   }
 }
 
+/* Original-aspect photo wall: pointer devices reveal the detail card; touch devices
+   get a persistent title scrim and tap through to the full-detail dialog. */
+@layer components {
+  .photo-hint-hover {
+    display: none;
+  }
+  .photo-hint-tap {
+    display: inline-flex;
+    align-items: center;
+  }
+  .photo-tile-touch-caption {
+    display: none;
+  }
+  .photo-tile-details {
+    display: block;
+  }
+  .photo-tile-actions {
+    opacity: 1;
+  }
+  .photo-tile-more {
+    display: none;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .photo-hint-tap {
+    display: inline-flex;
+  }
+  .photo-hint-hover {
+    display: none;
+  }
+  .photo-tile-touch-caption {
+    display: block;
+  }
+  .photo-tile-details {
+    display: none;
+  }
+  .photo-tile-actions {
+    display: none;
+  }
+  .photo-tile-more {
+    display: block;
+  }
+}
+
+@keyframes photo-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.photo-loading {
+  background: linear-gradient(105deg, #ede9e4 30%, #f8f6f2 46%, #ede9e4 62%);
+  background-size: 220% 100%;
+  animation: photo-shimmer 1.7s ease-in-out infinite;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .photo-hint-hover {
+    display: inline-flex;
+    align-items: center;
+  }
+  .photo-hint-tap {
+    display: none;
+  }
+  .photo-tile-actions {
+    opacity: 0;
+    transform: translateY(-2px);
+    transition:
+      opacity 0.18s ease,
+      transform 0.18s ease;
+  }
+  .photo-tile:hover .photo-tile-actions,
+  .photo-tile:focus-within .photo-tile-actions {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* Mobile: every interactive control comfortably reachable. */
 @media (max-width: 767px) {
   .touch-target {
