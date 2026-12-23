@@ -23,7 +23,7 @@ typedef struct {
 
 bool cloud_display_init(void);
 
-/* Lock the ePaper port and show a full-width text message (ASCII, wrapped). */
+/* Lock the ePaper port and show a full-width UTF-8 message (Chinese/ASCII, wrapped). */
 void cloud_display_message(const char *title, const char *const *lines, int line_count,
                            const char *footer);
 void cloud_display_status(const char *title, const char *l1, const char *l2, const char *l3,

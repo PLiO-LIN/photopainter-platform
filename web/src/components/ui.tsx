@@ -60,12 +60,13 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 }
 
 export function IconButton({ label, variant = 'ghost', size = 'icon', className, children, type, ...rest }: IconButtonProps) {
+  const iconSize: ButtonSize = size === 'sm' ? 'icon-sm' : size === 'icon-sm' ? 'icon-sm' : 'icon'
   return (
     <button
       type={type || 'button'}
       aria-label={label}
       title={label}
-      className={buttonClass({ variant, size, className })}
+      className={buttonClass({ variant, size: iconSize, className })}
       {...rest}
     >
       {children}
@@ -77,7 +78,7 @@ export function IconButton({ label, variant = 'ghost', size = 'icon', className,
 
 export function Card({ className, children, ...rest }: ComponentProps<'div'>) {
   return (
-    <div className={cx('rounded-card bg-surface shadow-soft', className)} {...rest}>
+    <div className={cx('rounded-card squircle bg-surface shadow-soft', className)} {...rest}>
       {children}
     </div>
   )
@@ -174,7 +175,7 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
 
 export function Select({ className, wrapperClassName, children, ...rest }: SelectProps) {
   return (
-    <span className={cx('relative block w-full', wrapperClassName)}>
+    <span className={cx('relative block', wrapperClassName || 'w-full')}>
       <select className={cx(selectClass, className)} {...rest}>
         {children}
       </select>
@@ -313,7 +314,7 @@ export function Tabs<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={cx('no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full bg-chip p-1', className)}
+      className={cx('no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-[14px] squircle bg-chip p-1', className)}
     >
       {items.map((item) => {
         const active = item.id === value
@@ -326,8 +327,8 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(item.id)}
             className={cx(
-              'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] transition-all duration-200 max-md:h-10',
-              active ? 'bg-surface font-medium text-ink shadow-float' : 'text-muted hover:text-ink',
+              'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[11px] squircle px-3.5 text-[13px] transition-all duration-200 max-md:h-10',
+              active ? 'bg-surface font-medium text-ink shadow-[0_1px_4px_rgba(23,42,58,0.12)]' : 'text-muted hover:text-ink',
             )}
           >
             {Icon ? <Icon className="size-4" aria-hidden="true" /> : null}
@@ -437,8 +438,8 @@ export function EmptyState({
   return (
     <div
       className={cx(
-        'relative flex flex-col items-center justify-center overflow-hidden rounded-card-lg bg-surface text-center shadow-soft',
-        compact ? 'px-5 py-8' : 'px-6 py-14 md:py-16',
+        'relative flex flex-col items-center justify-center overflow-hidden rounded-card-lg squircle bg-surface text-center shadow-soft',
+        compact ? 'px-5 py-8' : 'px-6 py-12 md:py-14',
         className,
       )}
     >
@@ -470,7 +471,7 @@ export function ErrorState({
     <div
       role="alert"
       className={cx(
-        'flex flex-col items-start gap-3 rounded-card bg-surface shadow-soft sm:flex-row sm:items-center',
+        'flex flex-col items-start gap-3 rounded-card squircle bg-surface shadow-soft sm:flex-row sm:items-center',
         compact ? 'px-4 py-3' : 'p-5',
       )}
     >
@@ -513,7 +514,7 @@ export function InlineNotice({
   }[tone]
   const Icon = toneMap.icon
   return (
-    <div className={cx('flex items-start gap-3 rounded-card px-4 py-3.5 text-[13px] leading-5', toneMap.wrap, className)} role={tone === 'danger' ? 'alert' : undefined}>
+    <div className={cx('flex items-start gap-3 rounded-[18px] squircle px-4 py-3 text-[13px] leading-5', toneMap.wrap, className)} role={tone === 'danger' ? 'alert' : undefined}>
       <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         {title ? <p className="font-medium">{title}</p> : null}
@@ -671,14 +672,15 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cx(
-          'relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[32px] bg-surface shadow-lift outline-none animate-slide-up md:rounded-[36px] md:animate-pop',
+          'relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] squircle bg-surface shadow-lift outline-none animate-slide-up md:rounded-[28px] md:animate-pop',
           maxW,
           className,
         )}
       >
-        <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-3 md:px-7 md:pt-7 md:pb-4">
+        <div className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-chip-strong md:hidden" aria-hidden="true" />
+        <div className="flex items-start justify-between gap-4 px-5 pt-4 pb-3 md:px-7 md:pt-6 md:pb-4">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-[21px] leading-7 font-[450] tracking-[-0.01em] text-ink md:text-[24px] md:leading-8">
+            <h2 id={titleId} className="text-[20px] leading-7 font-[460] tracking-[-0.01em] text-ink md:text-[22px] md:leading-7">
               {title}
             </h2>
             {description ? <p className="mt-1 text-[13px] leading-5 text-quiet text-pretty">{description}</p> : null}
@@ -689,9 +691,9 @@ export function Modal({
             </IconButton>
           ) : null}
         </div>
-        <div className="scroll-slim min-h-0 flex-1 overflow-y-auto px-5 pb-7 md:px-7 md:pb-8">{children}</div>
+        <div className="scroll-slim min-h-0 flex-1 overflow-y-auto px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:px-7 md:pb-7">{children}</div>
         {footer ? (
-          <div className="flex flex-wrap items-center justify-end gap-2 bg-canvas/60 px-5 py-4 md:px-7 md:py-5">{footer}</div>
+          <div className="flex flex-wrap items-center justify-end gap-2 bg-canvas/70 px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:px-7 md:py-4">{footer}</div>
         ) : null}
       </div>
     </div>,
@@ -724,7 +726,7 @@ export function CopyField({ value, label, mono = true, breakAll = true }: { valu
   return (
     <div className="flex flex-col gap-1.5">
       {label ? <span className="px-1 text-[12px] text-quiet">{label}</span> : null}
-      <div className="flex items-center gap-2 rounded-[20px] bg-chip py-1.5 pr-1.5 pl-4">
+      <div className="flex items-center gap-2 rounded-[14px] squircle bg-chip py-1.5 pr-1.5 pl-3.5">
         <code className={cx('min-w-0 flex-1 text-[12px] leading-5 text-ink', mono ? 'font-mono' : '', breakAll ? 'break-all' : 'truncate')}>{value}</code>
         <CopyButton value={value} variant="ghost" size="sm" />
       </div>
@@ -747,7 +749,7 @@ export function Avatar({ name, size = 'md', className }: { name: string | null |
 function initialsOf(name: string | null | undefined): string {
   const s = (name || '').trim()
   if (!s) return 'P'
-  if (/^[\u4e00-\u9fff]/.test(s)) return s.slice(-2)
+  if (/^[\u4e00-\u9fff]/.test(s)) return s.length <= 2 ? s.slice(0, 1) : s.slice(-2)
   return s
     .split(/\s+/)
     .slice(0, 2)
@@ -769,12 +771,12 @@ export function StatTile({
   className?: string
 }) {
   return (
-    <div className={cx('rounded-card bg-chip/70 px-4 py-3.5', className)}>
+    <div className={cx('rounded-[18px] squircle bg-canvas px-4 py-3.5', className)}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] leading-4 text-quiet">{label}</span>
         {Icon ? <Icon className="size-4 text-icon" aria-hidden="true" /> : null}
       </div>
-      <div className="tabular mt-1 text-[20px] leading-7 font-[420] text-ink">{value}</div>
+      <div className="tabular mt-1 text-[20px] leading-7 font-[450] text-ink">{value}</div>
       {sub ? <div className="mt-0.5 text-[12px] leading-4 text-quiet">{sub}</div> : null}
     </div>
   )

@@ -318,6 +318,48 @@ def test_password_and_email_validation():
             validate_password(bad)
         assert ei.value.code == "WEAK_PASSWORD"
     assert valid_email(" User@Example.COM ") == "user@example.com"
+
+
+# ------------------------- defaults & xiaozhi settings -------------------------
+
+def test_default_template_is_pure_canvas_and_xiaozhi_validation():
+    from app.services import settings as settings_svc
+
+    class _FakeDB:
+        def get(self, *_args, **_kwargs):
+            return None
+
+    tlist = templates.template_list()
+    assert tlist[0]["id"] == "pure_canvas_v1"
+    assert tlist[0]["name"] == "无模板"
+
+    defaults = settings_svc.default_device_settings(_FakeDB())
+    assert defaults["display"]["template"] == "pure_canvas_v1"
+
+    normalized = settings_svc.validate_device_settings(_FakeDB(), {"display": {"template": "none"}})
+    assert normalized["display"]["template"] == "pure_canvas_v1"
+
+    ok_ai = settings_svc.validate_device_settings(_FakeDB(), {
+        "ai": {
+            "enabled": True,
+            "wake_mode": "wake_word",
+            "xiaozhi_ws_url": "wss://api.tenclass.net/xiaozhi/v1/",
+            "agent_ref": "home-bot",
+            "voice": "xiaoxiao",
+            "speech_rate": 1.15,
+        }
+    })
+    assert ok_ai["ai"]["enabled"] is True
+    assert ok_ai["ai"]["wake_mode"] == "wake_word"
+    assert ok_ai["ai"]["xiaozhi_ws_url"] == "wss://api.tenclass.net/xiaozhi/v1/"
+    assert ok_ai["ai"]["speech_rate"] == 1.15
+
+    with pytest.raises(APIError):
+        settings_svc.validate_device_settings(_FakeDB(), {"ai": {"xiaozhi_ws_url": "ftp://bad"}})
+    with pytest.raises(APIError):
+        settings_svc.validate_device_settings(_FakeDB(), {"ai": {"speech_rate": 3.0}})
+    with pytest.raises(APIError):
+        settings_svc.validate_device_settings(_FakeDB(), {"ai": {"wake_mode": "invalid"}})
     for bad in ("nope", "a@b", "bad mail@example.com", ""):
         with pytest.raises(APIError):
             valid_email(bad)

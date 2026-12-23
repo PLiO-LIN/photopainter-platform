@@ -1696,6 +1696,18 @@ def _params_schema(*, supports_align: bool = False, supports_fit: bool = True, s
 TEMPLATE_DEFS: list[tuple[TemplateDef, Callable]] = [
     (
         TemplateDef(
+            id="pure_canvas_v1", name="无模板", subtitle_en="No Template",
+            description="原图满屏，无叠加元素，可选角落签名。",
+            category="gallery", accent="#1d1d1b", layout_icon="pure",
+            slots=(
+                SlotDef("corner_sign", "角落签名（可选）", "例如：2026 · SHANGHAI", max_length=32),
+            ),
+            params=_params_schema(default_accent="ink", default_font="mono"),
+        ),
+        t_pure_canvas,
+    ),
+    (
+        TemplateDef(
             id="museum_v1", name="展厅版画", subtitle_en="Gallery Print",
             description="宽阔暖白卡纸与 1px 细框，下方配光学对齐的美术馆展签与编号。",
             category="gallery", accent="#ae392d", layout_icon="gallery",
@@ -1872,18 +1884,6 @@ TEMPLATE_DEFS: list[tuple[TemplateDef, Callable]] = [
             params=_params_schema(default_accent="red", default_font="serif"),
         ),
         t_voice_badge,
-    ),
-    (
-        TemplateDef(
-            id="pure_canvas_v1", name="纯粹画布", subtitle_en="Pure Canvas",
-            description="零多余装饰，100% 把整块电子纸还给照片本身，可选极简角落签名。",
-            category="gallery", accent="#1d1d1b", layout_icon="pure",
-            slots=(
-                SlotDef("corner_sign", "角落微签（留空则纯图）", "例如：2026 · SHANGHAI", max_length=32),
-            ),
-            params=_params_schema(default_accent="ink", default_font="mono"),
-        ),
-        t_pure_canvas,
     ),
     (
         TemplateDef(

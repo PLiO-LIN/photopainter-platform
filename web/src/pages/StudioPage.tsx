@@ -517,7 +517,7 @@ export default function StudioPage() {
 
   /* ------------------------------------------------------------- devices */
   const [deviceId, setDeviceId] = useState('')
-  const effectiveDeviceId = deviceId || devices.find((d) => d.online)?.id || devices[0]?.id || ''
+  const effectiveDeviceId = deviceId || devices.find((d) => d.online)?.id || devices.find((d) => d.recently_synced)?.id || devices[0]?.id || ''
   const effectiveDevice = devices.find((d) => d.id === effectiveDeviceId) || null
 
   /* -------------------------------------------------------------- render */
@@ -678,7 +678,7 @@ export default function StudioPage() {
       const res = await pushFrameById(frameId, effectiveDeviceId, effectiveDevice)
       toast.success(
         res.delivered_hint ? '已通知在线相框' : '已排入相框同步队列',
-        res.delivered_hint ? '等待屏幕刷新回执后才会标记为已显示。' : '相框当前不在线；下次唤醒/同步时会取走这张画面。',
+        res.delivered_hint ? '等待屏幕刷新回执后才会标记为已显示。' : (res.message || '尚未连接实时通道；会在下次同步/唤醒时取走这张画面。'),
       )
     } catch (err) {
       toast.error('推送失败', errorMessage(err))
@@ -1227,7 +1227,7 @@ export default function StudioPage() {
                       ) : (
                         devices.map((d) => (
                           <option key={d.id} value={d.id}>
-                            {d.name} · {d.online ? '在线' : '离线 / 休眠'}
+                            {d.name} · {d.online ? '在线' : d.recently_synced ? '最近同步' : '离线 / 休眠'}
                           </option>
                         ))
                       )}

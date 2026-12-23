@@ -290,6 +290,8 @@ export interface DeviceSummary {
   created_at: string
   last_seen_at: string | null
   online: boolean
+  /** A sync was received within the recent window; this is NOT a live control channel. */
+  recently_synced: boolean
   connection_state: string
   battery_percent: number | null
   charging: boolean | null
@@ -304,11 +306,22 @@ export interface DeviceSummary {
   pending_config: boolean
   locked_asset: { id: string; title: string | null } | null
   ws_online: boolean
+  audio_enabled?: boolean
+  mic_enabled?: boolean
+  volume?: number
+  template?: string
+  ai_enabled?: boolean
+  refresh_summary?: {
+    battery?: { mode?: string; interval_minutes?: number; daily_times?: string[] }
+    usb?: { mode?: string; interval_minutes?: number; daily_times?: string[] }
+  }
 }
 
 export interface DeviceState {
   connection_state: string
   online: boolean
+  ws_online: boolean
+  recently_synced: boolean
   online_window_seconds: number
   last_seen_at: string | null
   last_sync_at: string | null
@@ -472,6 +485,9 @@ export interface ConfigRevision {
 
 export interface ConfigPreviewResult {
   preview_data_url: string
+  original_preview_data_url?: string | null
+  color_histogram?: Record<string, number> | null
+  resolved_texts?: Record<string, string> | null
   asset_id: string | null
   template: string
   dither: string
@@ -483,6 +499,53 @@ export interface ConfigPreviewResult {
   sha256: string
   settings_version_base: number | null
   ctx_summary: Record<string, unknown>
+}
+
+export interface DeviceQueueAsset {
+  id: string
+  title: string | null
+  is_favorite: boolean
+  captured_at: string | null
+  created_at: string | null
+  thumbnail_url: string | null
+  preview_url: string | null
+}
+
+export interface DeviceQueueTakeover {
+  id: string
+  kind: string
+  asset_id: string | null
+  asset_title: string | null
+  thumbnail_url: string | null
+  message_text: string | null
+  voice_clip_id: string | null
+  priority: number
+  status: string
+  template: string | null
+  created_at: string
+}
+
+export interface DeviceQueueResponse {
+  current: DeviceQueueAsset | null
+  current_source: string | null
+  locked: { asset: DeviceQueueAsset | null; expires_at: string | null } | null
+  pending_takeovers: DeviceQueueTakeover[]
+  upcoming: DeviceQueueAsset[]
+  total_eligible: number
+  playback: {
+    order: string
+    favorites_boost: number
+    no_repeat_last: number
+    source_album_ids: string[]
+  }
+  schedule: {
+    timezone: string
+    battery: { mode?: string; interval_minutes?: number; daily_times?: string[] }
+    usb: { mode?: string; interval_minutes?: number; daily_times?: string[] }
+    next_sync_at: string | null
+    next_sync_reason: string | null
+  }
+  checked_at: string
 }
 
 export interface Collaborator {

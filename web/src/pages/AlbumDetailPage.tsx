@@ -27,6 +27,7 @@ import {
 } from '../components/ui'
 import { Thumb } from '../components/Thumb'
 import { MediaDetailModal } from './GalleryPage'
+import { PhotoEditorModal } from '../components/gallery/PhotoEditorModal'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
@@ -68,8 +69,7 @@ function EditAlbumModal({ album, onClose, onSaved }: { album: AlbumWithItems; on
       open
       onClose={onClose}
       title="编辑相册"
-      description="修改相册名称与描述；封面可以在相册里任选一张照片设置。"
-      size="md"
+      size="sm"
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={saving}>
@@ -270,6 +270,7 @@ export default function AlbumDetailPage() {
   const [editOpen, setEditOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
+  const [editorAsset, setEditorAsset] = useState<MediaAsset | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -512,10 +513,6 @@ export default function AlbumDetailPage() {
         </section>
       )}
 
-      <p className="rounded-card bg-surface/70 px-5 py-4 text-[12px] leading-5 text-quiet">
-        相册的封面、描述修改会立即生效。删除相册不会删除照片；要把相册里的照片送上相框，请到「设备 → 播放」中把相册设为轮播来源，或在创作台生成画面后推送。
-      </p>
-
       {editOpen ? (
         <EditAlbumModal
           album={album}
@@ -539,9 +536,11 @@ export default function AlbumDetailPage() {
         <MediaDetailModal
           assetId={detailId}
           onClose={() => setDetailId(null)}
+          onEditPhoto={(a) => setEditorAsset(a)}
           onChanged={() => albumQ.reload()}
         />
       ) : null}
+      <PhotoEditorModal open={!!editorAsset} asset={editorAsset} onClose={() => setEditorAsset(null)} />
     </div>
   )
 }

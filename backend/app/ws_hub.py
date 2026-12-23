@@ -3,21 +3,29 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from typing import Any
 
 logger = logging.getLogger("photopainter.ws")
 
+# The device client sends a JSON ping every 20 s. A socket can stay half-open
+# after Wi-Fi loss, so room membership alone is not proof of a usable channel.
+# Expire presence when no frame has arrived for this long.
+PRESENCE_TTL_SECONDS = 65.0
+
 
 class DeviceHub:
     def __init__(self) -> None:
         self.connections: dict[str, Any] = {}
+        self.last_activity: dict[str, float] = {}
         self.lock = asyncio.Lock()
 
     async def connect(self, device_id: str, websocket) -> None:
         async with self.lock:
             old = self.connections.get(device_id)
             self.connections[device_id] = websocket
+            self.last_activity[device_id] = time.monotonic()
         if old is not None and old is not websocket:
             try:
                 await old.close(code=4001)
@@ -28,9 +36,19 @@ class DeviceHub:
         async with self.lock:
             if self.connections.get(device_id) is websocket:
                 self.connections.pop(device_id, None)
+                self.last_activity.pop(device_id, None)
+
+    def touch(self, device_id: str) -> None:
+        if device_id in self.connections:
+            self.last_activity[device_id] = time.monotonic()
 
     def online(self, device_id: str) -> bool:
-        return device_id in self.connections
+        if device_id not in self.connections:
+            return False
+        last = self.last_activity.get(device_id)
+        if last is None:
+            return False
+        return (time.monotonic() - last) <= PRESENCE_TTL_SECONDS
 
     async def notify(self, device_id: str, reason: str = "plan_updated") -> bool:
         ws = self.connections.get(device_id)
@@ -39,6 +57,7 @@ class DeviceHub:
         hint = {"type": "sync_now", "reason": reason, "hint_id": "hint_" + uuid.uuid4().hex[:12]}
         try:
             await ws.send_json(hint)
+            self.last_activity[device_id] = time.monotonic()
             return True
         except Exception:
             await self.disconnect(device_id, ws)

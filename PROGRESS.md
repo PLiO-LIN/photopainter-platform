@@ -1,5 +1,7 @@
 # PhotoPainter 平台 — 实施进度（PROGRESS）
 
+> **2026-12-23 更新**：本文为 2026-12-22 的历史进度；最新交付状态见 [`docs/evidence/2026-12-23-release-handoff.md`](docs/evidence/2026-12-23-release-handoff.md)。当前为固件 `2.6.1-cloud.1`（`20261223.2`）与 APK `1.1.1`，早期“未做真实硬件验证/无提示音”等条目不再代表现状。
+
 **最后更新**：2026-12-22 15:55（Asia/Shanghai）
 **当前状态**：Phase 0→4 已实现并部署至独立生产入口 `https://<cred.host>:11400`；初始 git 快照与 12:00 改版均已推送到 GitHub `PLiO-LIN/photopainter-platform` 的 `main`。最新线上 release 为 `20261222-115533`（前端 bundle `index-CzUidK4V.js`）。Android 控制台 APK v1.1.0 已上线 `/download/android/`。
 **最终证据**：`MORNING_REPORT.md`、`docs/evidence/live-acceptance-2026-12-22.json`、`docs/evidence/ui/`。

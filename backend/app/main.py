@@ -120,6 +120,7 @@ async def device_ws(websocket: WebSocket):
         try:
             while True:
                 raw = await websocket.receive_text()
+                hub.touch(device.id)
                 try:
                     msg = json.loads(raw)
                 except Exception:

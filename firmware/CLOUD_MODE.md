@@ -4,12 +4,29 @@
 
 Cloud mode is integrated into the ESP-IDF 6.1 / ESP32-S3 PhotoPainter firmware as
 NVS mode `5`. It adds device pairing, authenticated sync, signed E6R1 photo
-delivery, local SD cache, audio delivery, commands and signed A/B OTA with
-rollback. The stock firmware modes remain in the tree.
+delivery, audio delivery, physical key and operational sound cues, commands and
+signed A/B OTA with rollback. **Offline SD caching is disabled in the current
+`2.6.1-cloud.1` release** because of the boot-stability tradeoff documented
+below; native firmware modes still mount SD normally, and existing XiaoZhi AI
+is unchanged.
 
-**Verification is compile/link plus host tests only.** There has been no real
-hardware, e-paper, SD, power/PMIC, audio codec, Wi-Fi/portal, NVS or OTA-device
-test. Treat the hardware paths as needing bench validation before release; see
+**Verification status (2026-12-23).** The current `2.6.1-cloud.1` build
+(`20261223.2`) compiles, its host suite passes (155 tests), and it was
+USB-app-flashed at `0x20000` without touching the bootloader, NVS or SD card.
+Serial boot reached `cloud_app: cloud app start fw=2.6.1-cloud.1` and
+`cloud_sound: cues ready: 9 motifs, volume=80`, then a normal sync. The
+device kept reporting syncs and remained up for more than 10 minutes after
+the flash. The preceding no-SD diagnostic build completed two real e-paper
+plan refreshes (`50ae36c6…`, `ad37eeab…`) and an applied-plan ack; the final
+flash was not given a new plan, so the last physical refresh before writing
+this note is the 02:16 local refresh from that diagnostic build.
+
+Earlier on the bench the user confirmed the Chinese confirmation and
+provisioning screens and that a phone camera scanning the e-paper Wi-Fi QR
+joins the temporary hotspot. **Audible speaker output, the microphone /
+XiaoZhi AI end-to-end path, display timing and raw palette detail, SD-cache
+operation (disabled), PMIC/Deep-sleep behaviour and OTA rollover still need
+human/bench validation.** See
 [Known limitations and untested paths](#known-limitations-and-untested-paths).
 
 ## Build
@@ -40,8 +57,8 @@ The USB first-flash tool deliberately does not write NVS.
 
 Kconfig options under **PhotoPainter Cloud** define the reported identity:
 
-- `CONFIG_CLOUD_FIRMWARE_VERSION` (default `2.6.0-cloud.1`)
-- `CONFIG_CLOUD_FIRMWARE_BUILD` (default `20261222.1`)
+- `CONFIG_CLOUD_FIRMWARE_VERSION` (default `2.6.1-cloud.1`)
+- `CONFIG_CLOUD_FIRMWARE_BUILD` (default `20261223.2`)
 
 They are reported in enrollment and sync `firmware.version/build` and are used
 for OTA same-version/downgrade decisions. **Set the version for every release
@@ -49,6 +66,36 @@ and publish the uploaded image with exactly the same manifest version.**
 Overrides normally live in `sdkconfig`; defaults are in `sdkconfig.defaults`.
 After changing Kconfig values, run `idf.py reconfigure` (or a clean build) and
 confirm the generated `build/config/sdkconfig.h`.
+
+## Boot stability and SD tradeoff (2.6.1-cloud.1)
+
+An earlier cloud build that still mounted SD boot-looped on the gift board:
+every boot reached `cloud_wifi: net init: before esp_wifi_start` and then
+panicked with `IllegalInstruction` at `PC 0x382d3564`, immediately before the
+cloud app could start. The investigation found:
+
+- the app partition read back byte-for-byte identical to the build; the RF/PHY
+  calibration data at `0xf000` matched the pre-cloud 16 MiB backup;
+- erasing NVS temporarily (then restoring the exact backup) did not change the
+  crash, so corrupt tokens/NVS data were not the cause;
+- disabling **only** the optional cloud-mode SD mount in `User_Mode_init`
+  removed the crash. The diagnostic no-SD build booted, synced, painted two
+  real plans, and stayed stable for repeated syncs; the final no-SD build
+  likewise booted and synced.
+
+The change is deliberately scoped: `User_Mode_init` returns before creating
+`CustomSDPort` when the saved mode is cloud (`5`); native modes still run the
+normal SD initialization. In the current release `SDPort` is therefore
+`nullptr` in cloud mode, so SD-cache writes, prefetch, offline cache cycling
+and cache cleanup have no mounted volume and are skipped. Cloud content still
+arrives over HTTPS at each sync.
+
+**Root cause is not proven.** The evidence isolates SD initialization/FATFS
+activity after cloud cache writes as the trigger on this board, but does not
+identify a specific SDMMC/FATFS/driver defect or prove that every SD card is
+affected. Do not describe this as a fixed SD driver. Restoring cloud offline
+cache requires first reproducing and fixing the underlying crash in a separate
+bench investigation.
 
 ## USB backup, first flash and restore
 
@@ -81,19 +128,37 @@ Python environment when `IDF_PYTHON_ENV_PATH` is set. `CLOUD_SERIAL_PORT` and
 
 The stock layout used different app/asset offsets. A stock restore therefore
 needs the complete backup taken **before the first cloud flash**; writing a
-stock app alone over this layout is not supported. The script has not been
-exercised on hardware.
+stock app alone over this layout is not supported. The backup and flash
+subcommands have been exercised on the 16 MB board; the restore subcommand has
+not.
 
 ## First setup and pairing
 
-The base URL is empty by default. With no URL/token the frame shows a setup
-screen; hold **KEY** to open the on-device setup confirmation, then long-press
-**KEY** again within 20 seconds. **BOOT short** cancels. Confirmation starts a
-temporary Wi-Fi access point with a random password and the setup page address
-shown on the e-paper screen (valid for up to 10 minutes). Enter Wi-Fi
-credentials and the HTTPS backend URL; saving restarts the frame and keeps an
-existing device token. On battery-limited setups the setup screen remains lit
-while waiting; the portal is a local provisioning path only.
+The base URL is empty by default. With no URL/token the frame shows a Chinese
+setup screen; hold **KEY** to open the on-device setup confirmation, then
+long-press **KEY** again within 20 seconds. **BOOT short** cancels. Confirmation
+starts a temporary Wi-Fi access point with a random password (valid for up to
+10 minutes). The e-paper provisioning screen is in Chinese and shows:
+
+- a standard Wi-Fi join QR (`WIFI:T:WPA;S:<SSID>;P:<password>;;`) that a phone
+  camera can scan to join the temporary hotspot;
+- the hotspot SSID and random password in large text, plus
+  `http://192.168.4.1`;
+- the next steps and `长按 KEY 3 秒可取消并重启`.
+
+The local portal at `http://192.168.4.1` uses Chinese labels, hints,
+validation errors and saved page. Enter the home Wi-Fi credentials and the
+HTTPS backend URL; saving restarts the frame and keeps an existing device
+token. On battery-limited setups the setup screen remains displayed while
+waiting; the portal is a local provisioning path only.
+
+All cloud-mode overlays (setup, confirmation, provisioning, pairing, paired,
+errors, update verification and battery) are drawn with an embedded Noto Sans
+SC bitmap subset. `tools/gen_cloud_ui_font.py` regenerates the glyph table from
+the on-screen strings; `cloud_ui_screens.cpp` and `cloud_ui_draw.cpp` are pure
+drawing code that host tests render directly, while `cloud_display.cpp` only
+adds the panel lock and commit wrapper. License and font notice:
+[`components/cloud_mode/FONT_NOTICE.md`](components/cloud_mode/FONT_NOTICE.md).
 
 When no device token is stored, the firmware calls `/device/v1/enroll`, stores
 the pending enrollment, and displays the QR code, claim URL and pairing code.
@@ -138,25 +203,31 @@ Display flow for an offered `E6R1` frame:
    `components/port_bsp/display_bsp.cpp` (rotation 0, no mirror). The displayed
    image is only committed after validation; on any failure the old frame and
    saved display state are retained and a failed plan ack is sent.
-3. Persist display state in NVS and store the full frame plus its sha/asset ID
-   in `/sdcard/photo_cloud/cache/`. The cache index is bounded
-   (`offline.cache_count`, 1–20 entries); writes use a temporary file then a
-   FatFs-compatible remove+rename. Prefetch (up to four frames per sync) uses a
-   temporary PSRAM staging frame so it cannot clobber the currently displayed
-   stage buffer needed to restore after overlays.
+3. Persist display state in NVS. In `2.6.1-cloud.1` cloud mode does not mount
+   SD, so it does **not** store frames in `/sdcard/photo_cloud/cache/` and does
+   not prefetch. The cache code is still present in the source tree, but
+   `SDPort` is null and its readiness check returns false without performing SD
+   I/O. In builds where SD is mounted, cached frames are bounded by
+   `offline.cache_count` (1–20 entries); writes use a temporary file then a
+   FatFs-compatible remove+rename, and prefetch uses a temporary PSRAM staging
+   frame so it cannot clobber the stage buffer needed to restore overlays.
 
 `E6R1` header/payload size and CRC rules are covered by host tests and generated
 vectors (`tests/test_e6r1.py`, `tests/generate_vectors.py`). Pairing, setup,
 battery and confirmation screens are local overlays; after an overlay the
-firmware re-applies the saved frame from the staging buffer or SD cache.
+firmware re-applies the saved frame from the staging buffer (or from SD cache
+only in builds that mount SD, which the current release does not).
 Battery/charging is read through the bounded PMIC helper and unknown readings
 are reported as unavailable/null rather than invented.
 
-Offline fallback is `offline.fallback: cycle_cached`: physical next/previous
-actions cycle verified cache entries, and `offline.enabled=false` removes cache
-entries/index and disables prefetch. A `cache.clear` command clears only the
-cloud cache directory/index (not NVS display state or the panel image); the
-saved frame remains restorable from the staging buffer until another commit.
+The `offline.fallback: cycle_cached` path is retained in source, but with the
+current no-SD cloud build there are no cache entries to cycle: physical
+next/previous actions fall through to requesting a sync. `offline.enabled=false`
+removes cache entries/index and disables prefetch whenever a cache volume is
+mounted. A `cache.clear` command clears only the cloud cache directory/index
+(not NVS display state or the panel image); in the current release it has no
+mounted SD cache to clear and still acknowledges `ok` / `cleared: true`. The
+last frame remains restorable from the staging buffer until another commit.
 
 ## Audio
 
@@ -178,10 +249,48 @@ then played through the bounded codec wrapper.
   speaker disabled, clips are acked `skipped`/`SPEAKER_DISABLED`. Malformed,
   expired, oversized or failed downloads are failed/acked with a token.
 
-Playback is serialized on the main cloud task; there is no concurrent/queued
-audio player, no persisted delivery queue beyond the latest stored clip, and no
-audio-prompt-tone or microphone/voice-assistant implementation. `mic_enabled`
-and `prompt_tone` are accepted/stored for schema compatibility only.
+URL-clip playback is serialized on the main cloud task. There is no persisted
+delivery queue beyond the latest stored clip and no microphone/voice-assistant
+implementation. `mic_enabled` and the server's `prompt_tone` field are
+accepted/stored for schema compatibility only; the local sound cues described
+below are separate from that setting.
+
+### Physical key and operational sound cues (2.6.1-cloud.1)
+
+`cloud_sound` synthesizes nine short stereo S16 PCM motifs at 16 kHz on a
+dedicated audio-cue task. Each motif is 0.10–0.62 s, uses 262–1568 Hz notes
+with soft attack/release, and plays at fixed volume 80. Cues are queued
+non-blockingly from button/UI/network paths and share the codec mutex with URL
+clip playback, so they cannot overlap on the codec; the codec is still brought
+up lazily on the first playback. Cue volume does not follow the server clip
+volume, and cue playback is not gated by the URL-clip speaker setting.
+
+| Physical / UI / network event | Cue (`cloud_sound_cue_t`) | Motif |
+| --- | --- | --- |
+| KEY long-press recognized, played while held | `CLOUD_SOUND_KEY_LONG` | 1047 Hz, 110 ms high blip |
+| KEY or BOOT short press / double press handled | `CLOUD_SOUND_KEY_SHORT` | 1319 Hz, 115 ms mid blip |
+| Provisioning confirmation screen is ready | `CLOUD_SOUND_CONFIRM_PROMPT` | falling 1175→880 Hz chime |
+| Provisioning hotspot + Wi-Fi QR are ready | `CLOUD_SOUND_PROVISIONING_READY` | rising 784→988→1175 Hz |
+| Wi-Fi credentials saved (restart path waits up to 3 s for the cue) | `CLOUD_SOUND_WIFI_OK` | rising 4-note phrase |
+| Pairing QR is ready / account claimed the device | `CLOUD_SOUND_PAIRING_READY` / `CLOUD_SOUND_PAIRING_OK` | rising pair / 4-note fanfare |
+| Provisioning failed / portal save rejected / confirmation cancelled or timed out | `CLOUD_SOUND_FAILED` / `CLOUD_SOUND_CANCELLED` | descending low / soft pair |
+
+The KEY long cue is triggered from the button driver's timer callback via
+`Custom_SetGP4LongCallback` and only enqueues — it never blocks the callback or
+drives the codec there. KEY/BOOT short and double presses get the short blip in
+`handle_buttons()` before dispatching their configured action, including when
+the action is `nothing` or waits for the network. BOOT long is intentionally
+hard-wired to no operation and gets no cue; the PWR key is not part of
+cloud-mode button dispatch. These cues do not alter native XiaoZhi AI or the
+stock audio paths.
+
+Startup logs `cloud_sound: cues ready: 9 motifs, volume=80` once the task and
+codec mutex are initialized; failure to initialize logs a warning and cloud
+mode continues silent. Host tests (`tests/test_cloud_sound.py`) render every
+motif from the pure synthesizer, check expected notes/envelopes/levels/unique
+waveforms, and assert the firmware event wiring in source. **These are
+synthesis and wiring checks only: actual audible output on the PhotoPainter
+speaker and ES8311/codec playback have not been heard or measured.**
 
 ## Commands
 
@@ -316,40 +425,89 @@ dedicated new-frame end-to-end cryptographically distinct test.
 ## Tests and checks
 
 ```powershell
-# Host tests: pure-C E6R1/utilities plus real cJSON+config parser (NVS stubbed).
+# Host tests: pure-C E6R1/utilities, cJSON+config parser (NVS stubbed),
+# and the pure-C++ cloud overlay canvas (Zig compiles the host probe).
 $env:ZIG = '<path-to-zig>';
 python -m pytest firmware/tests -q
 ```
 
 The host suite covers E6R1 headers/payload/CRC, URL/SHA/hex/base64url/semver/
 time helpers, ECDSA DER→raw normalization, config defaults/validation/rejection
-paths, and the embedded OTA key/PEM fingerprint. `tests/host_stubs/` contains
-link-only NVS headers/stubs and is not firmware code. The firmware build is a
-separate IDF compile/link check; host tests do not exercise PSA, NVS, SD, the
-panel, codec, Wi-Fi, TLS sockets or bootloader rollback.
+paths, the embedded OTA key/PEM fingerprint, and the cloud overlays:
+`tests/test_cloud_ui.py` compiles the pure UI sources with Zig, renders exact
+800x480 E6R1 staging buffers for the confirmation, provisioning, pairing and
+setup screens, checks glyph coverage/layout regions, validates Wi-Fi join QR
+payload escaping, and — when OpenCV is installed — decodes the Wi-Fi and
+pairing QR codes from the rendered pixels. `tests/cloud_ui_harness.cpp` is the
+host probe. `tests/host_stubs/` contains link-only NVS headers/stubs and is not
+firmware code. The firmware build is a separate IDF compile/link check; host
+tests do not exercise PSA, NVS, SD, the panel, codec, Wi-Fi, TLS sockets or
+bootloader rollback.
 
-Latest local check (2026-12-22, ESP-IDF 6.1): `idf.py reconfigure` + full
-`idf.py build` completed with exit 0 and no warnings from the cloud files.
-Generated `build/config/sdkconfig.h` contains
-`CONFIG_CLOUD_FIRMWARE_VERSION "2.6.0-cloud.1"`,
-`CONFIG_CLOUD_FIRMWARE_BUILD "20261222.1"`, empty
-`CONFIG_CLOUD_DEFAULT_BASE_URL`, rollback enabled and the cloud partition
-file. Final `xiaozhi.bin` is 4,123,968 bytes (SHA-256
-`59cd03b865e328df91f06a6b35594d859f4b038b4d83bcbb391e2973b65b89f8`;
-2,101,952 bytes / 34% free in `0x5F0000`); bootloader is 16,560 bytes.
-An incremental rebuild after the OTA release-notes length fix also completed
-with exit 0 and no cloud warnings. Host suite: **131 passed**.
-`tools/cloud_flash.py` was run only through its no-hardware refusal path
-against this build: it parsed the partition table, verified all five image
-sizes and printed the planned offsets; no serial port was opened.
+After changing an on-screen string, refresh the embedded glyph table (needs
+Pillow and the Noto Sans SC variable font; pass `--font` or set
+`CLOUD_UI_FONT` if it is elsewhere):
+
+```powershell
+python firmware/tools/gen_cloud_ui_font.py
+python firmware/tools/gen_cloud_ui_font.py --check
+```
+
+Latest local check (2026-12-23, ESP-IDF 6.1): full `idf.py build` completed
+with exit 0 and no warnings from the cloud files. `xiaozhi.bin` is 4,207,168
+bytes (SHA-256
+`0e626fc4719cb73a4936375e4834b662bd55d4232501088c24c14387e3d4fcc0`;
+about 32% free in `0x5F0000`), and `build/config/sdkconfig.h` reports
+`CONFIG_CLOUD_FIRMWARE_VERSION "2.6.1-cloud.1"` and
+`CONFIG_CLOUD_FIRMWARE_BUILD "20261223.2"`. Host suite: **155 passed**
+(adjusted for the added short-key cue and its wiring check).
+
+The final image was written app-only at `0x20000` on the 16 MB PhotoPainter
+on `COM9`; the bootloader, NVS and SD card were not written. The new app was
+backed up before flashing, and the earlier pre-cloud 16 MiB backup remains the
+full recovery point. Post-flash serial boot showed:
+
+```text
+I (820) cloud_sound: cues ready: 9 motifs, volume=80
+I (1340) cloud_wifi: net init: done
+I (1340) cloud_app: cloud app start fw=2.6.1-cloud.1 partition=ota_0 token=1 trial=0
+I (5760) cloud_app: sync ok; next_reason=scheduled_refresh
+```
+
+The platform API then reported the device with `firmware_version:
+2.6.1-cloud.1`, `online: false`, `recently_synced: true` and no panic in
+subsequent syncs. A 10-minute soak without opening the serial port reported
+`uptime_s: 622` and consecutive `keep`/`ok` syncs every 61–62 s; no new plan
+was issued, so `last_refresh_at` remained the 02:16 diagnostic-build paint.
+On 2026-12-23 the user earlier confirmed on the bench that the Chinese
+confirmation and provisioning screens appeared and that scanning the Wi-Fi QR
+with a phone camera joined the temporary hotspot. Submitting the Chinese
+portal form and persisting the resulting credentials remains a manual
+end-to-end check.
 
 ## Known limitations and untested paths
 
-- **No real device verification yet** for display BUSY timing/orientation/raw
-  E6 palette, buttons/GPIO wake, PMIC readings, SD/Flash cache on FAT, audio
-  codec/Opus decoding, Wi-Fi portal, TLS/SNTP, NVS power cuts or OTA rollover.
-  The bounded BSP changes (`display_bsp`, `button_bsp`, `codec_bsp`,
-  `pmicpower/power_bsp`) are compile-verified only.
+- **Real-device verification is partial.** USB backup/app-flash, serial boot
+  into Cloud mode, repeated HTTPS syncs, the Chinese confirmation/provisioning
+  screens, two KEY long presses and phone-camera scanning of the Wi-Fi join QR
+  have been exercised on the 16 MB board. Two real e-paper refreshes and an
+  applied-plan ack came from the no-SD diagnostic build; the final
+  `2.6.1-cloud.1` (`20261223.2`) build was verified booting, syncing and
+  staying up, but it was not given a fresh display plan after its final flash.
+  Portal form submission completion, display BUSY timing/orientation/raw E6
+  palette detail, short/double key handling and GPIO wake, PMIC readings,
+  SD/Flash cache on FAT (disabled in cloud mode for now), audio codec/Opus
+  decoding, audible cue output, TLS/SNTP edge cases, NVS power cuts and OTA
+  rollover still need bench validation. The bounded BSP changes
+  (`display_bsp`, `button_bsp`, `codec_bsp`, `pmicpower/power_bsp`) are
+  compile-verified unless noted above.
+- **Sound cues are unverified on hardware audio.** The synthesizer, envelope,
+  nine-motif table, queue/codec-mutex integration and event wiring are covered
+  by host tests and compile in the final image; startup logs the nine motifs.
+  Nobody has listened to the speaker output or measured loudness/tones on the
+  ES8311. Cue volume is fixed at 80 (no UI/server setting) and bypasses the
+  URL-clip speaker setting, so cues also sound when server clip playback is
+  disabled; this release has no per-cue mute toggle.
 - Trial validation is broad: any successful cloud display commit can set the
   marker, including an overlay screen, so it does not prove a newly downloaded
   E6 image rendered correctly. A dedicated frame-render self-test marker remains
@@ -358,10 +516,20 @@ sizes and printed the planned offsets; no serial port was opened.
   flushing an ack can drop it; delivery/expiry behaviour is server-driven.
   OTA trial/report persistence and config persistence-before-ack are
   implemented, but NVS failure modes are untested.
-- No on-device factory reset, no stock/cloud mode switch UI, no persisted audio
-  queue/deduplication beyond the latest clip, no microphone/dictation, no
-  prompt tones, and no local implementation of server-side airdrop/reminder/AI
-  features. The cloud UI does not expose stock modes.
+- **Repeated pending-plan offer observed (not fixed in this release).** On
+  2026-12-23 the delivery log showed the same pending plan being offered on
+  consecutive syncs (with duplicate `show` records) until its final `applied`
+  ack was persisted; several different takeover/plan IDs were also created
+  from repeated airdrops in that window. It is not yet determined whether the
+  device's RAM-only acks / ack-persistence timing or backend pending-plan
+  idempotency is responsible. It is documented as an open limitation; a fresh
+  airdrop/ack-persistence regression on final firmware remains to be run.
+- No on-device factory reset and no stock/cloud mode switch UI. There is no
+  persisted audio queue/deduplication beyond the latest clip, no
+  microphone/dictation, no server-defined prompt-tone implementation, and no
+  local implementation of server-side airdrop/reminder/AI features. The local
+  sound cues above are separate from the stored `audio.prompt_tone` field. The
+  cloud UI does not expose stock modes.
 - There is no WebSocket transport: sync advertises `capabilities.wss_hint:
   false`. Server WebSocket hints/`sync_now` cannot wake or push to the frame;
   commands and content become visible on the next scheduled HTTPS sync (the
@@ -371,8 +539,9 @@ sizes and printed the planned offsets; no serial port was opened.
 - The backend must keep its release/rollout rules aligned with the signed
   manifest and slot selection described above. Firmware only accepts offers
   that pass the signed-file and inactive-slot checks.
-- `tools/cloud_flash.py` has only been checked via its refusal/dry-run path
-  against the local build; no serial-port read/write/restore was executed.
+- `tools/cloud_flash.py` backup and flash have been executed on hardware;
+  its restore path and failure-injection paths have not been exercised on a
+  real board.
 
 For protocol/backend architecture see `docs/architecture/02-device-protocol-v1.md`
 and `docs/adr/0003-firmware-partition-ota-rollback.md` in the repository.

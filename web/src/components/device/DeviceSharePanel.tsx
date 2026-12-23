@@ -9,9 +9,7 @@ import {
   Mail,
   Plus,
   Share2,
-  ShieldCheck,
   Trash2,
-  UserPlus,
   Users,
   X,
 } from 'lucide-react'
@@ -313,20 +311,13 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
   return (
     <div className="flex flex-col gap-4">
       {/* ------------------------------------------------ collaborators */}
-      <section className="rounded-card-lg bg-surface p-4 shadow-soft md:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-[18px] leading-7 font-[450] text-ink">
-              <Users className="size-4.5 text-icon" aria-hidden="true" />
-              协作者
-              <span className="rounded-full bg-chip px-2 py-0.5 text-[11px] font-normal text-muted">{collabs.length} 人</span>
-            </h2>
-            <p className="mt-1 max-w-[64ch] text-[13px] leading-5 text-quiet">一起看同一台相框的人。所有者可以邀请成员并分配权限；成员之间共享相框的轮播与投送，但各自上传的照片仍归各自所有。</p>
-          </div>
-          <div className="hidden items-center gap-1.5 rounded-full bg-canvas px-3 py-1.5 text-[11px] text-quiet sm:flex">
-            <ShieldCheck className="size-3.5 text-icon" aria-hidden="true" />
-            所有者管理成员与权限
-          </div>
+      <section className="rounded-[24px] squircle bg-surface p-5 shadow-soft">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-[16px] font-medium text-ink">
+            <Users className="size-4 text-icon" aria-hidden="true" />
+            协作者
+            <span className="tabular text-[12px] font-normal text-quiet">{collabs.length}</span>
+          </h2>
         </div>
 
         {collabsQ.loading && !collabsQ.data ? (
@@ -400,29 +391,23 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
             你可以查看成员列表、使用自己角色允许的功能；如需邀请或调整成员，请联系设备所有者。
           </InlineNotice>
         ) : (
-          <form onSubmit={addCollaborator} className="mt-5 rounded-[22px] bg-canvas p-3.5">
-            <p className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
-              <UserPlus className="size-4 text-icon" aria-hidden="true" />
-              添加协作者
-            </p>
-            <p className="mt-0.5 text-[12px] leading-5 text-quiet">输入对方的登录邮箱。已注册的账号会立即加入；未注册的邮箱会生成一条 7 天内有效的邀请链接，需要你手动发给对方（平台不会自动发送邮件）。</p>
-            <div className="mt-3 flex flex-col gap-2.5 md:flex-row md:items-end">
-              <Field label="邮箱" htmlFor="collab-email" className="flex-1" error={addError || undefined}>
-                <Input id="collab-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" autoComplete="off" spellCheck={false} />
+          <form onSubmit={addCollaborator} className="mt-4 rounded-[18px] squircle bg-canvas p-3.5">
+            <div className="flex flex-col gap-2.5 md:flex-row md:items-end">
+              <Field label="添加协作者" htmlFor="collab-email" className="flex-1" error={addError || undefined}>
+                <Input id="collab-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" autoComplete="off" spellCheck={false} className="bg-surface" />
               </Field>
-              <Field label="角色" htmlFor="collab-role" className="md:w-[150px]">
-                <Select id="collab-role" value={newRole} onChange={(e) => setNewRole(e.target.value as 'viewer' | 'sender' | 'manager')}>
+              <Field label="角色" htmlFor="collab-role" className="md:w-[136px]">
+                <Select id="collab-role" value={newRole} onChange={(e) => setNewRole(e.target.value as 'viewer' | 'sender' | 'manager')} className="bg-surface">
                   <option value="viewer">只读</option>
                   <option value="sender">投送者</option>
                   <option value="manager">管理员</option>
                 </Select>
               </Field>
-              <Button type="submit" variant="primary" loading={adding} className="shrink-0 md:mb-[1px]">
+              <Button type="submit" variant="primary" loading={adding} className="shrink-0">
                 <Plus className="size-4" aria-hidden="true" />
-                {adding ? '正在添加…' : '添加 / 邀请'}
+                邀请
               </Button>
             </div>
-            <p className="mt-2 text-[11px] leading-4 text-quiet">当前角色：{ROLE_LABEL[newRole]} — {ROLE_HINT[newRole]}</p>
           </form>
         )}
 
@@ -485,16 +470,11 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
 
       {/* ------------------------------------------------ share links */}
       {canManage ? (
-        <section className="rounded-card-lg bg-surface p-4 shadow-soft md:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="flex items-center gap-2 text-[18px] leading-7 font-[450] text-ink">
-                <Share2 className="size-4.5 text-icon" aria-hidden="true" />
-                分享链接
-              </h2>
-              <p className="mt-1 max-w-[68ch] text-[13px] leading-5 text-quiet">不需要登录的公开入口：访客可以上传照片并给相框留言，或者只读查看这台相框当前展示的照片。令牌只在创建时显示一次，过期、达到次数或手动停用后立即失效。</p>
-            </div>
-          </div>
+        <section className="rounded-[24px] squircle bg-surface p-5 shadow-soft">
+          <h2 className="flex items-center gap-2 text-[16px] font-medium text-ink">
+            <Share2 className="size-4 text-icon" aria-hidden="true" />
+            分享链接
+          </h2>
 
           {createdLink ? (
             <div className="mt-4 rounded-[24px] bg-[#eef6ff] p-4">
@@ -615,17 +595,14 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
       )}
 
       {/* ------------------------------------------------ linked albums */}
-      <section className="rounded-card-lg bg-surface p-4 shadow-soft md:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-[18px] leading-7 font-[450] text-ink">
-              <AlbumIcon className="size-4.5 text-icon" aria-hidden="true" />
-              设备相册
-              <span className="rounded-full bg-chip px-2 py-0.5 text-[11px] font-normal text-muted">{linkedAlbums.length} 个</span>
-            </h2>
-            <p className="mt-1 max-w-[68ch] text-[13px] leading-5 text-quiet">把相册关联到这台相框后，相册里的照片会进入轮播池，并自动加入播放来源。取消关联不会删除相册或照片；关联 / 取消关联都会生成新的配置版本。</p>
-          </div>
-          <Link to="/albums" className="inline-flex h-9 items-center gap-1.5 rounded-full bg-canvas px-3.5 text-[12px] font-medium text-muted transition-colors hover:bg-chip hover:text-ink">
+      <section className="rounded-[24px] squircle bg-surface p-5 shadow-soft">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-[16px] font-medium text-ink">
+            <AlbumIcon className="size-4 text-icon" aria-hidden="true" />
+            关联相册
+            <span className="tabular text-[12px] font-normal text-quiet">{linkedAlbums.length}</span>
+          </h2>
+          <Link to="/albums" className="inline-flex h-8 items-center gap-1 rounded-full bg-canvas px-3 text-[12px] font-medium text-muted hover:bg-chip hover:text-ink">
             管理相册
             <ExternalLink className="size-3.5" aria-hidden="true" />
           </Link>

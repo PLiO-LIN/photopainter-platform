@@ -15,6 +15,7 @@
 #include "cloud_display.h"
 #include "cloud_http.h"
 #include "cloud_ota.h"
+#include "cloud_sound.h"
 #include "cloud_util.h"
 #include "cloud_wifi.h"
 #include "esp_app_desc.h"
@@ -63,6 +64,7 @@ bool g_sync_requested = false;
 bool g_display_redrawn_this_sync = false;
 bool g_request_reboot = false;
 bool g_request_provision_confirm = false;
+bool g_enroll_error_notified = false;
 int64_t g_next_sync_epoch = 0;
 int64_t g_backoff_until = 0;
 int g_failures = 0;
@@ -1335,7 +1337,13 @@ void handle_sync_cycle(void) {
 void run_provisioning_portal_and_restart(void) {
     cloud_prov_result_t r = cloud_provisioning_portal(10 * 60 * 1000);
     ESP_LOGI(TAG, "provisioning portal finished result=%d; restarting", (int)r);
-    vTaskDelay(pdMS_TO_TICKS(600));
+    cloud_sound_cue_t cue = CLOUD_SOUND_FAILED;
+    if (r == CLOUD_PROV_OK) cue = CLOUD_SOUND_WIFI_OK;
+    else if (r == CLOUD_PROV_CANCELLED) cue = CLOUD_SOUND_CANCELLED;
+    if (cloud_sound_play(cue) && !cloud_sound_wait_idle(3000)) {
+        ESP_LOGW(TAG, "restart cue did not finish before timeout");
+    }
+    vTaskDelay(pdMS_TO_TICKS(500));
     esp_restart();
 }
 
@@ -1353,6 +1361,8 @@ void clear_button_bits(void) {
 
 bool prompt_provisioning_confirmation(void) {
     cloud_display_confirm_provisioning();
+    cloud_sound_play(CLOUD_SOUND_CONFIRM_PROMPT);
+    g_enroll_error_notified = false;
     clear_button_bits();
     TickType_t start = xTaskGetTickCount();
     bool confirmed = false;
@@ -1371,6 +1381,7 @@ bool prompt_provisioning_confirmation(void) {
         run_provisioning_portal_and_restart();
     } else {
         ESP_LOGI(TAG, "provisioning confirmation cancelled or timed out");
+        cloud_sound_play(CLOUD_SOUND_CANCELLED);
         restore_after_overlay();
     }
     return confirmed;
@@ -1426,8 +1437,14 @@ void handle_buttons(void) {
     EventBits_t b = BootButtonGroups ? xEventGroupGetBits(BootButtonGroups) : 0;
     if (PWRButtonGroups) xEventGroupClearBits(PWRButtonGroups, 0x0F);
     if ((k & 0x0B) == 0 && (b & 0x07) == 0) return;
+    const bool short_press_feedback = (k & (set_bit_button(0) | set_bit_button(3))) != 0 ||
+                                      (b & (set_bit_button(0) | set_bit_button(2))) != 0;
     if (GP4ButtonGroups) xEventGroupClearBits(GP4ButtonGroups, 0x0F);
     if (BootButtonGroups) xEventGroupClearBits(BootButtonGroups, 0x07);
+    /* Every accepted physical short/double press gets an immediate blip, even
+     * if the configured action is "nothing" or needs a network round-trip.
+     * KEY long has its own early cue from the button timer callback. */
+    if (short_press_feedback) cloud_sound_play(CLOUD_SOUND_KEY_SHORT);
     if (k & set_bit_button(1)) {
         if (g_settings.key.long_press == CLOUD_ACTION_START_PROVISIONING) {
             emit_action(CLOUD_ACTION_START_PROVISIONING);
@@ -1463,16 +1480,25 @@ void show_setup_required_screen(void) {
     if (last_shown != 0 && now - last_shown < 15) return;
     last_shown = now;
     const char *lines[] = {
-        "No cloud server configured.",
-        "Hold KEY until confirmation,",
-        "then join the Wi-Fi AP shown",
-        "and open http://192.168.4.1",
+        "还没有设置云端服务器。",
+        "长按机身 KEY，直到屏幕出现确认提示。",
+        "请在 20 秒内再次长按 KEY 确认。",
+        "随后会开启临时配网热点并显示二维码，",
+        "用手机相机扫码即可连接。",
     };
-    cloud_display_message("Cloud setup", lines, 4, "Settings are saved only after a connection succeeds");
+    cloud_display_message("连接 Wi-Fi 配网", lines, 5,
+                          "配网需要长按 KEY 两次确认；成功后会自动重启。");
 }
 
 void show_enroll_error_screen(const char *title, const char *l1, const char *l2) {
-    cloud_display_status(title, l1, l2, nullptr, nullptr, nullptr, "Hold KEY for setup");
+    cloud_display_status(title, l1, l2, nullptr, nullptr, nullptr, "长按 KEY 可重新配网");
+}
+
+/* One low cue per failed pairing attempt, not every retry/backoff tick. */
+void notify_enroll_error_once(void) {
+    if (g_enroll_error_notified) return;
+    g_enroll_error_notified = true;
+    cloud_sound_play(CLOUD_SOUND_FAILED);
 }
 
 bool enroll_new_request(void) {
@@ -1499,7 +1525,7 @@ bool enroll_new_request(void) {
         std::string code = error_field(r.body, "code");
         ESP_LOGW(TAG, "enroll HTTP %d code=%s", r.status, code.c_str());
         if (r.status == 409) {
-            show_enroll_error_screen("Cloud binding", "This frame is already bound.", code.c_str());
+            show_enroll_error_screen("云端绑定", "这台相框已经绑定。", code.c_str());
             /* A server-side unbind is required before a new code can be issued.
              * Wait instead of burning the per-device enroll rate limit. */
             vTaskDelay(pdMS_TO_TICKS(60000));
@@ -1509,16 +1535,21 @@ bool enroll_new_request(void) {
             if (ra > 120000) ra = 120000;
             vTaskDelay(pdMS_TO_TICKS(ra));
         }
+        notify_enroll_error_once();
         return false;
     }
     cJSON *resp = cJSON_Parse(r.body.c_str());
-    if (resp == nullptr) return false;
+    if (resp == nullptr) {
+        notify_enroll_error_once();
+        return false;
+    }
     cloud_enrollment_t e = {};
     const cJSON *pairing = cJSON_GetObjectItemCaseSensitive(resp, "pairing");
     bool ok = false;
     int proto = 0;
     if (!json_int(resp, "protocol", &proto) || proto != CLOUD_PROTOCOL_VERSION || !cJSON_IsObject(pairing)) {
         cJSON_Delete(resp);
+        notify_enroll_error_once();
         return false;
     }
     const char *eid = json_str(resp, "enrollment_id");
@@ -1538,12 +1569,17 @@ bool enroll_new_request(void) {
         ok = cloud_enrollment_save(&e);
         if (ok) {
             g_enrollment = e;
+            g_enroll_error_notified = false;
             cloud_display_pairing(&g_enrollment, g_device_uid);
+            cloud_sound_play(CLOUD_SOUND_PAIRING_READY);
             ESP_LOGI(TAG, "enrollment created; pairing QR displayed");
         }
     }
     cJSON_Delete(resp);
-    if (!ok) ESP_LOGE(TAG, "enrollment response rejected");
+    if (!ok) {
+        ESP_LOGE(TAG, "enrollment response rejected");
+        notify_enroll_error_once();
+    }
     return ok;
 }
 
@@ -1560,10 +1596,12 @@ bool enroll_poll_claimed(const std::string &body) {
             if (st) set_rtc_from_server(st);
             cloud_enrollment_clear();
             memset(&g_enrollment, 0, sizeof(g_enrollment));
+            g_enroll_error_notified = false;
+            cloud_sound_play(CLOUD_SOUND_PAIRING_OK);
             ESP_LOGI(TAG, "enrollment claimed; device token stored");
             if (!g_display_state.frame_id[0]) {
-                const char *lines[] = {"This frame is now paired.", "Fetching your first photo..."};
-                cloud_display_message("Paired", lines, 2, "PhotoPainter Cloud");
+                const char *lines[] = {"相框已绑定成功。", "正在获取第一张照片..."};
+                cloud_display_message("绑定成功", lines, 2, "PhotoPainter 云相框");
             }
             ok = true;
         }
@@ -1622,7 +1660,8 @@ bool ensure_device_token(void) {
             if (r.status == 410) {
                 cloud_enrollment_clear();
                 memset(&g_enrollment, 0, sizeof(g_enrollment));
-                show_enroll_error_screen("Pairing expired", "Generate a fresh pairing code.", "Restarting enrollment...");
+                show_enroll_error_screen("配对已过期", "正在生成新的配对码。", "即将重新发起配对...");
+                notify_enroll_error_once();
                 vTaskDelay(pdMS_TO_TICKS(2000));
             } else if (r.status == 409) {
                 cloud_enrollment_clear();
@@ -1631,7 +1670,8 @@ bool ensure_device_token(void) {
                     g_token_valid = true;
                     return true;
                 }
-                show_enroll_error_screen("Cloud binding", "This frame is already bound.", code.c_str());
+                show_enroll_error_screen("云端绑定", "这台相框已经绑定。", code.c_str());
+                notify_enroll_error_once();
                 vTaskDelay(pdMS_TO_TICKS(60000));
             } else if (r.status == 401) {
                 cloud_enrollment_clear();
@@ -1798,17 +1838,17 @@ void cloud_app_start(void) {
     }
 #endif
     g_token_valid = cloud_device_token_load(g_token, sizeof(g_token)) && g_token[0];
+    if (!cloud_sound_init()) ESP_LOGW(TAG, "sound cue init failed; continuing silent");
     cloud_display_init();
     cloud_display_set_cache_limit(g_settings.offline_enabled ? g_settings.cache_count : 0);
     init_trial_state();
     if (g_trial_pending) {
         const char *lines[] = {
-            "New firmware started.",
-            "Checking network, TLS,",
-            "wall clock and display.",
-            "Do not power off.",
+            "新固件已经启动。",
+            "正在检查网络、时间与显示。",
+            "请勿断电或重启。",
         };
-        cloud_display_message("Verifying update", lines, 4, "Automatic rollback if verification fails");
+        cloud_display_message("正在验证新固件", lines, 3, "验证失败会自动回滚到旧固件");
     }
     if (!cloud_net_init()) ESP_LOGE(TAG, "network init failed");
     ESP_LOGI(TAG, "cloud app start fw=%s partition=%s token=%d trial=%d", CLOUD_FW_VERSION,

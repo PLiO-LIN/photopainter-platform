@@ -58,6 +58,7 @@ async def _json_obj(request: Request, max_bytes: int = 512 * 1024) -> dict:
 
 
 def _online(state: DeviceState | None) -> bool:
+    """Recent sync within the 90s window (NOT proof of a live control channel)."""
     if state is None or state.last_seen_at is None:
         return False
     last = state.last_seen_at
@@ -68,6 +69,11 @@ def _online(state: DeviceState | None) -> bool:
 
 def _device_state_dict(db: Session, device: Device, state: DeviceState | None, cfg: DeviceConfig | None) -> dict:
     now = utcnow()
+    # "online" means a live real-time doorbell connection (WebSocket) exists.
+    # A recent HTTP sync only proves polling; it must not be presented as
+    # immediate control. Keep the 90s timestamp window as a separate field.
+    ws_online = hub.online(device.id)
+    recently_synced = _online(state)
     asset = db.get(MediaAsset, state.current_asset_id) if state and state.current_asset_id else None
     current_asset = None
     if asset is not None and asset.status in ("active", "trashed"):
@@ -84,7 +90,9 @@ def _device_state_dict(db: Session, device: Device, state: DeviceState | None, c
     locked_asset = db.get(MediaAsset, state.locked_asset_id) if state and state.locked_asset_id else None
     return {
         "connection_state": state.connection_state if state else "unknown",
-        "online": _online(state),
+        "online": ws_online,
+        "ws_online": ws_online,
+        "recently_synced": recently_synced,
         "online_window_seconds": 90,
         "last_seen_at": iso(state.last_seen_at if state else None),
         "last_sync_at": iso(state.last_sync_at if state else None),
@@ -140,6 +148,11 @@ def device_public(db: Session, user: User, device: Device) -> dict:
     state = db.get(DeviceState, device.id)
     role = _role_for(db, user, device)
     st = _device_state_dict(db, device, state, cfg)
+    s_dict = (cfg.settings if cfg and isinstance(cfg.settings, dict) else {}) or {}
+    audio_cfg = s_dict.get("audio") or {}
+    disp_cfg = s_dict.get("display") or {}
+    ref_cfg = s_dict.get("refresh") or {}
+    ai_cfg = s_dict.get("ai") or {}
     return {
         "id": device.id, "name": device.name, "model": device.model, "hardware_id": device.hardware_id,
         "status": device.status, "role": role, "group_id": device.group_id,
@@ -147,13 +160,22 @@ def device_public(db: Session, user: User, device: Device) -> dict:
         "firmware_version": device.firmware_version, "hardware_revision": device.hardware_revision,
         "claimed_at": iso(device.claimed_at), "activated_at": iso(device.activated_at),
         "created_at": iso(device.created_at), "last_seen_at": iso(device.last_seen_at),
-        "online": st["online"], "connection_state": st["connection_state"],
+        "online": st["online"], "ws_online": st["ws_online"], "recently_synced": st["recently_synced"],
+        "connection_state": st["connection_state"],
         "battery_percent": st["battery_percent"], "charging": st["charging"], "power_source": st["power_source"],
         "current_asset": st["current_asset"], "current_plan": st["current_plan"],
         "last_refresh_at": st["last_refresh_at"], "next_sync_at": st["next_sync_at"], "next_sync_reason": st["next_sync_reason"],
         "config_version": cfg.version if cfg else None, "config_applied_version": st["config_applied_version"],
         "pending_config": st["pending_config"], "locked_asset": st["locked_asset"],
-        "ws_online": hub.online(device.id),
+        "audio_enabled": bool(audio_cfg.get("speaker_enabled", True)),
+        "mic_enabled": bool(audio_cfg.get("mic_enabled", True)),
+        "volume": int(audio_cfg.get("volume", 55)) if isinstance(audio_cfg.get("volume"), int) else 55,
+        "template": disp_cfg.get("template") or "pure_canvas_v1",
+        "ai_enabled": bool(ai_cfg.get("enabled", False)),
+        "refresh_summary": {
+            "battery": ref_cfg.get("battery") or {},
+            "usb": ref_cfg.get("usb") or {},
+        },
     }
 
 
@@ -502,6 +524,7 @@ class ConfigPreviewIn(BaseModel):
     asset_id: str | None = None
     template: str | None = None
     template_params: dict | None = None
+    include_original: bool = True
 
 
 @router.post("/devices/{device_id}/config/preview")
@@ -527,19 +550,130 @@ def config_preview(device_id: str, payload: ConfigPreviewIn, actor: Actor = Depe
             asset = None
     if asset is None:
         asset = db.scalar(select(MediaAsset).where(MediaAsset.owner_user_id == device.owner_user_id, MediaAsset.status == "active", MediaAsset.media_type == "image").order_by(MediaAsset.created_at.desc()))
-    tpl_id = payload.template or validated.get("display", {}).get("template") or "museum_v1"
+    tpl_id = payload.template or validated.get("display", {}).get("template") or "pure_canvas_v1"
+    if tpl_id == "none":
+        tpl_id = "pure_canvas_v1"
     if asset is None and (tpl_id not in TEMPLATE_MAP or not TEMPLATE_MAP[tpl_id].supports_no_photo):
         raise APIError(422, "NO_PHOTO", "还没有可用于预览的照片，请先上传一张照片")
     result = render_service.render_composition(
         db, asset=asset, owner_user_id=actor.user.id, config=validated,
         template=tpl_id, template_params=payload.template_params,
-        fetch_weather=True, device_state=state,
+        fetch_weather=True, include_original=payload.include_original, device_state=state,
     )
-    return {"preview_data_url": render_service.data_url(result["preview_png"]), "asset_id": asset.id if asset else None,
-            "template": result["template"], "dither": result["dither"], "palette_id": result["palette_id"],
-            "orientation_deg": result["orientation_deg"], "preview_width": result["preview_width"], "preview_height": result["preview_height"],
-            "byte_size": len(result["frame_bytes"]), "sha256": __import__("hashlib").sha256(result["frame_bytes"]).hexdigest(),
-            "settings_version_base": cfg.version if cfg else None, "ctx_summary": result["ctx_summary"]}
+    return {
+        "preview_data_url": render_service.data_url(result["preview_png"]),
+        "original_preview_data_url": render_service.data_url(result["original_png"]) if result.get("original_png") else None,
+        "color_histogram": result.get("color_histogram"),
+        "resolved_texts": result.get("resolved_texts"),
+        "asset_id": asset.id if asset else None,
+        "template": result["template"], "dither": result["dither"], "palette_id": result["palette_id"],
+        "orientation_deg": result["orientation_deg"], "preview_width": result["preview_width"], "preview_height": result["preview_height"],
+        "byte_size": len(result["frame_bytes"]), "sha256": __import__("hashlib").sha256(result["frame_bytes"]).hexdigest(),
+        "settings_version_base": cfg.version if cfg else None, "ctx_summary": result["ctx_summary"],
+    }
+
+
+@router.get("/devices/{device_id}/queue")
+def get_device_queue(device_id: str, limit: int = Query(12, ge=1, le=30), actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    device, _ = _get_device(db, actor, device_id, "viewer")
+    cfg = db.get(DeviceConfig, device.id)
+    state = db.get(DeviceState, device.id)
+    settings_dict = cfg.settings if cfg and isinstance(cfg.settings, dict) else default_device_settings(db)
+    pb = settings_dict.get("playback") or {}
+    ref = settings_dict.get("refresh") or {}
+    now = utcnow()
+
+    def _asset_item(a: MediaAsset | None) -> dict | None:
+        if a is None or a.status != "active":
+            return None
+        return {
+            "id": a.id,
+            "title": a.title,
+            "is_favorite": bool(a.is_favorite),
+            "captured_at": iso(a.captured_at),
+            "created_at": iso(a.created_at),
+            "thumbnail_url": f"/api/v1/devices/{device.id}/assets/{a.id}/thumbnail" if a.thumb_object_id else None,
+            "preview_url": f"/api/v1/devices/{device.id}/assets/{a.id}/preview" if a.preview_object_id else None,
+        }
+
+    current_asset = db.get(MediaAsset, state.current_asset_id) if state and state.current_asset_id else None
+    locked_asset = db.get(MediaAsset, state.locked_asset_id) if state and state.locked_asset_id else None
+
+    pending_rows = list(db.scalars(
+        select(TakeoverEvent)
+        .where(TakeoverEvent.device_id == device.id, TakeoverEvent.status.in_(("queued", "delivering")))
+        .order_by(TakeoverEvent.priority.desc(), TakeoverEvent.created_at.asc())
+        .limit(12)
+    ))
+    pending_takeovers = []
+    for e in pending_rows:
+        ea = db.get(MediaAsset, e.asset_id) if e.asset_id else None
+        pending_takeovers.append({
+            "id": e.id,
+            "kind": e.kind,
+            "asset_id": e.asset_id,
+            "asset_title": ea.title if ea else None,
+            "thumbnail_url": f"/api/v1/devices/{device.id}/assets/{ea.id}/thumbnail" if ea and ea.status == "active" and ea.thumb_object_id else None,
+            "message_text": e.message_text,
+            "voice_clip_id": e.voice_clip_id,
+            "priority": e.priority,
+            "status": e.status,
+            "template": e.template,
+            "created_at": iso(e.created_at),
+        })
+
+    eligible = device_sync._eligible_assets(db, device, settings_dict)
+    no_repeat = max(0, int(pb.get("no_repeat_last") or 5))
+    recent_rows = list(db.scalars(
+        select(DevicePlayHistory)
+        .where(DevicePlayHistory.device_id == device.id)
+        .order_by(DevicePlayHistory.started_at.desc())
+        .limit(max(no_repeat, 20))
+    ))
+    recent_set = {r.asset_id for r in recent_rows[:no_repeat] if r.asset_id} if no_repeat else set()
+    if state and state.current_asset_id:
+        recent_set.add(state.current_asset_id)
+
+    order = pb.get("order") or "weighted"
+    if order == "recent":
+        ordered = sorted(eligible, key=lambda a: (a.created_at, a.id), reverse=True)
+    elif order == "sequential":
+        seq = sorted(eligible, key=lambda a: (a.created_at, a.id))
+        ids = [a.id for a in seq]
+        cur_idx = ids.index(state.current_asset_id) if state and state.current_asset_id in ids else -1
+        ordered = [seq[(cur_idx + 1 + i) % len(seq)] for i in range(len(seq))] if seq else []
+    else:
+        ordered = sorted(eligible, key=lambda a: (1 if a.is_favorite else 0, a.created_at), reverse=True)
+
+    fresh = [a for a in ordered if a.id not in recent_set]
+    fallback = [a for a in ordered if a.id in recent_set and a.id != (state.current_asset_id if state else None)]
+    upcoming_assets = (fresh + fallback)[:limit]
+
+    return {
+        "current": _asset_item(current_asset),
+        "current_source": state.current_source if state else None,
+        "locked": {
+            "asset": _asset_item(locked_asset),
+            "expires_at": iso(state.lock_expires_at) if state else None,
+        } if locked_asset and locked_asset.status == "active" else None,
+        "pending_takeovers": pending_takeovers,
+        "upcoming": [item for item in (_asset_item(a) for a in upcoming_assets) if item is not None],
+        "total_eligible": len(eligible),
+        "playback": {
+            "order": order,
+            "favorites_boost": pb.get("favorites_boost", 2),
+            "no_repeat_last": no_repeat,
+            "source_album_ids": [s.get("album_id") for s in (pb.get("sources") or []) if isinstance(s, dict) and s.get("album_id")],
+        },
+        "schedule": {
+            "timezone": ref.get("timezone", "Asia/Shanghai"),
+            "battery": ref.get("battery") or {},
+            "usb": ref.get("usb") or {},
+            "next_sync_at": iso(state.next_sync_at if state else None),
+            "next_sync_reason": state.next_sync_reason if state else None,
+        },
+        "checked_at": iso(now),
+    }
 
 
 # ------------------------- media proxy -------------------------
@@ -761,8 +895,14 @@ async def sync_now(device_id: str, actor: Actor = Depends(get_current_actor), db
     device, _ = _get_device(db, actor, device_id, "sender")
     st = db.get(DeviceState, device.id)
     delivered = await hub.notify(device.id, "plan_updated")
-    return {"accepted": True, "delivered_hint": delivered, "ws_connected": delivered, "online": _online(st),
-            "message": "已发送同步门铃，相框将立即拉取最新状态。" if delivered else "相框当前未连接实时通道；门铃未送达，将在下次唤醒/轮询时同步（不会唤醒睡眠设备）。"}
+    connected = hub.online(device.id)
+    if delivered:
+        message = "已通过实时通道送达同步门铃，相框将立即拉取最新状态。"
+    elif _online(st):
+        message = "相框最近同步过（HTTP 轮询），但未连接实时通道；门铃未送达，将在下次唤醒或轮询时同步（不会唤醒睡眠设备）。"
+    else:
+        message = "相框未连接实时通道，最近也没有同步；门铃未送达，将在下次唤醒/轮询时同步（不会唤醒睡眠设备）。"
+    return {"accepted": True, "delivered_hint": delivered, "ws_connected": delivered, "online": connected, "recently_synced": _online(st), "message": message}
 
 
 class CommandIn(BaseModel):

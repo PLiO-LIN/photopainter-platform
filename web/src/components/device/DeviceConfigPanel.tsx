@@ -442,7 +442,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
           </InlineNotice>
         ) : loaded.pending ? (
           <InlineNotice className="mt-4" tone="info" title={`配置 v${loaded.version} 已保存，等待设备应用`}>
-            设备当前已应用 v{loaded.applied_version}。相框在线时通常会立即收到配置更新通知；休眠时会在此次或下次唤醒同步时拉取并回执。
+            设备当前已应用 v{loaded.applied_version}。相框连接实时通道时会立即收到配置更新通知；否则会在下次同步 / 唤醒时拉取并回执。
           </InlineNotice>
         ) : null}
 

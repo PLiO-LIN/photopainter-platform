@@ -153,12 +153,7 @@ export default function PairPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-5 md:gap-6">
-      <PageHeader
-        eyebrow="设备配对"
-        title="把一台新相框带回家"
-        subtitle="用相框屏幕上的 6 位配对码或二维码完成认领。认领后相框会在下一次同步时归入你的账号，你就可以投送照片、语音和提醒了。"
-        icon={QrCode}
-      />
+      <PageHeader title="配对设备" />
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)] lg:items-start">
         <div className="flex min-w-0 flex-col gap-4">
@@ -217,7 +212,7 @@ export default function PairPage() {
           ) : null}
 
           {/* claim */}
-          <section className="rounded-card-lg bg-surface p-5 shadow-soft md:p-6">
+          <section className="rounded-[24px] squircle bg-surface p-5 shadow-soft md:p-6">
             {accepted ? (
               <div className="py-4 text-center">
                 <span className="mx-auto flex size-16 items-center justify-center rounded-full bg-success-soft text-success">
@@ -318,14 +313,11 @@ export default function PairPage() {
               </div>
             ) : (
               <div>
-                <div className="flex items-start gap-3">
-                  <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary/50 text-ink">
+                <div className="flex items-center gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] squircle bg-primary/50 text-ink">
                     <KeyRound className="size-5" aria-hidden="true" />
                   </span>
-                  <div>
-                    <h2 className="text-[19px] leading-7 font-[430] text-ink">输入相框上的 6 位配对码</h2>
-                    <p className="mt-0.5 text-[13px] leading-5 text-muted">相框首次开机或进入「配网 / 配对模式」后，屏幕上会显示一个 6 位数字配对码，以及一个可扫码的二维码。配对码有时效，过期后重新生成即可。</p>
-                  </div>
+                  <h2 className="text-[18px] font-medium text-ink">输入 6 位配对码</h2>
                 </div>
 
                 {resolveError ? (
@@ -338,22 +330,22 @@ export default function PairPage() {
                 ) : null}
 
                 <form onSubmit={submitCode} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-                  <Field label="6 位配对码" htmlFor="pair-code" className="flex-1" hint="只输入数字；扫码链接会自动填入。">
+                  <Field label="配对码" htmlFor="pair-code" className="flex-1">
                     <Input
                       id="pair-code"
                       value={code}
                       onChange={(e) => setCode(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
                       inputMode="numeric"
                       autoComplete="one-time-code"
-                      placeholder="例如 123456"
+                      placeholder="6 位数字"
                       maxLength={6}
                       className="tabular h-12 text-center text-[22px] tracking-[0.35em] placeholder:text-[15px] placeholder:tracking-normal"
                       disabled={resolving}
                     />
                   </Field>
                   <Button variant="primary" type="submit" size="lg" loading={resolving} disabled={code.length !== 6} className="shrink-0">
-                    <ScanLine className="size-4.5" aria-hidden="true" />
-                    {resolving ? '正在查找相框…' : '查找相框'}
+                    <ScanLine className="size-4" aria-hidden="true" />
+                    查找
                   </Button>
                 </form>
 

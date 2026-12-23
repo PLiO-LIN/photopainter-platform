@@ -165,7 +165,7 @@ def default_device_settings(db: Session) -> dict:
     return copy.deepcopy({
         "schema_version": 1,
         "display": {
-            "template": "museum_v1",
+            "template": "pure_canvas_v1",
             "template_params": {},
             "orientation_deg": 0,
             "palette_id": "e6_default",
@@ -238,6 +238,8 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
     if not isinstance(display, dict):
         raise _invalid("display must be an object")
     from .templates import TEMPLATE_MAP
+    if display.get("template") in ("", "none", None):
+        display["template"] = "pure_canvas_v1"
     if display.get("template") not in TEMPLATE_MAP:
         raise _invalid("unknown template", template=display.get("template"), available=list(TEMPLATE_MAP))
     if display.get("dither") not in DITHERS:
@@ -381,5 +383,29 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
     content_ids = (merged.get("content") or {}).get("source_ids", [])
     if not isinstance(content_ids, list):
         raise _invalid("content.source_ids must be a list")
+    ai = merged.get("ai") or {}
+    if not isinstance(ai, dict):
+        raise _invalid("ai must be an object")
+    if not isinstance(ai.get("enabled", False), bool):
+        raise _invalid("ai.enabled must be boolean")
+    wake_mode = str(ai.get("wake_mode") or "button_only")
+    if wake_mode not in {"button_only", "wake_word", "always"}:
+        raise _invalid("ai.wake_mode must be button_only | wake_word | always")
+    ws_url = str(ai.get("xiaozhi_ws_url") or "").strip()
+    if len(ws_url) > 512:
+        raise _invalid("ai.xiaozhi_ws_url is too long")
+    if ws_url and not (ws_url.startswith("ws://") or ws_url.startswith("wss://") or ws_url.startswith("http://") or ws_url.startswith("https://")):
+        raise _invalid("ai.xiaozhi_ws_url must start with ws://, wss://, http:// or https://")
+    speech_rate = ai.get("speech_rate", 1.0)
+    if not isinstance(speech_rate, (int, float)) or isinstance(speech_rate, bool) or not (0.5 <= float(speech_rate) <= 2.0):
+        raise _invalid("ai.speech_rate must be in 0.5..2.0")
+    merged["ai"] = {
+        "enabled": bool(ai.get("enabled", False)),
+        "wake_mode": wake_mode,
+        "xiaozhi_ws_url": ws_url,
+        "agent_ref": str(ai.get("agent_ref") or "").strip()[:120],
+        "voice": str(ai.get("voice") or "").strip()[:80],
+        "speech_rate": round(float(speech_rate), 2),
+    }
     merged.pop("meta", None)
     return merged

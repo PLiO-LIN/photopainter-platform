@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpRight,
@@ -17,6 +17,7 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  StickyNote,
   Trash2,
   Upload,
   X,
@@ -40,6 +41,7 @@ import {
   ToggleRow,
 } from '../components/ui'
 import { Thumb } from '../components/Thumb'
+import { PhotoEditorModal } from '../components/gallery/PhotoEditorModal'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
 import { api, apiUpload, appUrl, errorMessage, formData } from '../lib/api'
@@ -50,7 +52,6 @@ import {
   fmtDuration,
   fromLocalInput,
   parseTags,
-  timeAgo,
   toLocalInput,
 } from '../lib/format'
 import { useAsync, useDebounced, useDocumentTitle } from '../lib/hooks'
@@ -172,7 +173,7 @@ function UploadModal({
     setUploading(false)
     if (ok > 0) {
       onUploaded()
-      toast.success(`已上传 ${ok} 个文件`, files.length > 1 ? '可以在图库里继续补充标题、故事和语音。' : '现在可以去创作台，把它做成一张 E6 画面。')
+      toast.success(`已上传 ${ok} 个文件`)
     }
     if (failed.length === 0) {
       onClose()
@@ -189,8 +190,7 @@ function UploadModal({
     <Modal
       open
       onClose={onClose}
-      title="上传到图库"
-      description="支持 JPG / PNG / WebP 等照片与常见音频。大文件会由服务端按限额检查，超出时会给出原因。"
+      title="上传"
       size="lg"
       dismissible={!uploading}
       footer={
@@ -308,14 +308,10 @@ function UploadModal({
         ) : null}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="标题"
-            htmlFor="upload-title"
-            hint={files.length > 1 ? '一次上传多个文件时不使用统一标题，可上传后在详情里逐张补充。' : '留空时使用文件名或「未命名照片」。'}
-          >
-            <Input id="upload-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="例如：傍晚的云" disabled={uploading || files.length > 1} />
+          <Field label="标题" htmlFor="upload-title">
+            <Input id="upload-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="标题（可选）" disabled={uploading || files.length > 1} />
           </Field>
-          <Field label="加入相册（可选）" htmlFor="upload-album" hint={albums.length === 0 ? '还没有相册，可在「相册」页创建。' : undefined}>
+          <Field label="相册" htmlFor="upload-album">
             <Select id="upload-album" value={albumId} onChange={(e) => setAlbumId(e.target.value)} disabled={uploading || albums.length === 0}>
               <option value="">不加入相册</option>
               {albums.map((a) => (
@@ -327,27 +323,23 @@ function UploadModal({
           </Field>
         </div>
 
-        <Field label="故事 / 说明（可选）" htmlFor="upload-story" hint="会随照片一起出现在模板画面、故事或 AI 助手的上下文里。">
-          <Textarea id="upload-story" rows={3} value={story} onChange={(e) => setStory(e.target.value)} maxLength={2000} placeholder="这张照片背后的那件事…" disabled={uploading} />
+        <Field label="故事" htmlFor="upload-story">
+          <Textarea id="upload-story" rows={2} value={story} onChange={(e) => setStory(e.target.value)} maxLength={2000} placeholder="可选备注…" disabled={uploading} />
         </Field>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="标签（可选）" htmlFor="upload-tags" hint="用逗号分隔，最多 20 个，如：家人, 冬天, 杭州">
-            <Input id="upload-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="家人, 冬天, 杭州" disabled={uploading} />
+          <Field label="标签" htmlFor="upload-tags">
+            <Input id="upload-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="逗号分隔" disabled={uploading} />
           </Field>
           <div className="flex items-end pb-1">
             <ToggleRow
-              label="自动压缩超大照片"
-              description="由服务端按图片体积阈值压缩后再存储，可能降低原图分辨率。"
+              label="自动压缩大图"
               checked={autoCompress}
               onChange={setAutoCompress}
               disabled={uploading}
             />
           </div>
         </div>
-        <p className="text-[12px] leading-5 text-quiet">
-          上传成功后照片默认为「未分类、未收藏」。超过配额时服务端会返回 413 / QUOTA 错误并说明原因，不会静默丢弃。
-        </p>
       </form>
     </Modal>
   )
@@ -377,7 +369,7 @@ function VoiceSection({ asset, onChanged }: { asset: MediaDetail; onChanged: () 
     setBusy(true)
     try {
       await apiUpload<VoiceClip>('/voice', formData({ file, title: title.trim(), text: text.trim(), asset_id: asset.id }))
-      toast.success('语音已附加到这张照片', '可以在创作台使用留声照片 / 语音徽章模板。')
+      toast.success('语音已附加')
       setFile(null)
       setTitle('')
       setText('')
@@ -411,15 +403,12 @@ function VoiceSection({ asset, onChanged }: { asset: MediaDetail; onChanged: () 
   }
 
   return (
-    <section className="rounded-card bg-canvas p-4">
+    <section className="rounded-card squircle bg-canvas p-4">
       <div className="flex items-center gap-2">
         <span className="flex size-8 items-center justify-center rounded-full bg-surface text-muted">
           <Mic className="size-4" aria-hidden="true" />
         </span>
-        <div>
-          <h3 className="text-[14px] font-medium text-ink">照片语音</h3>
-          <p className="text-[12px] text-quiet">给这张照片配一段声音或旁白</p>
-        </div>
+        <h3 className="text-[14px] font-medium text-ink">照片语音</h3>
       </div>
 
       {asset.voice_clips.length > 0 ? (
@@ -449,9 +438,7 @@ function VoiceSection({ asset, onChanged }: { asset: MediaDetail; onChanged: () 
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="mt-3 text-[12px] leading-5 text-quiet">还没有附加语音。可以上传一段录音或语音文件，之后在模板里选择「留声照片」。</p>
-      )}
+      ) : null}
 
       <form onSubmit={upload} className="mt-3 flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -494,11 +481,13 @@ function DetailContent({
   asset,
   onChanged,
   onClose,
+  onEditPhoto,
   reloadDetail,
 }: {
   asset: MediaDetail
   onChanged: () => void
   onClose: () => void
+  onEditPhoto?: (a: MediaAsset) => void
   reloadDetail: () => void
 }) {
   const toast = useToast()
@@ -667,17 +656,22 @@ function DetailContent({
           </Button>
           {!isTrashed ? (
             <>
-              <Link
-                to={`/studio?asset=${asset.id}`}
-                onClick={onClose}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-chip px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-chip-strong"
-              >
-                <Palette className="size-4" aria-hidden="true" />
-                在创作台打开
-              </Link>
+              {!isAudio && onEditPhoto ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    onClose()
+                    onEditPhoto(asset)
+                  }}
+                >
+                  <Palette className="size-4" aria-hidden="true" />
+                  创作与导出
+                </Button>
+              ) : null}
               <Button variant="ghost" size="sm" onClick={() => void trash()} disabled={acting} className="text-danger hover:bg-danger-soft">
                 <Trash2 className="size-4" aria-hidden="true" />
-                移入回收站
+                回收站
               </Button>
             </>
           ) : (
@@ -752,21 +746,21 @@ function DetailContent({
       <div className="flex min-w-0 flex-col gap-4">
         <form onSubmit={save} className="flex flex-col gap-3.5">
           <Field label="标题" htmlFor="detail-title">
-            <Input id="detail-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="给这张照片起个名字" />
+            <Input id="detail-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="照片名称" />
           </Field>
-          <Field label="故事 / 说明" htmlFor="detail-story" hint="写下的故事会随照片出现在模板画面或 AI 助手的上下文里。">
-            <Textarea id="detail-story" rows={4} value={story} onChange={(e) => setStory(e.target.value)} maxLength={2000} placeholder="那天发生了什么？为什么想留下它？" />
+          <Field label="故事" htmlFor="detail-story">
+            <Textarea id="detail-story" rows={3} value={story} onChange={(e) => setStory(e.target.value)} maxLength={2000} placeholder="可选备注…" />
           </Field>
           <div className="grid gap-3.5 sm:grid-cols-2">
             <Field label="地点" htmlFor="detail-location">
-              <Input id="detail-location" value={location} onChange={(e) => setLocation(e.target.value)} maxLength={120} placeholder="例如：杭州 · 西湖" />
+              <Input id="detail-location" value={location} onChange={(e) => setLocation(e.target.value)} maxLength={120} placeholder="地点" />
             </Field>
-            <Field label="拍摄时间" htmlFor="detail-captured" hint="留空表示未知">
+            <Field label="拍摄时间" htmlFor="detail-captured">
               <Input id="detail-captured" type="datetime-local" value={captured} onChange={(e) => setCaptured(e.target.value)} />
             </Field>
           </div>
-          <Field label="标签" htmlFor="detail-tags" hint="用逗号分隔，最多 20 个。">
-            <Input id="detail-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="家人, 冬天, 杭州" />
+          <Field label="标签" htmlFor="detail-tags">
+            <Input id="detail-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="逗号分隔" />
           </Field>
 
           {asset.albums.length > 0 ? (
@@ -794,14 +788,10 @@ function DetailContent({
         <VoiceSection asset={asset} onChanged={reloadDetail} />
 
         {isTrashed ? (
-          <InlineNotice tone="warn" title="这张照片在回收站里">
-            恢复后才能再次在创作台或设备轮播中使用。到期后系统会清理原图与相关的渲染资源。
+          <InlineNotice tone="warn" title="在回收站中">
+            恢复后可继续轮播与创作。
           </InlineNotice>
-        ) : (
-          <p className="px-1 text-[12px] leading-5 text-quiet">
-            提示：保存仅更新文字信息，不会重新编码图片。需要调整构图与色彩时，请前往创作台。
-          </p>
-        )}
+        ) : null}
       </div>
     </div>
   )
@@ -819,35 +809,36 @@ function MetaRow({ label, value, breakAll, className }: { label: string; value: 
 export function MediaDetailModal({
   assetId,
   onClose,
+  onEditPhoto,
   onChanged,
 }: {
   assetId: string
   onClose: () => void
+  onEditPhoto?: (a: MediaAsset) => void
   onChanged: () => void
 }) {
   const detailQ = useAsync((signal) => api.get<MediaDetail>(`/media/${assetId}`, { signal }), `media-detail:${assetId}`)
   const asset = detailQ.data
-  const heading = asset ? asset.title || (asset.media_type === 'audio' ? '未命名语音' : '未命名照片') : '照片详情'
+  const heading = asset ? asset.title || (asset.media_type === 'audio' ? '未命名语音' : '未命名照片') : '详情'
   return (
     <Modal
       open
       onClose={onClose}
       title={heading}
-      description={asset ? `${asset.media_type === 'audio' ? '语音' : '照片'} · 上传于 ${fmtDateTime(asset.created_at)} · ${timeAgo(asset.created_at)}` : '正在读取照片信息…'}
       size="xl"
     >
       {detailQ.loading && !asset ? (
-        <PageLoader label="正在打开照片详情…" />
+        <PageLoader label="加载中…" />
       ) : detailQ.error && !asset ? (
-        <ErrorState error={detailQ.error} onRetry={detailQ.reload} title="照片详情没有加载出来" />
+        <ErrorState error={detailQ.error} onRetry={detailQ.reload} title="加载失败" />
       ) : asset ? (
         <>
           {detailQ.error ? (
-            <InlineNotice tone="warn" className="mb-4" title="刷新详情时出错">
-              {errorMessage(detailQ.error)} · 当前显示的是上次读取的内容。
+            <InlineNotice tone="warn" className="mb-4">
+              {errorMessage(detailQ.error)}
             </InlineNotice>
           ) : null}
-          <DetailContent key={asset.id} asset={asset} onChanged={onChanged} onClose={onClose} reloadDetail={detailQ.reload} />
+          <DetailContent key={asset.id} asset={asset} onChanged={onChanged} onClose={onClose} onEditPhoto={onEditPhoto} reloadDetail={detailQ.reload} />
         </>
       ) : null}
     </Modal>
@@ -872,6 +863,7 @@ export default function GalleryPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [targetAlbumId, setTargetAlbumId] = useState('')
   const [detailId, setDetailId] = useState<string | null>(() => searchParams.get('asset'))
+  const [editorTarget, setEditorTarget] = useState<{ asset: MediaAsset | null; mode: 'photo' | 'note' } | null>(null)
   const [manualUpload, setManualUpload] = useState(false)
   const [favBusy, setFavBusy] = useState<string | null>(null)
   const [rowBusy, setRowBusy] = useState<string | null>(null)
@@ -913,6 +905,37 @@ export default function GalleryPage() {
   const nextCursor = listQ.data?.nextCursor ?? null
   const loadingFirst = listQ.loading && !listQ.data
   const isFilteredSearch = debounced.length > 0 || favOnly || type !== 'image'
+
+  // Support deep links (?edit=<assetId> or ?create=note) including legacy /studio redirects.
+  const editParam = searchParams.get('edit')
+  const createParam = searchParams.get('create')
+  useEffect(() => {
+    if (createParam === 'note' && !editorTarget) {
+      setEditorTarget({ asset: null, mode: 'note' })
+      return
+    }
+    if (editParam && !editorTarget) {
+      const found = items.find((i) => i.id === editParam)
+      if (found) {
+        setEditorTarget({ asset: found, mode: 'photo' })
+      } else {
+        api
+          .get<MediaDetail>(`/media/${editParam}`)
+          .then((res) => setEditorTarget({ asset: res, mode: 'photo' }))
+          .catch(() => {})
+      }
+    }
+  }, [editParam, createParam, items, editorTarget])
+
+  function closeEditor() {
+    setEditorTarget(null)
+    if (searchParams.has('edit') || searchParams.has('create')) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('edit')
+      next.delete('create')
+      setSearchParams(next, { replace: true })
+    }
+  }
 
   function clearFilters() {
     setQuery('')
@@ -1082,13 +1105,16 @@ export default function GalleryPage() {
   return (
     <div className={cx('flex flex-col gap-5 md:gap-7', selectMode && 'pb-44 md:pb-24')}>
       <PageHeader
-        eyebrow="照片与语音"
         title="图库"
-        subtitle="这里是你上传的全部照片与语音。点开任意一张可以补充故事、标签与语音，或把它送进创作台。"
         actions={
           <>
+            <Button variant="secondary" size="sm" onClick={() => setEditorTarget({ asset: null, mode: 'note' })}>
+              <StickyNote className="size-4" aria-hidden="true" />
+              便签卡
+            </Button>
             <Button
               variant="secondary"
+              size="sm"
               onClick={() => {
                 setSelectMode((s) => !s)
                 setSelected(new Set())
@@ -1096,9 +1122,9 @@ export default function GalleryPage() {
               disabled={status === 'trashed' || !items.length}
             >
               <ListChecks className="size-4" aria-hidden="true" />
-              {selectMode ? '完成选择' : '批量选择'}
+              {selectMode ? '完成' : '多选'}
             </Button>
-            <Button variant="primary" onClick={openUpload}>
+            <Button variant="primary" size="sm" onClick={openUpload}>
               <Upload className="size-4" aria-hidden="true" />
               上传
             </Button>
@@ -1175,9 +1201,7 @@ export default function GalleryPage() {
         </div>
 
         {status === 'trashed' ? (
-          <InlineNotice tone="neutral" title="回收站">
-            这里的照片不会出现在相册、创作台选图或设备轮播中。可以随时恢复；到达保留期后，系统会在维护任务中清理它们。
-          </InlineNotice>
+          <InlineNotice tone="neutral">回收站中的项目到期后自动清理。</InlineNotice>
         ) : null}
         {listQ.error && items.length > 0 ? (
           <InlineNotice tone="warn" title="刷新列表时出错">
@@ -1233,34 +1257,23 @@ export default function GalleryPage() {
         ) : (
           <EmptyState
             icon={Images}
-            title="图库还是空的"
-            description="上传第一张照片，补充它的故事与标签，然后去创作台把它做成 E6 电子纸画面。"
+            title="还没有照片"
             action={
               <>
                 <Button variant="primary" onClick={openUpload}>
                   <Upload className="size-4" aria-hidden="true" />
-                  上传第一张照片
+                  上传照片
                 </Button>
-                <Link to="/studio" className="inline-flex h-11 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium text-link hover:bg-[#eaf2fd]">
-                  <Palette className="size-4" aria-hidden="true" />
-                  去创作台看看
-                </Link>
+                <Button variant="secondary" onClick={() => setEditorTarget({ asset: null, mode: 'note' })}>
+                  <StickyNote className="size-4" aria-hidden="true" />
+                  制作便签卡
+                </Button>
               </>
             }
           />
         )
       ) : (
         <>
-          <div className="flex items-center justify-between gap-2 px-1 text-[12px] text-quiet">
-            <span>
-              {status === 'trashed' ? `回收站中 ${items.length} 项` : `已加载 ${items.length} 项`}
-              {debounced ? ` · 搜索「${debounced}」` : ''}
-              {favOnly ? ' · 仅收藏' : ''}
-              {pageState.key === filterKey && activeCursors.length > 1 ? ` · 已翻 ${activeCursors.length} 页` : ''}
-            </span>
-            {selectMode ? <span className="text-link">点按照片进行多选</span> : <span className="hidden sm:inline">点按照片查看详情</span>}
-          </div>
-
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
             {items.map((a) => {
               const isAudio = a.media_type === 'audio'
@@ -1270,22 +1283,22 @@ export default function GalleryPage() {
                 <article
                   key={a.id}
                   className={cx(
-                    'group relative rounded-[26px] bg-surface p-2 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float',
+                    'group relative rounded-[22px] squircle bg-surface p-2 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float',
                     isSelected && 'ring-2 ring-[#0b57d0] ring-offset-2 ring-offset-canvas',
                   )}
                 >
                   <button
                     type="button"
                     onClick={() => (selectMode ? toggleSelect(a.id) : openAsset(a.id))}
-                    className="block w-full rounded-[22px] text-left outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]"
+                    className="block w-full rounded-[16px] squircle text-left outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]"
                     aria-label={
                       selectMode
                         ? `${isSelected ? '取消选择' : '选择'} ${a.title || '未命名照片'}`
-                        : `查看 ${a.title || '未命名照片'} 的详情`
+                        : `查看 ${a.title || '未命名照片'}`
                     }
                     aria-pressed={selectMode ? isSelected : undefined}
                   >
-                    <div className="relative aspect-[4/3] overflow-hidden rounded-[20px] bg-chip">
+                    <div className="relative aspect-[4/3] overflow-hidden rounded-[15px] squircle bg-chip">
                       {isAudio ? (
                         <span className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[radial-gradient(circle_at_30%_20%,#e3f1ff,#c2e2fd_55%,#f4efe8)] text-[#23445c]">
                           <span className="flex size-12 items-center justify-center rounded-full bg-white/75 shadow-soft">
@@ -1297,7 +1310,7 @@ export default function GalleryPage() {
                         <Thumb
                           src={a.thumbnail_url || a.preview_url}
                           alt={a.title || '照片'}
-                          rounded="rounded-[20px]"
+                          rounded="rounded-[15px]"
                           className="h-full w-full"
                           imgClassName={cx('transition-transform duration-500 group-hover:scale-[1.035]', isTrashed && 'opacity-70 saturate-50')}
                         />
@@ -1321,32 +1334,47 @@ export default function GalleryPage() {
                         </span>
                       ) : null}
                     </div>
-                    <div className="px-2 pt-2.5 pb-1">
+                    <div className="px-1.5 pt-2.5 pb-1">
                       <p className="line-clamp-1 text-[14px] leading-5 font-medium text-ink">{a.title || (isAudio ? '未命名语音' : '未命名照片')}</p>
                       <p className="mt-0.5 flex items-center gap-1.5 text-[12px] text-quiet">
-                        <span className="truncate">
-                          {isAudio ? `语音 · ${fmtDuration(a.duration_ms)}` : `${a.width || '—'} × ${a.height || '—'}`}
-                        </span>
-                        <span aria-hidden="true">·</span>
                         <span className="shrink-0">{fmtDateShort(a.created_at)}</span>
+                        {isAudio ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{fmtDuration(a.duration_ms)}</span>
+                          </>
+                        ) : null}
                       </p>
                     </div>
                   </button>
 
                   {!selectMode && !isTrashed ? (
-                    <button
-                      type="button"
-                      onClick={() => void toggleFavorite(a)}
-                      disabled={favBusy === a.id}
-                      aria-label={a.is_favorite ? `取消收藏 ${a.title || '未命名照片'}` : `收藏 ${a.title || '未命名照片'}`}
-                      aria-pressed={a.is_favorite}
-                      className={cx(
-                        'absolute top-4 right-4 flex size-9 items-center justify-center rounded-full bg-white/85 shadow-soft backdrop-blur transition-all duration-200 hover:scale-105 hover:bg-white disabled:opacity-60',
-                        a.is_favorite ? 'text-[#b04a3c]' : 'text-[#5b646d]',
-                      )}
-                    >
-                      <Heart className={cx('size-[17px]', a.is_favorite && 'fill-[#b04a3c]')} aria-hidden="true" />
-                    </button>
+                    <div className="absolute top-3.5 right-3.5 flex items-center gap-1.5">
+                      {!isAudio ? (
+                        <button
+                          type="button"
+                          onClick={() => setEditorTarget({ asset: a, mode: 'photo' })}
+                          aria-label={`创作 ${a.title || '照片'}`}
+                          title="创作与导出"
+                          className="flex size-8 items-center justify-center rounded-full bg-white/88 text-ink shadow-soft backdrop-blur transition-all duration-200 hover:scale-105 hover:bg-white"
+                        >
+                          <Palette className="size-[15px]" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => void toggleFavorite(a)}
+                        disabled={favBusy === a.id}
+                        aria-label={a.is_favorite ? `取消收藏 ${a.title || '未命名照片'}` : `收藏 ${a.title || '未命名照片'}`}
+                        aria-pressed={a.is_favorite}
+                        className={cx(
+                          'flex size-8 items-center justify-center rounded-full bg-white/88 shadow-soft backdrop-blur transition-all duration-200 hover:scale-105 hover:bg-white disabled:opacity-60',
+                          a.is_favorite ? 'text-[#b04a3c]' : 'text-[#5b646d]',
+                        )}
+                      >
+                        <Heart className={cx('size-[15px]', a.is_favorite && 'fill-[#b04a3c]')} aria-hidden="true" />
+                      </button>
+                    </div>
                   ) : null}
 
                   {!selectMode && isTrashed ? (
@@ -1443,12 +1471,21 @@ export default function GalleryPage() {
         <MediaDetailModal
           assetId={detailId}
           onClose={closeAsset}
+          onEditPhoto={(a) => setEditorTarget({ asset: a, mode: 'photo' })}
           onChanged={() => {
             listQ.reload()
             albumsQ.reload()
           }}
         />
       ) : null}
+
+      <PhotoEditorModal
+        open={!!editorTarget}
+        asset={editorTarget?.asset || null}
+        mode={editorTarget?.mode || 'photo'}
+        onClose={closeEditor}
+        onSaved={() => listQ.reload()}
+      />
     </div>
   )
 }

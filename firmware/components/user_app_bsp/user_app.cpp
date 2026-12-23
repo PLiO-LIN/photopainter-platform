@@ -189,10 +189,12 @@ uint8_t User_Mode_init(void)
         }
     }
     if (cloud_mode) {
-        /* Cloud mode owns its own display/network/audio tasks.  SD is optional: the panel can
-         * still be paired and updated from HTTPS, only the offline cache needs the card. */
-        SDPort = new CustomSDPort("/sdcard");
-        (void)SDPort->SDPort_GetSdcardInitOK();
+        /* Cloud mode owns its own display/network/audio tasks and deliberately does not
+         * mount SD. On the gift device, after cloud cache writes, every later boot that
+         * had initialized SDMMC/FATFS panicked inside esp_wifi_start() with an invalid
+         * PC (0x382d3564). Skipping the mount made boot, sync, EPD refresh, and repeated
+         * syncs stable. Cloud mode therefore runs without the optional offline cache;
+         * native modes below still use SD normally. */
         Custom_ButtonInit();
         return 1;
     }

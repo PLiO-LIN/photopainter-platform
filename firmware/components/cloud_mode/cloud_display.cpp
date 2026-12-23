@@ -11,13 +11,13 @@
 #include "e6r1.h"
 #include "cloud_crypto.h"
 #include "cloud_http.h"
+#include "cloud_ui_screens.h"
 #include "display_bsp.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "qrcodegen.h"
 #include "sdcard_bsp.h"
 #include "time.h"
 
@@ -27,11 +27,7 @@ extern CustomSDPort *SDPort;
 
 namespace {
 const char *TAG = "cloud_display";
-constexpr int kWidth = 800;
-constexpr int kHeight = 480;
 constexpr size_t kFrameBytes = E6R1_FRAME_SIZE;
-constexpr int kLineHeight = 32;
-constexpr int kMaxBodyLines = 11;
 const char *kCacheDir = "/sdcard/photo_cloud/cache";
 const char *kIndexName = "/sdcard/photo_cloud/cache/index.txt";
 const char *kIndexTmp = "/sdcard/photo_cloud/cache/index.tmp";
@@ -56,136 +52,12 @@ struct DisplayLock {
     DisplayLock &operator=(const DisplayLock &) = delete;
 };
 
-inline void put_pixel(uint8_t *buf, int x, int y, uint8_t color) {
-    if (x < 0 || x >= kWidth || y < 0 || y >= kHeight) return;
-    size_t idx = (size_t)y * (kWidth / 2) + (size_t)(x / 2);
-    if (x & 1) {
-        buf[idx] = (uint8_t)((buf[idx] & 0xF0) | (color & 0x0F));
-    } else {
-        buf[idx] = (uint8_t)((color << 4) | (buf[idx] & 0x0F));
-    }
-}
-
-void clear_white(uint8_t *buf) { memset(buf, 0x11, E6R1_PAYLOAD_SIZE); }
-
-void draw_line(uint8_t *buf, int x, int y, const char *text, uint8_t color = ColorBlack) {
-    if (text == nullptr || *text == '\0' || y < 0 || y > kHeight - 24) return;
-    char ascii[160];
-    size_t n = 0;
-    for (const unsigned char *p = (const unsigned char *)text; *p && n + 1 < sizeof(ascii); ++p) {
-        unsigned char c = *p;
-        if (c == '\n' || c == '\r' || c == '\t') c = ' ';
-        ascii[n++] = (c >= 32 && c < 127) ? (char)c : '?';
-    }
-    ascii[n] = '\0';
-    /* Background 0xFFFF is the BSP's "foreground only" optimisation. */
-    ePaperDisplay.EPD_DrawStringEN((uint16_t)x, (uint16_t)y, ascii, &Font24, color, 0xFFFF);
-}
-
-/* Wrap text to max_chars, calling draw_line; returns next y. */
-int draw_wrapped(uint8_t *buf, int x, int y, const char *text, int max_chars, int max_y,
-                 uint8_t color = ColorBlack) {
-    if (text == nullptr) return y;
-    char line[160];
-    size_t pos = 0;
-    while (*text && y <= max_y) {
-        if (*text == '\n') {
-            line[pos] = '\0';
-            if (pos) draw_line(buf, x, y, line, color);
-            pos = 0;
-            ++text;
-            y += kLineHeight;
-            continue;
-        }
-        if (pos == 0 && *text == ' ') {
-            ++text;
-            continue;
-        }
-        line[pos++] = *text++;
-        if ((int)pos >= max_chars) {
-            line[pos] = '\0';
-            draw_line(buf, x, y, line, color);
-            pos = 0;
-            y += kLineHeight;
-        }
-    }
-    if (pos > 0 && y <= max_y) {
-        line[pos] = '\0';
-        draw_line(buf, x, y, line, color);
-        y += kLineHeight;
-    }
-    return y;
-}
-
-void draw_divider(uint8_t *buf, int y) {
-    for (int x = 36; x < kWidth - 36; ++x) put_pixel(buf, x, y, ColorBlack);
-}
-
 bool present_buffer_locked(uint8_t *buf, uint32_t *refresh_ms) {
     int64_t t0 = esp_timer_get_time();
     bool ok = ePaperDisplay.EPD_CloudDisplayRaw(buf, E6R1_PAYLOAD_SIZE, 60000);
     g_last_present_ok = ok;
     if (refresh_ms) *refresh_ms = (uint32_t)((esp_timer_get_time() - t0 + 500) / 1000);
     return ok;
-}
-
-const uint8_t kDigits[10][7] = {
-    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
-    {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}, {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E},
-    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
-    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
-    {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},
-};
-
-void draw_pair_code(uint8_t *buf, int x, int y, const char *code, int scale) {
-    int cx = x;
-    for (const char *p = code; *p; ++p) {
-        if (*p < '0' || *p > '9') {
-            cx += 5 * scale;
-            continue;
-        }
-        const uint8_t *rows = kDigits[*p - '0'];
-        for (int r = 0; r < 7; ++r) {
-            for (int c = 0; c < 5; ++c) {
-                if (rows[r] & (1u << (4 - c))) {
-                    for (int dy = 0; dy < scale; ++dy)
-                        for (int dx = 0; dx < scale; ++dx)
-                            put_pixel(buf, cx + c * scale + dx, y + r * scale + dy, ColorBlack);
-                }
-            }
-        }
-        cx += 6 * scale + 4;
-    }
-}
-
-bool draw_qr(uint8_t *buf, int x, int y, int max_px, const char *text) {
-    if (text == nullptr || !*text) return false;
-    uint8_t temp[qrcodegen_BUFFER_LEN_FOR_VERSION(15)];
-    uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(15)];
-    bool ok = qrcodegen_encodeText(text, temp, qr, qrcodegen_Ecc_LOW, 1, 15,
-                                   qrcodegen_Mask_AUTO, true);
-    if (!ok) return false;
-    int size = qrcodegen_getSize(qr);
-    int total = size + 8;
-    int scale = max_px / total;
-    if (scale < 2) return false;
-    if (scale > 7) scale = 7;
-    int drawn = total * scale;
-    int ox = x + (max_px - drawn) / 2;
-    int oy = y + (max_px - drawn) / 2;
-    for (int yy = -4; yy < size + 4; ++yy) {
-        for (int xx = -4; xx < size + 4; ++xx) {
-            bool black = false;
-            if (xx >= 0 && yy >= 0 && xx < size && yy < size) {
-                black = qrcodegen_getModule(qr, xx, yy);
-            }
-            for (int dy = 0; dy < scale; ++dy)
-                for (int dx = 0; dx < scale; ++dx)
-                    put_pixel(buf, ox + (xx + 4) * scale + dx, oy + (yy + 4) * scale + dy,
-                              black ? ColorBlack : ColorWhite);
-        }
-    }
-    return true;
 }
 
 bool sha_matches_stage(const char *expected_hex) {
@@ -406,17 +278,7 @@ bool cloud_display_test_pattern(void) {
     if (!lock.held) return false;
     uint8_t *buf = ePaperDisplay.EPD_GetIMGBuffer();
     if (buf == nullptr) return false;
-    clear_white(buf);
-    draw_line(buf, 40, 24, "Display test pattern");
-    draw_line(buf, 40, 58, "E6R1 800 x 480 - black white yellow red blue green");
-    const uint8_t colors[6] = {ColorBlack, ColorWhite, ColorYellow, ColorRed, ColorBlue, ColorGreen};
-    for (int band = 0; band < 6; ++band) {
-        int x0 = band * kWidth / 6;
-        int x1 = (band + 1) * kWidth / 6;
-        for (int y = 110; y < 430; ++y) {
-            for (int x = x0; x < x1; ++x) put_pixel(buf, x, y, colors[band]);
-        }
-    }
+    cloud_ui_canvas_test_pattern(buf);
     return present_buffer_locked(buf, nullptr);
 }
 
@@ -427,17 +289,7 @@ void cloud_display_message(const char *title, const char *const *lines, int line
     if (!lock.held) return;
     uint8_t *buf = ePaperDisplay.EPD_GetIMGBuffer();
     if (buf == nullptr) return;
-    clear_white(buf);
-    draw_line(buf, 40, 24, title);
-    draw_divider(buf, 68);
-    int y = 92;
-    for (int i = 0; i < line_count && i < kMaxBodyLines; ++i) {
-        y = draw_wrapped(buf, 40, y, lines[i], 42, 424);
-    }
-    if (footer != nullptr && *footer) {
-        draw_divider(buf, 432);
-        draw_wrapped(buf, 40, 440, footer, 42, 456);
-    }
+    cloud_ui_canvas_message(buf, title, lines, line_count, footer);
     present_buffer_locked(buf, nullptr);
 }
 
@@ -454,91 +306,57 @@ void cloud_display_pairing(const cloud_enrollment_t *enrollment, const char *dev
     if (!lock.held) return;
     uint8_t *buf = ePaperDisplay.EPD_GetIMGBuffer();
     if (buf == nullptr) return;
-    clear_white(buf);
-    draw_line(buf, 40, 24, "PhotoPainter Cloud");
-    draw_line(buf, 40, 54, "Pair this picture frame");
-    draw_divider(buf, 90);
-    bool qr_ok = draw_qr(buf, 40, 108, 328, enrollment->claim_url);
-    if (!qr_ok) {
-        draw_line(buf, 56, 130, "QR unavailable - use URL");
-        draw_line(buf, 56, 170, "on the right.");
-    }
-    draw_line(buf, 392, 110, "Scan QR or open URL:");
-    draw_line(buf, 392, 160, "PAIRING CODE");
-    draw_pair_code(buf, 394, 198, enrollment->pairing_code, 9);
-    int y = 286;
-    /* Show the full claim URL in readable chunks; QR carries it as well. */
-    const char *url = enrollment->claim_url;
-    char chunk[25];
-    while (*url && y <= 424) {
-        size_t n = strlen(url);
-        size_t take = n > 22 ? 22 : n;
-        memcpy(chunk, url, take);
-        chunk[take] = '\0';
-        draw_line(buf, 392, y, chunk);
-        url += take;
-        y += 26;
-    }
-    if (enrollment->expires_at[0]) {
-        draw_line(buf, 40, 450, "Code expires soon. Keep this screen on.");
-    }
+    cloud_ui_canvas_pairing(buf, enrollment->claim_url, enrollment->pairing_code,
+                            enrollment->expires_at[0] != '\0');
     present_buffer_locked(buf, nullptr);
 }
 
 void cloud_display_provisioning(const char *ssid, const char *password) {
-    char l0[96], l1[96];
-    snprintf(l0, sizeof(l0), "Wi-Fi network: %s", ssid ? ssid : "?");
-    snprintf(l1, sizeof(l1), "Password: %s", password ? password : "?");
-    const char *lines[7] = {
-        "Temporary local hotspot. Keep nearby.",
-        l0,
-        l1,
-        "1. Join it from your phone or computer.",
-        "2. Open http://192.168.4.1 in a browser.",
-        "3. Enter Wi-Fi, Cloud server URL and code.",
-        "4. Save; the device reboots and keeps its token.",
-    };
-    cloud_display_message("Wi-Fi Setup", lines, 7, "Hold KEY 3 s to cancel and reboot.");
+    if (!g_ready) return;
+    DisplayLock lock;
+    if (!lock.held) return;
+    uint8_t *buf = ePaperDisplay.EPD_GetIMGBuffer();
+    if (buf == nullptr) return;
+    bool qr_ok = cloud_ui_canvas_provisioning(buf, ssid, password);
+    ESP_LOGI(TAG, "provisioning screen drawn, wifi_qr=%d", (int)qr_ok);
+    present_buffer_locked(buf, nullptr);
 }
 
 void cloud_display_confirm_provisioning(void) {
-    const char *lines[7] = {
-        "Long-press KEY again (within 20 s) to confirm.",
-        "Short-press BOOT to cancel.",
-        "If confirmed, a temporary Wi-Fi hotspot with a",
-        "random password appears on this screen, along",
-        "with http://192.168.4.1 for entering new Wi-Fi",
-        "and Cloud server settings. Your device token is kept.",
-        "The hotspot stops after setup or timeout.",
-    };
-    cloud_display_message("Start Wi-Fi setup?", lines, 7, "Screen safety confirmation required.");
+    if (!g_ready) return;
+    DisplayLock lock;
+    if (!lock.held) return;
+    uint8_t *buf = ePaperDisplay.EPD_GetIMGBuffer();
+    if (buf == nullptr) return;
+    cloud_ui_canvas_confirm_provisioning(buf);
+    present_buffer_locked(buf, nullptr);
 }
 
 void cloud_display_battery(const cloud_power_t *power, const char *footer) {
     char l1[80], l2[80], l3[80], l4[80], l5[80];
     if (power == nullptr || !power->valid) {
-        snprintf(l1, sizeof(l1), "Power sensor unavailable.");
-        snprintf(l2, sizeof(l2), "No battery reading reported.");
+        snprintf(l1, sizeof(l1), "电量传感器暂不可用。");
+        snprintf(l2, sizeof(l2), "没有读取到电池信息。");
         snprintf(l3, sizeof(l3), "%s", power && power->error_code[0] ? power->error_code : "POWER_READ_FAILED");
-        const char *lines[4] = {l1, l2, l3, "Check power and try again later."};
-        cloud_display_message("Battery", lines, 4, footer ? footer : "BOOT double-click: battery");
+        const char *lines[4] = {l1, l2, l3, "请检查供电后再试。"};
+        cloud_display_message("电池", lines, 4, footer ? footer : "BOOT 双击查看电池");
         return;
     }
     if (power->battery_percent >= 0) {
-        snprintf(l1, sizeof(l1), "Charge: %d%%", power->battery_percent);
+        snprintf(l1, sizeof(l1), "电量：%d%%", power->battery_percent);
     } else {
-        snprintf(l1, sizeof(l1), "Charge: unavailable");
+        snprintf(l1, sizeof(l1), "电量：暂不可用");
     }
     if (power->battery_mv > 0) {
-        snprintf(l2, sizeof(l2), "Battery voltage: %d mV", power->battery_mv);
+        snprintf(l2, sizeof(l2), "电池电压：%d mV", power->battery_mv);
     } else {
-        snprintf(l2, sizeof(l2), "Battery voltage: unavailable");
+        snprintf(l2, sizeof(l2), "电池电压：暂不可用");
     }
-    snprintf(l3, sizeof(l3), "Power source: %s", power->usb_present ? "USB" : "Battery");
-    snprintf(l4, sizeof(l4), "Charging: %s", power->charging ? "yes" : "no");
-    snprintf(l5, sizeof(l5), "Battery present: %s", power->battery_present ? "yes" : "no");
+    snprintf(l3, sizeof(l3), "供电来源：%s", power->usb_present ? "USB" : "电池");
+    snprintf(l4, sizeof(l4), "正在充电：%s", power->charging ? "是" : "否");
+    snprintf(l5, sizeof(l5), "检测到电池：%s", power->battery_present ? "是" : "否");
     const char *lines[5] = {l1, l2, l3, l4, l5};
-    cloud_display_message("Battery", lines, 5, footer ? footer : "BOOT double-click: battery");
+    cloud_display_message("电池", lines, 5, footer ? footer : "BOOT 双击查看电池");
 }
 
 bool cloud_display_download_show(const cloud_frame_t *frame, uint32_t *refresh_ms,

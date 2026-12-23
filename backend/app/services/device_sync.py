@@ -619,7 +619,9 @@ def _make_plan(
 ) -> DisplayPlan | None:
     from ..routers.studio import persist_frame
     owner_uid = asset.owner_user_id if asset is not None else device.owner_user_id
-    tpl_id = template or (cfg.get("display") or {}).get("template") or ("note_card_v1" if asset is None else "museum_v1")
+    tpl_id = template or (cfg.get("display") or {}).get("template") or ("note_card_v1" if asset is None else "pure_canvas_v1")
+    if tpl_id == "none":
+        tpl_id = "pure_canvas_v1"
     if asset is None and (tpl_id not in TEMPLATE_MAP or not TEMPLATE_MAP[tpl_id].supports_no_photo):
         tpl_id = "note_card_v1"
     try:

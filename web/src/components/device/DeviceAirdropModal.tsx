@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Image as ImageIcon, Mic, Search, SendHorizontal, X } from 'lucide-react'
+import { Check, Image as ImageIcon, Search, SendHorizontal, X } from 'lucide-react'
 import { Button, ErrorState, Field, InlineNotice, Input, Modal, Select, Textarea } from '../ui'
 import { Thumb } from '../Thumb'
 import { useToast } from '../../context/ToastContext'
@@ -82,7 +82,7 @@ export function DeviceAirdropModal({
         message: message.trim() || undefined,
         priority: Number(priority) || 80,
       })
-      toast.success(res.delivered_hint ? '已通知在线相框' : '已排入相框的下一张队列', res.message || '屏幕刷新完成前不会标记为已显示。')
+      toast.success(res.delivered_hint ? '已通过实时通道通知相框' : '已排入相框的下一张队列', res.message || '屏幕刷新完成前不会标记为已显示。')
       onSent()
       onClose()
     } catch (err) {
@@ -96,17 +96,16 @@ export function DeviceAirdropModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={`投送给「${deviceName}」`}
-      description="投送会进入相框的下一张队列（next-only），不会改动轮播配置。屏幕真正刷新并回执之前，不会被视为已显示。"
+      title={`投送 · ${deviceName}`}
       size="lg"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
+          <Button variant="ghost" onClick={onClose} disabled={submitting}>
             取消
           </Button>
           <Button variant="primary" onClick={() => void submit()} loading={submitting} disabled={!canSubmit}>
             <SendHorizontal className="size-4" aria-hidden="true" />
-            {submitting ? '正在投送…' : '投送到相框'}
+            投送
           </Button>
         </>
       }
@@ -123,9 +122,8 @@ export function DeviceAirdropModal({
             <div>
               <p className="flex items-center gap-1.5 text-[14px] font-medium text-ink">
                 <ImageIcon className="size-4 text-icon" aria-hidden="true" />
-                选择一张照片 <span className="text-[12px] font-normal text-quiet">（可选）</span>
+                选择照片
               </p>
-              <p className="mt-0.5 text-[12px] text-quiet">只显示图库中可用的图片；已选的会高亮，再点一次取消。</p>
             </div>
             {photos.length > 4 ? (
               <div className="relative w-[170px]">
@@ -193,31 +191,19 @@ export function DeviceAirdropModal({
           ) : null}
         </div>
 
-        <Field label="随照片送出一句话" htmlFor="airdrop-message" hint={`最多 500 字，当前 ${message.length} / 500。留空则只发送照片或语音。`}>
+        <Field label="留言" htmlFor="airdrop-message">
           <Textarea
             id="airdrop-message"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             maxLength={500}
-            rows={3}
-            placeholder="例如：今天的晚霞很好看，想让你也看看。"
+            rows={2}
+            placeholder="写一句话…"
           />
         </Field>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="附带语音"
-            htmlFor="airdrop-voice"
-            hint={
-              selectedClip
-                ? `已选「${selectedClip.title}」${selectedClip.duration_ms ? ` · ${(selectedClip.duration_ms / 1000).toFixed(1)} 秒` : ''}`
-                : voiceQ.loading && !voiceQ.data
-                  ? '正在读取语音…'
-                  : clips.length === 0
-                    ? '还没有已就绪的语音。可以在照片详情里录制或上传语音。'
-                    : '可选：随下一张画面播放的语音。'
-            }
-          >
+          <Field label="附带语音" htmlFor="airdrop-voice">
             <Select id="airdrop-voice" value={voiceId} onChange={(e) => setVoiceId(e.target.value)} disabled={clips.length === 0}>
               <option value="">不附带语音</option>
               {clips.map((c) => (
@@ -228,18 +214,13 @@ export function DeviceAirdropModal({
               ))}
             </Select>
           </Field>
-          <Field label="优先级" htmlFor="airdrop-priority" hint="数值越高越先被相框取走；普通投送为 80。">
+          <Field label="优先级" htmlFor="airdrop-priority">
             <Select id="airdrop-priority" value={priority} onChange={(e) => setPriority(e.target.value)}>
-              <option value="40">稍后（40）</option>
-              <option value="80">普通（80）</option>
-              <option value="100">最优先（100）</option>
+              <option value="40">稍后</option>
+              <option value="80">普通</option>
+              <option value="100">最优先</option>
             </Select>
           </Field>
-        </div>
-
-        <div className="flex items-start gap-2 rounded-[18px] bg-canvas px-3.5 py-3 text-[12px] leading-5 text-quiet">
-          <Mic className="mt-0.5 size-3.5 shrink-0 text-icon" aria-hidden="true" />
-          <p>投送记录会出现在本页的「投送队列」里，可以在相框取走之前撤回。相框休眠时不会立即显示，会在下次唤醒/同步时处理。</p>
         </div>
       </div>
     </Modal>

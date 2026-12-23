@@ -1,5 +1,7 @@
 # PhotoPainter 云端相框平台 — 交付晨报
 
+> **2026-12-23 更新**：本文是 2026-12-22 的早期阶段基线，其中“无真实硬件测试/无提示音/无 SD 缓存风险”等结论已过时。当前固件 `2.6.1-cloud.1`（build `20261223.2`）、按键提示音、在线/最近同步语义修正、APK `1.1.1` 与仍未验证的项目，请以 [`docs/evidence/2026-12-23-release-handoff.md`](docs/evidence/2026-12-23-release-handoff.md) 和 [`firmware/CLOUD_MODE.md`](firmware/CLOUD_MODE.md) 为准。
+
 **快照时间**：2026-12-22 03:55（Asia/Shanghai）  
 **生产 release**：`20261222-034417`（03:55 快照）；最新上线 `20261222-115533`（12:00，见 `PROGRESS.md` 改版上线记录）
 **生产地址**：`https://<cred.host>:11400`（真实主机名/凭据不写入仓库）  

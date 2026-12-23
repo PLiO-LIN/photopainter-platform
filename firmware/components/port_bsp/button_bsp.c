@@ -1,8 +1,8 @@
 #include <stdio.h>
 #include <driver/gpio.h>
 #include <esp_log.h>
-#include <esp_timer.h>
 #include "button_bsp.h"
+#include <freertos/task.h>
 #include "multi_button.h"
 
 EventGroupHandle_t BootButtonGroups;
@@ -20,9 +20,15 @@ static Button GP4Button;
 #define GP4_Active 0     
 
 static Button PWRButton; 
-#define PWR_KEY_PIN 5    
+#define PWR_KEY_PIN 5     
 #define PWR_ID 3         
 #define PWR_Active 1     
+
+static void (*s_gp4_long_callback)(void) = NULL;
+
+void Custom_SetGP4LongCallback(void (*callback)(void)) {
+    s_gp4_long_callback = callback;
+}
 
 /*******************Callback event declaration***************/
 static void on_boot_single_click(Button *btn_handle) {
@@ -51,7 +57,8 @@ xEventGroupSetBits(GP4ButtonGroups, set_bit_button(3));
 }
 
 static void on_gp4_long_press_start(Button *btn_handle) {
-    xEventGroupSetBits(GP4ButtonGroups, set_bit_button(1));
+xEventGroupSetBits(GP4ButtonGroups, set_bit_button(1));
+    if (s_gp4_long_callback != NULL) s_gp4_long_callback();
 }
 
 static void on_gp4_press_up(Button *btn_handle) {
@@ -60,8 +67,32 @@ static void on_gp4_press_up(Button *btn_handle) {
 
 /*********************************************/
 
-static void clock_task_callback(void *arg) {
-    button_ticks();
+/*
+ * Scan buttons in a dedicated task instead of the shared esp_timer task.
+ * ESP-IDF's esp_timer task defaults to a small stack and also services
+ * Wi-Fi/TLS-related timers; the cloud firmware's button callback and the
+ * shared timer callbacks must not be able to overflow each other's stack.
+ */
+static void button_tick_task(void *arg) {
+    (void)arg;
+    /*
+     * multi_button expects one button_ticks() call every 5 ms. This project
+     * runs FreeRTOS at 100 Hz, so a single tick is 10 ms. Keep the scanner
+     * asleep between ticks (never spin with vTaskDelay(0)) and run two scans
+     * per 10 ms wakeup, which preserves the 5 ms logical cadence without
+     * moving GUI/Wi-Fi work back into the shared esp_timer task.
+     */
+    TickType_t delay_ticks = pdMS_TO_TICKS(5);
+    unsigned scans_per_wakeup = 1;
+    if (delay_ticks == 0) {
+        delay_ticks = 1;
+        scans_per_wakeup = (200u + (unsigned)configTICK_RATE_HZ - 1u) / (unsigned)configTICK_RATE_HZ;
+        if (scans_per_wakeup == 0) scans_per_wakeup = 1;
+    }
+    for (;;) {
+        for (unsigned i = 0; i < scans_per_wakeup; ++i) button_ticks();
+        vTaskDelay(delay_ticks);
+    }
 }
 
 static uint8_t read_button_GPIO(uint8_t Button_ID) {
@@ -111,13 +142,10 @@ void Custom_ButtonInit(void) {
     button_attach(&GP4Button, BTN_LONG_PRESS_START, on_gp4_long_press_start);
     button_attach(&GP4Button, BTN_PRESS_UP, on_gp4_press_up);
 
-    esp_timer_create_args_t clock_tick_timer_args = {};
-    clock_tick_timer_args.callback                = &clock_task_callback;
-    clock_tick_timer_args.name                    = "clock_task";
-    clock_tick_timer_args.arg                     = NULL;
-    esp_timer_handle_t clock_tick_timer           = NULL;
-    ESP_ERROR_CHECK(esp_timer_create(&clock_tick_timer_args, &clock_tick_timer));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(clock_tick_timer, 1000 * 5)); // 5ms
+    BaseType_t task_ok = xTaskCreate(button_tick_task, "button_tick", 4096, NULL, 6, NULL);
+    if (task_ok != pdPASS) {
+        ESP_LOGE("button", "failed to create button tick task");
+    }
     button_start(&BootButton);
     button_start(&PWRButton);
     button_start(&GP4Button);

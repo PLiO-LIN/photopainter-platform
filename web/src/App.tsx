@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { Shell } from './components/Shell'
 import { PageLoader } from './components/ui'
 import { useAuth } from './context/AuthContext'
@@ -19,7 +19,14 @@ import PairPage from './pages/PairPage'
 import PublicDevicePage from './pages/PublicDevicePage'
 import RegisterPage from './pages/RegisterPage'
 import SetupPage from './pages/SetupPage'
-import StudioPage from './pages/StudioPage'
+
+/** Backward-compatible redirect: photo creation now lives directly inside Gallery. */
+function StudioRedirect() {
+  const [params] = useSearchParams()
+  const asset = params.get('asset')
+  if (asset) return <Navigate to={`/gallery?edit=${encodeURIComponent(asset)}`} replace />
+  return <Navigate to="/gallery?create=note" replace />
+}
 
 /** Bounce unauthenticated visitors to the login page, preserving the intended destination. */
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -72,7 +79,7 @@ export default function App() {
           <Route path="/gallery" element={<GalleryPage />} />
           <Route path="/albums" element={<AlbumsPage />} />
           <Route path="/albums/:id" element={<AlbumDetailPage />} />
-          <Route path="/studio" element={<StudioPage />} />
+          <Route path="/studio" element={<StudioRedirect />} />
           <Route path="/devices" element={<DevicesPage />} />
           <Route path="/devices/:id" element={<DeviceDetailPage />} />
           <Route path="/pair" element={<PairPage />} />

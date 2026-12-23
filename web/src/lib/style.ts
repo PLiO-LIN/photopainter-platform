@@ -1,7 +1,7 @@
 import { cx } from './format'
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'link' | 'danger' | 'soft'
-export type ButtonSize = 'sm' | 'md' | 'lg' | 'icon'
+export type ButtonSize = 'sm' | 'md' | 'lg' | 'icon' | 'icon-sm'
 
 const base =
   'inline-flex items-center justify-center gap-2 rounded-full font-medium transition-[background-color,color,box-shadow,transform,opacity] duration-200 select-none disabled:opacity-45 disabled:pointer-events-none active:scale-[0.985] whitespace-nowrap'
@@ -20,6 +20,7 @@ const sizes: Record<ButtonSize, string> = {
   md: 'h-11 px-5 text-[14px]',
   lg: 'h-12 px-6 text-[15px]',
   icon: 'h-10 w-10 max-md:h-11 max-md:w-11 p-0',
+  'icon-sm': 'h-8 w-8 p-0',
 }
 
 export function buttonClass(opts: { variant?: ButtonVariant; size?: ButtonSize; className?: string } = {}): string {
@@ -28,13 +29,13 @@ export function buttonClass(opts: { variant?: ButtonVariant; size?: ButtonSize; 
 }
 
 export const inputClass =
-  'w-full h-11 rounded-full bg-chip px-4 text-[15px] text-ink placeholder:text-quiet transition-[background-color,box-shadow] duration-200 outline-none focus:bg-surface focus:shadow-[0_0_0_2px_rgba(157,210,255,0.9),0_8px_22px_-10px_rgba(23,42,58,0.18)] disabled:opacity-50'
+  'w-full h-11 rounded-[14px] squircle bg-chip px-3.5 text-[15px] text-ink placeholder:text-quiet transition-[background-color,box-shadow] duration-200 outline-none focus:bg-surface focus:shadow-[0_0_0_2px_rgba(157,210,255,0.9),0_8px_22px_-10px_rgba(23,42,58,0.18)] disabled:opacity-50'
 
 export const textareaClass =
-  'w-full rounded-[22px] bg-chip px-4 py-3 text-[15px] leading-6 text-ink placeholder:text-quiet transition-[background-color,box-shadow] duration-200 outline-none focus:bg-surface focus:shadow-[0_0_0_2px_rgba(157,210,255,0.9),0_8px_22px_-10px_rgba(23,42,58,0.18)] resize-none disabled:opacity-50'
+  'w-full rounded-[16px] squircle bg-chip px-3.5 py-3 text-[15px] leading-6 text-ink placeholder:text-quiet transition-[background-color,box-shadow] duration-200 outline-none focus:bg-surface focus:shadow-[0_0_0_2px_rgba(157,210,255,0.9),0_8px_22px_-10px_rgba(23,42,58,0.18)] resize-none disabled:opacity-50'
 
 export const selectClass =
-  'w-full h-11 appearance-none rounded-full bg-chip pl-4 pr-10 text-[15px] text-ink outline-none cursor-pointer transition-[background-color,box-shadow] duration-200 focus:bg-surface focus:shadow-[0_0_0_2px_rgba(157,210,255,0.9),0_8px_22px_-10px_rgba(23,42,58,0.18)] disabled:opacity-50'
+  'w-full h-11 appearance-none rounded-[14px] squircle bg-chip pl-3.5 pr-9 text-[15px] text-ink outline-none cursor-pointer transition-[background-color,box-shadow] duration-200 focus:bg-surface focus:shadow-[0_0_0_2px_rgba(157,210,255,0.9),0_8px_22px_-10px_rgba(23,42,58,0.18)] disabled:opacity-50'
 
-export const cardClass = 'rounded-card bg-surface shadow-soft'
-export const cardLargeClass = 'rounded-card-lg bg-surface shadow-soft'
+export const cardClass = 'rounded-card squircle bg-surface shadow-soft'
+export const cardLargeClass = 'rounded-card-lg squircle bg-surface shadow-soft'

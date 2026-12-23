@@ -8,8 +8,20 @@
 extern "C" {
 #endif
 
-/* Lazily initialise the ES8311 playback path and software decoders. */
+/* Create the shared codec mutex; the ES8311 path and decoders are brought up lazily. */
 bool cloud_audio_init(void);
+
+typedef bool (*cloud_audio_pcm_fill_t)(void *ctx, uint32_t frame_offset,
+                                       int16_t *stereo_out, uint32_t frame_count);
+/*
+ * Play caller-generated interleaved 16-bit stereo PCM, serialised with
+ * URL/replay audio through the same codec mutex. The fill callback supplies
+ * frame_count frames per chunk; returning false aborts playback. Used by
+ * cloud_sound for short UI cues. Returns true after every frame was written.
+ */
+bool cloud_audio_play_pcm(uint32_t sample_rate, uint32_t frame_count,
+                          cloud_audio_pcm_fill_t fill, void *ctx, int volume,
+                          char *error_code, size_t error_size);
 
 /*
  * Download an Ogg/Opus clip from an HTTPS signed URL (no Authorization sent),

@@ -32,6 +32,8 @@ extern EventGroupHandle_t PWRButtonGroups;
 #define rset_bit_data(x) ((uint32_t)0x01<<(x))
 
 void Custom_ButtonInit(void);
+/* Optional non-blocking notification when KEY (GP4) long-press is detected. */
+void Custom_SetGP4LongCallback(void (*callback)(void));
 
 #ifdef __cplusplus
 }

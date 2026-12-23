@@ -321,7 +321,9 @@ def render_composition(
     """Returns frame_bytes, preview_png, optional original_png, and metadata. Does not persist anything."""
     config = config or {}
     display = config.get("display") or {}
-    tpl_id = template or display.get("template") or "museum_v1"
+    tpl_id = template or display.get("template") or "pure_canvas_v1"
+    if tpl_id == "none":
+        tpl_id = "pure_canvas_v1"
     if tpl_id not in TEMPLATE_MAP:
         raise APIError(422, "UNKNOWN_TEMPLATE", f"Unknown template: {tpl_id}")
     tpl_def = TEMPLATE_MAP[tpl_id]

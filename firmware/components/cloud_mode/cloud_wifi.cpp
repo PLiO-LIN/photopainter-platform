@@ -8,6 +8,7 @@
 #include "button_bsp.h"
 #include "cloud_config.h"
 #include "cloud_display.h"
+#include "cloud_sound.h"
 #include "cloud_util.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
@@ -63,29 +64,41 @@ void event_handler(void *arg, esp_event_base_t base, int32_t id, void *data) {
 
 bool net_init_locked() {
     if (s_net_inited) return true;
+    ESP_LOGI(TAG, "net init: begin");
     esp_err_t rc = esp_netif_init();
+    ESP_LOGI(TAG, "net init: esp_netif_init rc=%d", (int)rc);
     if (rc != ESP_OK && rc != ESP_ERR_INVALID_STATE) return false;
     rc = esp_event_loop_create_default();
+    ESP_LOGI(TAG, "net init: create_default_loop rc=%d", (int)rc);
     if (rc != ESP_OK && rc != ESP_ERR_INVALID_STATE) return false;
     s_events = xEventGroupCreate();
     if (s_events == nullptr) return false;
     s_sta_netif = esp_netif_create_default_wifi_sta();
+    ESP_LOGI(TAG, "net init: default_wifi_sta=%p", (void *)s_sta_netif);
     if (s_sta_netif == nullptr) return false;
     esp_netif_set_hostname(s_sta_netif, "PhotoPainter-Cloud");
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     cfg.nvs_enable = 0; /* Credentials are explicitly loaded from NVS on each connect. */
     rc = esp_wifi_init(&cfg);
+    ESP_LOGI(TAG, "net init: esp_wifi_init rc=%d", (int)rc);
     if (rc != ESP_OK) return false;
     rc = esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, event_handler, nullptr, nullptr);
+    ESP_LOGI(TAG, "net init: register WIFI_EVENT rc=%d", (int)rc);
     if (rc != ESP_OK) return false;
     rc = esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, event_handler, nullptr, nullptr);
+    ESP_LOGI(TAG, "net init: register IP_EVENT rc=%d", (int)rc);
     if (rc != ESP_OK) return false;
-    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    rc = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    ESP_LOGI(TAG, "net init: set_storage rc=%d", (int)rc);
     rc = esp_wifi_set_mode(WIFI_MODE_STA);
+    ESP_LOGI(TAG, "net init: set_mode rc=%d", (int)rc);
     if (rc != ESP_OK) return false;
+    ESP_LOGI(TAG, "net init: before esp_wifi_start");
     rc = esp_wifi_start();
+    ESP_LOGI(TAG, "net init: after esp_wifi_start rc=%d", (int)rc);
     if (rc != ESP_OK) return false;
     s_net_inited = true;
+    ESP_LOGI(TAG, "net init: done");
     return true;
 }
 
@@ -168,9 +181,9 @@ bool form_field(const char *body, const char *key, char *out, size_t cap) {
 }
 
 std::string page_style() {
-    return "<!doctype html><html><head><meta charset=\"utf-8\">"
+    return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-           "<title>PhotoPainter Cloud Setup</title><style>"
+           "<title>PhotoPainter 云端配网</title><style>"
            "body{font-family:system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#1b2430}"
            "h1{font-size:1.5rem}label{display:block;margin:1rem 0 .3rem;font-weight:600}"
            "input{width:100%;box-sizing:border-box;padding:.65rem;font-size:1rem;border:1px solid #8a96a3;border-radius:6px}"
@@ -180,9 +193,9 @@ std::string page_style() {
 
 std::string render_form(const char *ssid, const char *base_url, const char *error) {
     std::string h = page_style();
-    h += "<h1>PhotoPainter Cloud setup</h1>";
-    h += "<p class=\"hint\">Enter the Wi-Fi network this frame should use, and the HTTPS root of your PhotoPainter Cloud server. "
-         "The device tries the connection first and saves only after it succeeds. Your existing device token is kept.</p>";
+    h += "<h1>PhotoPainter 云端配网</h1>";
+    h += "<p class=\"hint\">填写这台相框要连接的 Wi-Fi，以及 PhotoPainter Cloud 服务器的 HTTPS 地址。"
+         "设备会先测试连接，成功后才保存设置；原有设备令牌会保留。</p>";
     if (error && *error) {
         h += "<p class=\"err\">";
         h += html_escape(error);
@@ -191,14 +204,14 @@ std::string render_form(const char *ssid, const char *base_url, const char *erro
     h += "<form method=\"post\" action=\"/save\" autocomplete=\"off\">";
     h += "<input type=\"hidden\" name=\"csrf\" value=\"";
     h += html_escape(s_prov_nonce);
-    h += "\"><label for=\"ssid\">Wi-Fi network name (SSID)</label>";
+    h += "\"><label for=\"ssid\">Wi-Fi 名称（SSID）</label>";
     h += "<input id=\"ssid\" name=\"ssid\" maxlength=\"32\" required value=\"";
     h += html_escape(ssid ? ssid : "");
-    h += "\"><label for=\"password\">Wi-Fi password</label><input id=\"password\" name=\"password\" type=\"password\" maxlength=\"64\" autocomplete=\"new-password\">";
-    h += "<label for=\"base_url\">Cloud server URL (HTTPS)</label><input id=\"base_url\" name=\"base_url\" type=\"url\" maxlength=\"511\" placeholder=\"https://your-server:11400\" value=\"";
+    h += "\"><label for=\"password\">Wi-Fi 密码</label><input id=\"password\" name=\"password\" type=\"password\" maxlength=\"64\" autocomplete=\"new-password\">";
+    h += "<label for=\"base_url\">云端服务器地址（HTTPS）</label><input id=\"base_url\" name=\"base_url\" type=\"url\" maxlength=\"511\" placeholder=\"https://your-server:11400\" value=\"";
     h += html_escape(base_url ? base_url : "");
-    h += "\"><p class=\"hint\">Leave the server URL unchanged unless the server address changed. HTTP is rejected.</p>";
-    h += "<button type=\"submit\">Connect and save</button></form></body></html>";
+    h += "\"><p class=\"hint\">服务器地址未变时请勿修改；不支持 HTTP。</p>";
+    h += "<button type=\"submit\">连接并保存</button></form></body></html>";
     return h;
 }
 
@@ -208,6 +221,14 @@ void send_html(httpd_req_t *req, const char *status, const std::string &html) {
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     httpd_resp_send(req, html.c_str(), html.size());
+}
+
+/* Any rejected/failed form submission also gives audible feedback at the frame. */
+esp_err_t send_save_error(httpd_req_t *req, const char *status, const char *ssid,
+                          const char *base, const char *error) {
+    cloud_sound_play(CLOUD_SOUND_FAILED);
+    send_html(req, status, render_form(ssid, base, error));
+    return ESP_OK;
 }
 
 esp_err_t root_handler(httpd_req_t *req) {
@@ -220,8 +241,7 @@ esp_err_t root_handler(httpd_req_t *req) {
 
 esp_err_t save_handler(httpd_req_t *req) {
     if (req->content_len <= 0 || req->content_len > 2048) {
-        send_html(req, "413 Payload Too Large", render_form("", "", "Form is too large."));
-        return ESP_OK;
+        return send_save_error(req, "413 Payload Too Large", "", "", "表单内容过大。");
     }
     char body[2049] = {0};
     size_t got = 0;
@@ -236,18 +256,15 @@ esp_err_t save_handler(httpd_req_t *req) {
     char base_in[CLOUD_URL_STORE_MAX] = {0}, base_norm[CLOUD_URL_STORE_MAX] = {0};
     if (!form_field(body, "csrf", csrf, sizeof(csrf)) || !form_field(body, "ssid", ssid, sizeof(ssid)) ||
         !form_field(body, "password", pass, sizeof(pass)) || !form_field(body, "base_url", base_in, sizeof(base_in))) {
-        send_html(req, "400 Bad Request", render_form("", "", "Malformed form data."));
-        return ESP_OK;
+        return send_save_error(req, "400 Bad Request", "", "", "表单数据格式不正确。");
     }
     if (strlen(csrf) != strlen(s_prov_nonce) || strcmp(csrf, s_prov_nonce) != 0) {
-        send_html(req, "403 Forbidden", render_form("", "", "Setup session expired. Reload the page."));
-        return ESP_OK;
+        return send_save_error(req, "403 Forbidden", "", "", "配网会话已过期，请重新加载页面。");
     }
     size_t slen = strlen(ssid), plen = strlen(pass);
     if (slen < 1 || slen > 32 || (plen > 0 && plen < 8) || plen > 64) {
-        send_html(req, "400 Bad Request",
-                  render_form(ssid, base_in, "SSID must be 1-32 characters; password must be empty (open network) or at least 8 characters."));
-        return ESP_OK;
+        return send_save_error(req, "400 Bad Request", ssid, base_in,
+                               "SSID 长度需要为 1 到 32 个字符；密码可为空（开放网络）或至少 8 个字符。");
     }
     char existing_base[CLOUD_URL_STORE_MAX] = {0};
     if (!cloud_base_url_load(existing_base, sizeof(existing_base))) existing_base[0] = '\0';
@@ -256,45 +273,43 @@ esp_err_t save_handler(httpd_req_t *req) {
     if (base_in[0] != '\0') {
         if (!cloud_normalize_base_url(base_in, base_norm, sizeof(base_norm)) ||
             !cloud_https_url_valid(base_norm, false)) {
-            send_html(req, "400 Bad Request", render_form(ssid, base_in, "Cloud server URL must be a valid https:// base URL."));
-            return ESP_OK;
+            return send_save_error(req, "400 Bad Request", ssid, base_in,
+                                   "云端服务器地址需要是有效的 https:// 根地址。");
         }
         base_use = base_norm;
         save_base = strcmp(base_norm, existing_base) != 0;
     }
     if (base_use[0] == '\0') {
-        send_html(req, "400 Bad Request", render_form(ssid, base_in, "Cloud server URL is required the first time."));
-        return ESP_OK;
+        return send_save_error(req, "400 Bad Request", ssid, base_in,
+                               "首次配网需要填写云端服务器地址。");
     }
     if (!s_net_inited) {
-        send_html(req, "500 Internal Server Error", render_form(ssid, base_use, "Network is not ready."));
-        return ESP_OK;
+        return send_save_error(req, "500 Internal Server Error", ssid, base_use, "网络尚未就绪。");
     }
     esp_wifi_disconnect();
     vTaskDelay(pdMS_TO_TICKS(300));
     if (!sta_apply_and_connect(ssid, pass)) {
-        send_html(req, "400 Bad Request", render_form(ssid, base_use, "Could not start a connection. Check the form and try again."));
-        return ESP_OK;
+        return send_save_error(req, "400 Bad Request", ssid, base_use,
+                               "无法发起连接，请检查填写内容后重试。");
     }
     EventBits_t bits = xEventGroupWaitBits(s_events, kGotIp | kFailed, pdFALSE, pdFALSE,
                                            pdMS_TO_TICKS(30000));
     if ((bits & kGotIp) == 0) {
         esp_wifi_disconnect();
-        send_html(req, "400 Bad Request",
-                  render_form(ssid, base_use, "Could not connect to that Wi-Fi network. Check the SSID/password and signal, then try again."));
-        return ESP_OK;
+        return send_save_error(req, "400 Bad Request", ssid, base_use,
+                               "无法连接到该 Wi-Fi，请检查名称、密码和信号后重试。");
     }
     bool saved_wifi = cloud_wifi_save(ssid, pass);
     bool saved_base = !save_base || cloud_base_url_save(base_use);
     if (!saved_wifi || !saved_base) {
-        send_html(req, "500 Internal Server Error", render_form(ssid, base_use, "Connected, but saving settings failed. Try again."));
-        return ESP_OK;
+        return send_save_error(req, "500 Internal Server Error", ssid, base_use,
+                               "已连接，但保存设置失败，请重试。");
     }
     s_prov_ok = true;
     s_prov_done = true;
     std::string ok = page_style();
-    ok += "<h1>Saved</h1><p>Wi-Fi connected and settings saved. The photo frame is restarting now. "
-          "You can leave this page and reconnect your phone to your normal network.</p></body></html>";
+    ok += "<h1>设置已保存</h1><p>已连接 Wi-Fi 并保存设置。相框正在重启，"
+          "现在可以离开本页，并把手机切回常用网络。</p></body></html>";
     send_html(req, "200 OK", ok);
     return ESP_OK;
 }
@@ -436,6 +451,7 @@ cloud_prov_result_t cloud_provisioning_portal(int timeout_ms) {
     save.method = HTTP_POST;
     save.handler = save_handler;
     httpd_register_uri_handler(s_server, &save);
+    cloud_sound_play(CLOUD_SOUND_PROVISIONING_READY);
 
     TickType_t start = xTaskGetTickCount();
     TickType_t limit = pdMS_TO_TICKS(timeout_ms > 0 ? timeout_ms : (int)kProvisionTimeoutMs);

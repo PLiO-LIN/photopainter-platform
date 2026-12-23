@@ -184,7 +184,9 @@ def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(ge
             cfg_params = disp.get("template_params") or {}
             if payload.template_params is None:
                 params.update(cfg_params)
-    template = template or ("note_card_v1" if asset is None else "museum_v1")
+    template = template or ("note_card_v1" if asset is None else "pure_canvas_v1")
+    if template == "none":
+        template = "pure_canvas_v1"
     extra_assets: list[MediaAsset] = []
     for eid in payload.extra_asset_ids[:3]:
         if asset is not None and eid == asset.id:
@@ -296,7 +298,7 @@ def get_frame(frame_id: str, actor: Actor = Depends(get_current_actor), db: Sess
 
 
 @router.get("/frames/{frame_id}/preview.png")
-def frame_preview(frame_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+def frame_preview(frame_id: str, download: bool = Query(False), actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     import numpy as np
     frame = _owned_frame(db, actor, frame_id)
     obj = db.get(StorageObject, frame.object_id)
@@ -312,7 +314,10 @@ def frame_preview(frame_id: str, actor: Actor = Depends(get_current_actor), db: 
         codes = np.rot90(codes, k=1)
     pal_id = (frame.edit or {}).get("palette_id") or "e6_default"
     png = preview_png_from_codes(codes, palette_id=pal_id)
-    return Response(content=png, media_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+    headers = {"Cache-Control": "private, max-age=600"}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="photopainter-{frame.id[:8]}.png"'
+    return Response(content=png, media_type="image/png", headers=headers)
 
 
 @router.delete("/frames/{frame_id}")

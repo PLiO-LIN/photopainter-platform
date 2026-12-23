@@ -29,7 +29,7 @@ READ_TOOLS = {"pp.get_device_status", "pp.get_current_photo", "pp.list_albums"}
 WRITE_ROLES = {"sender", "manager", "owner"}
 
 TOOL_SPECS: list[dict] = [
-    {"name": "pp.get_device_status", "description": "读取本设备的在线状态、电量、充电、温度湿度、当前照片标题、固件版本与最近同步时间（只读）。", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "pp.get_device_status", "description": "读取本设备的实时通道状态（online）、最近是否同步（recently_synced）、电量、充电、温度湿度、当前照片标题、固件版本与最近同步时间（只读）。仅最近同步过但未连接实时通道时 online=false。", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "pp.get_current_photo", "description": "读取当前显示照片的标题、故事、拍摄时间与地点（只读）。", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "pp.list_albums", "description": "列出本设备可用的相册及照片数量（只读）。", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "pp.show_next", "description": "让相框下一张显示下一张照片；只入队，不代表屏幕已刷新。", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
@@ -40,7 +40,7 @@ TOOL_SPECS: list[dict] = [
     {"name": "pp.unlock", "description": "解除当前锁定，恢复相册轮播。", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "pp.set_volume", "description": "设置相框扬声器音量（0-100）；在设备下次同步并应用配置后生效。", "inputSchema": {"type": "object", "properties": {"volume": {"type": "integer", "minimum": 0, "maximum": 100}}, "required": ["volume"], "additionalProperties": False}},
     {"name": "pp.set_dnd", "description": "设置勿扰模式开关与起止时间 HH:MM；按设备本地时区生效。", "inputSchema": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "start": {"type": "string"}, "end": {"type": "string"}}, "required": ["enabled"], "additionalProperties": False}},
-    {"name": "pp.create_reminder", "description": "创建一次性提醒。可给 when_local（ISO 本地时间）或 relative_minutes（1-10080）；在线尽快送达，睡眠时等下次唤醒/轮询，不承诺秒级准点。", "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 200}, "when_local": {"type": "string"}, "relative_minutes": {"type": "integer", "minimum": 1, "maximum": 10080}}, "required": ["text"], "additionalProperties": False}},
+    {"name": "pp.create_reminder", "description": "创建一次性提醒。可给 when_local（ISO 本地时间）或 relative_minutes（1-10080）；连接实时通道时尽快送达，睡眠时等下次唤醒/轮询，不承诺秒级准点。", "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 200}, "when_local": {"type": "string"}, "relative_minutes": {"type": "integer", "minimum": 1, "maximum": 10080}}, "required": ["text"], "additionalProperties": False}},
     {"name": "pp.speak", "description": "把一句话合成为语音并在相框上尽快播放；需管理员配置 TTS，否则明确返回未配置。", "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 200}}, "required": ["text"], "additionalProperties": False}},
     {"name": "pp.generate_card", "description": "提交 AI 卡片/图片生成任务；需管理员配置生图 Provider。返回 job_id，生成中不代表已完成。", "inputSchema": {"type": "object", "properties": {"prompt": {"type": "string", "maxLength": 500}, "style": {"type": "string", "maxLength": 80}}, "required": ["prompt"], "additionalProperties": False}},
 ]
@@ -74,8 +74,9 @@ def _redact_arguments(args: dict) -> dict:
 
 def _state_payload(device: Device, state: DeviceState) -> dict:
     now = utcnow()
+    recently_synced = bool(state.last_seen_at and (now - state.last_seen_at).total_seconds() <= 90)
     return {
-        "device": {"id": device.id, "name": device.name, "model": device.model, "status": device.status, "online": bool(state.last_seen_at and (now - state.last_seen_at).total_seconds() <= 90)},
+        "device": {"id": device.id, "name": device.name, "model": device.model, "status": device.status, "online": hub.online(device.id), "recently_synced": recently_synced},
         "battery_percent": state.battery_percent, "battery_mv": state.battery_mv, "charging": state.charging,
         "power_source": state.power_source, "wifi_rssi": state.wifi_rssi, "temperature_c": state.temperature_c,
         "humidity_rh": state.humidity_rh, "firmware_version": state.firmware_version or device.firmware_version,
@@ -119,7 +120,7 @@ def _queue_takeover(db: Session, device: Device, user: User, kind: str, *, asset
 
 
 def _write_result(device: Device, **kw) -> dict:
-    out = {"accepted": True, "status": "queued", "delivered_hint": hub.online(device.id), "note": "已入队；设备在线时会收到同步提示，实际生效以设备下一次同步/回执为准，不代表屏幕已刷新。"}
+    out = {"accepted": True, "status": "queued", "delivered_hint": hub.online(device.id), "note": "已入队；仅当设备连接实时通道时会收到同步提示，否则等待下一次轮询/唤醒。实际生效以设备回执为准，不代表屏幕已刷新。"}
     out.update(kw)
     return out
 
@@ -276,7 +277,7 @@ def _dispatch(db: Session, device: Device, role: str, user: User, name: str, arg
         ann = ScheduledAnnouncement(device_id=device.id, created_by_user_id=user.id, kind="reminder", title=text[:60], text=text, run_at=run_at, enabled=True, status="pending")
         db.add(ann); db.flush()
         audit(db, action="mcp.reminder.create", resource_type="scheduled_announcement", resource_id=ann.id, user_id=user.id, details={"device_id": device.id, "run_at": device_sync.iso(run_at)})
-        return _write_result(device, reminder_id=ann.id, run_at=device_sync.iso(run_at), timezone=tzname, note="提醒已创建；在线（USB/WSS）时到点后的本次同步尽快送达，睡眠时等下次唤醒/轮询。此提醒为文字通知，未生成语音；不承诺秒级准点或离线响铃。")
+        return _write_result(device, reminder_id=ann.id, run_at=device_sync.iso(run_at), timezone=tzname, note="提醒已创建；连接实时通道时到点后会尽快送达，否则等下次同步/唤醒/轮询。此提醒为文字通知，未生成语音；不承诺秒级准点或离线响铃。")
     if name == "pp.speak":
         text = str(args.get("text") or "").strip()[:200]
         if not text:

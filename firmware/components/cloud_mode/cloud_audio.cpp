@@ -13,6 +13,9 @@
 #include "esp_audio_simple_dec_default.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "i2c_bsp.h"
 
 extern I2cMasterBus I2cBus;
@@ -25,6 +28,7 @@ uint8_t *g_clip = nullptr;
 size_t g_clip_len = 0;
 uint32_t g_clip_capacity = 0;
 CodecPort *g_codec = nullptr;
+SemaphoreHandle_t g_codec_mutex = nullptr;
 bool g_decoders_registered = false;
 
 void set_err(char *err, size_t cap, const char *token) {
@@ -59,7 +63,8 @@ bool sha_matches(const uint8_t *data, size_t len, const char *hex_expected) {
     return diff == 0;
 }
 
-bool ensure_codec() {
+/* Caller must hold g_codec_mutex. */
+bool ensure_codec_locked() {
     if (g_codec != nullptr) return true;
     g_codec = new CodecPort(I2cBus);
     return g_codec != nullptr;
@@ -83,7 +88,7 @@ bool decode_and_play(const uint8_t *ogg, size_t len, int volume, char *error_cod
         set_err(error_code, error_size, "AUDIO_NOT_OGG");
         return false;
     }
-    if (!ensure_codec() || !ensure_decoders()) {
+    if (!cloud_audio_init() || !ensure_decoders()) {
         set_err(error_code, error_size, "AUDIO_DECODER_INIT");
         return false;
     }
@@ -111,6 +116,7 @@ bool decode_and_play(const uint8_t *ogg, size_t len, int volume, char *error_cod
     size_t stereo_cap = 0;
     bool ok = false;
     bool opened = false;
+    bool locked = false;
     bool got_pcm = false;
     uint32_t sample_rate = 0;
     uint8_t channels = 0;
@@ -119,6 +125,15 @@ bool decode_and_play(const uint8_t *ogg, size_t len, int volume, char *error_cod
 
     if (in_buf == nullptr || out_buf == nullptr) {
         set_err(error_code, error_size, "AUDIO_OOM");
+        goto done;
+    }
+    if (xSemaphoreTake(g_codec_mutex, portMAX_DELAY) != pdTRUE) {
+        set_err(error_code, error_size, "AUDIO_CODEC_LOCK");
+        goto done;
+    }
+    locked = true;
+    if (!ensure_codec_locked()) {
+        set_err(error_code, error_size, "AUDIO_CODEC_INIT");
         goto done;
     }
     while (off < len && ret == ESP_AUDIO_ERR_OK) {
@@ -222,12 +237,16 @@ done:
     if (in_buf) heap_caps_free(in_buf);
     if (out_buf) heap_caps_free(out_buf);
     if (stereo_buf) heap_caps_free(stereo_buf);
+    if (locked) xSemaphoreGive(g_codec_mutex);
     return ok;
 }
 
 } // namespace
 
-bool cloud_audio_init(void) { return ensure_codec(); }
+bool cloud_audio_init(void) {
+    if (g_codec_mutex == nullptr) g_codec_mutex = xSemaphoreCreateMutex();
+    return g_codec_mutex != nullptr;
+}
 
 bool cloud_audio_has_last(void) { return g_clip != nullptr && g_clip_len > 0; }
 
@@ -281,4 +300,60 @@ bool cloud_audio_replay_last(int volume, char *error_code, size_t error_size) {
         return false;
     }
     return decode_and_play(g_clip, g_clip_len, volume, error_code, error_size);
+}
+
+bool cloud_audio_play_pcm(uint32_t sample_rate, uint32_t frame_count,
+                          cloud_audio_pcm_fill_t fill, void *ctx, int volume,
+                          char *error_code, size_t error_size) {
+    if (error_code && error_size) error_code[0] = '\0';
+    if (fill == nullptr || frame_count == 0 || sample_rate < 8000 || sample_rate > 48000) {
+        set_err(error_code, error_size, "PCM_ARGUMENT");
+        return false;
+    }
+    if (!cloud_audio_init()) {
+        set_err(error_code, error_size, "PCM_LOCK");
+        return false;
+    }
+    if (xSemaphoreTake(g_codec_mutex, portMAX_DELAY) != pdTRUE) {
+        set_err(error_code, error_size, "PCM_LOCK");
+        return false;
+    }
+    if (volume < 0) volume = 0;
+    if (volume > 100) volume = 100;
+
+    constexpr uint32_t kChannels = 2;
+    constexpr uint32_t kChunkFrames = 128;
+    int16_t frame_buf[kChunkFrames * kChannels];
+    bool ok = false;
+    bool opened = false;
+    if (!ensure_codec_locked()) {
+        set_err(error_code, error_size, "PCM_CODEC_INIT");
+        goto done;
+    }
+    if (!g_codec->Codec_PlayOpen(sample_rate, kChannels, 16, (uint8_t)volume)) {
+        set_err(error_code, error_size, "PCM_CODEC_OPEN");
+        goto done;
+    }
+    opened = true;
+    for (uint32_t off = 0; off < frame_count;) {
+        uint32_t n = frame_count - off;
+        if (n > kChunkFrames) n = kChunkFrames;
+        if (!fill(ctx, off, frame_buf, n)) {
+            set_err(error_code, error_size, "PCM_FILL");
+            goto done;
+        }
+        g_codec->Codec_PlayBackWrite(frame_buf, n * kChannels * sizeof(int16_t));
+        off += n;
+    }
+    ok = true;
+
+done:
+    if (opened) {
+        /* I2S DMA may still hold the release tail after the last write. Keep
+         * the amplifier open briefly so the short cue is not cut off. */
+        vTaskDelay(pdMS_TO_TICKS(120));
+        g_codec->Codec_ClosePlay();
+    }
+    xSemaphoreGive(g_codec_mutex);
+    return ok;
 }
