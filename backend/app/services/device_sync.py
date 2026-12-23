@@ -671,6 +671,7 @@ def _make_plan(
     content_item: dict | None = None,
     on_this_day_years: int | None = None,
     template_params: dict | None = None,
+    play_audio: bool = True,
 ) -> DisplayPlan | None:
     from ..routers.studio import persist_frame
     owner_uid = asset.owner_user_id if asset is not None else device.owner_user_id
@@ -709,17 +710,89 @@ def _make_plan(
         takeover.plan_id = plan.id; takeover.status = "delivering"; takeover.updated_at = now
     # Auto-play a bound voice clip once when this photo is planned, subject to user config and DND.
     audio_cfg = cfg.get("audio") or {}
-    if asset is not None and audio_cfg.get("speaker_enabled", True) and audio_cfg.get("auto_play_photo_voice", True) and not in_dnd(now.astimezone(ZoneInfo((cfg.get("refresh") or {}).get("timezone") or "Asia/Shanghai")), cfg.get("dnd") or {}):
+    if play_audio and asset is not None and audio_cfg.get("speaker_enabled", True) and audio_cfg.get("auto_play_photo_voice", True) and not in_dnd(now.astimezone(ZoneInfo((cfg.get("refresh") or {}).get("timezone") or "Asia/Shanghai")), cfg.get("dnd") or {}):
         clip = db.scalar(select(VoiceClip).where(VoiceClip.asset_id == asset.id, VoiceClip.status == "ready", VoiceClip.deleted_at.is_(None)).order_by(VoiceClip.created_at.desc()))
         if clip is not None:
             existing = db.scalar(select(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.voice_clip_id == clip.id, AudioDelivery.status.in_(("queued", "delivered"))))
             if existing is None:
                 db.add(AudioDelivery(device_id=device.id, voice_clip_id=clip.id, asset_id=asset.id, play_when="after_display", status="queued"))
-    if takeover is not None and takeover.voice_clip_id:
+    if play_audio and takeover is not None and takeover.voice_clip_id:
         clip = db.get(VoiceClip, takeover.voice_clip_id)
         if clip is not None and clip.status == "ready":
             db.add(AudioDelivery(device_id=device.id, voice_clip_id=clip.id, asset_id=(asset.id if asset else None), takeover_id=takeover.id, play_when="after_display", status="queued"))
     return plan
+
+
+def enqueue_display_refresh(
+    db: Session,
+    device: Device,
+    previous_settings: dict,
+    new_settings: dict,
+    *,
+    now: datetime | None = None,
+) -> dict:
+    """Re-render the *current* picture when its display recipe was changed.
+
+    Saving palette/contrast/fit/template is a request about the picture the user
+    is looking at now, not merely about the next scheduled photo. Without this,
+    a device keeps its already-applied frame until the next refresh window.
+    We only create a new plan from the same asset: no next-photo draw, no
+    playback history advance, and no replay of an attached voice clip.
+    """
+    if (previous_settings.get("display") or {}) == (new_settings.get("display") or {}):
+        return {"queued": False, "reason": "display_unchanged"}
+    state = db.scalar(select(DeviceState).where(DeviceState.device_id == device.id).with_for_update())
+    if state is None or not state.current_plan_id:
+        return {"queued": False, "reason": "no_current_frame"}
+    old_plan = db.get(DisplayPlan, state.current_plan_id)
+    if old_plan is None or old_plan.device_id != device.id or old_plan.status not in ("planned", "delivered", "applied"):
+        return {"queued": False, "reason": "no_current_frame"}
+    pending = old_plan.status in ("planned", "delivered")
+    asset_id = old_plan.asset_id if pending else (state.current_asset_id or old_plan.asset_id)
+    asset = db.get(MediaAsset, asset_id) if asset_id else None
+    if asset is not None and (asset.status != "active" or asset.deleted_at is not None):
+        asset = None
+    if asset is None and asset_id is not None:
+        return {"queued": False, "reason": "asset_unavailable"}
+
+    old_frame = db.get(Frame, old_plan.frame_id) if old_plan.frame_id else None
+    old_template = (old_frame.template if old_frame is not None else old_plan.template) or ""
+    new_template = (new_settings.get("display") or {}).get("template") or "pure_canvas_v1"
+    effective_template = old_template if old_template and old_template != "none" else new_template
+    # Grid is a multi-photo collage whose companions are chosen only during a
+    # normal refresh. Do not replace it with a degraded single-photo copy.
+    if effective_template == "grid_4_v1" or new_template == "grid_4_v1":
+        return {"queued": False, "reason": "multi_photo_waits_for_refresh"}
+
+    takeover = None
+    if pending and old_plan.takeover_id:
+        takeover = db.get(TakeoverEvent, old_plan.takeover_id)
+        if takeover is not None and takeover.status not in ("queued", "delivering"):
+            takeover = None
+    if takeover is not None:
+        # A takeover may carry its own template (e.g. airdrop note). Preserve
+        # that layout while applying the user's new display recipe.
+        effective_template = (old_frame.template if old_frame is not None else takeover.template) or effective_template
+
+    plan = _make_plan(
+        db, device, state, asset, new_settings, now or utcnow(),
+        "display_refresh", "config_refresh",
+        takeover=takeover,
+        template=effective_template,
+        play_audio=False,
+    )
+    if plan is None:
+        return {"queued": False, "reason": "render_failed"}
+    if pending:
+        old_plan.status = "superseded"
+    return {
+        "queued": True,
+        "plan_id": plan.id,
+        "frame_id": plan.frame_id,
+        "asset_id": plan.asset_id,
+        "reason": "display_refresh",
+        "replaced_pending": pending,
+    }
 
 
 def _due_announcements(db: Session, device: Device, cfg: dict, now: datetime) -> list[ScheduledAnnouncement]:

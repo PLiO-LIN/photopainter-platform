@@ -55,6 +55,20 @@ const DITHER_LABEL: Record<string, string> = {
   blue_noise: '蓝噪有序',
 }
 
+// Keep these labels and hints in sync with PhotoEditorModal.tsx.
+const FIT_OPTIONS = [
+  { value: 'cover', label: '铺满 · 居中裁切', hint: '居中裁切铺满画框，保留现有构图。' },
+  { value: 'contain', label: '完整保留 · 留边', hint: '完整保留画面，用选定衬边补齐空余。' },
+  { value: 'smart', label: '智能适配', hint: '比例接近时铺满；差异较大时不裁切，并自动选择衬边。' },
+  { value: 'blur', label: '柔焦延展', hint: '完整保留前景，用同图柔焦铺底，营造电影感。' },
+] as const
+
+const MATTE_OPTIONS = [
+  { value: 'paper', label: '纸白边 · 暖纸留白', hint: '暖纸白衬边，清爽而克制。' },
+  { value: 'ink', label: '墨黑边 · 高对比', hint: '墨黑衬边，像装裱在黑卡纸上。' },
+  { value: 'auto', label: '自动衬边 · 随明暗选择', hint: '浅色画面配墨黑，深色或浓郁画面配纸白。' },
+] as const
+
 const ORDER_LABEL: Record<string, string> = {
   weighted: '加权随机 · 相册权重决定出现频率',
   shuffle: '随机播放 · 每张机会均等',
@@ -218,6 +232,21 @@ export function DeviceDisplayModal({
 
   const widgets = draft.display.widgets || {}
   const texts = ((draft.display.template_params?.texts as Record<string, string> | undefined) || {})
+  const templateParams = draft.display.template_params || {}
+  const fitProp = currentTpl?.params_schema?.properties?.fit_mode
+  const matteProp = currentTpl?.params_schema?.properties?.matte_color
+  const fitOptions = fitProp
+    ? FIT_OPTIONS.filter((o) => !fitProp.enum?.length || fitProp.enum.includes(o.value))
+    : []
+  const matteOptions = matteProp
+    ? MATTE_OPTIONS.filter((o) => !matteProp.enum?.length || matteProp.enum.includes(o.value))
+    : []
+  const rawFitMode = String(templateParams.fit_mode ?? fitProp?.default ?? 'cover')
+  const fitMode = fitOptions.some((o) => o.value === rawFitMode) ? rawFitMode : (fitOptions[0]?.value ?? 'cover')
+  const rawMatteColor = String(templateParams.matte_color ?? matteProp?.default ?? 'paper')
+  const matteColor = matteOptions.some((o) => o.value === rawMatteColor) ? rawMatteColor : (matteOptions[0]?.value ?? 'paper')
+  const fitHint = FIT_OPTIONS.find((o) => o.value === fitMode)?.hint ?? ''
+  const matteHint = MATTE_OPTIONS.find((o) => o.value === matteColor)?.hint ?? ''
 
   function patchDisplay(patch: Partial<DeviceSettings['display']>) {
     setDraft((prev) => (prev ? { ...prev, display: { ...prev.display, ...patch } } : prev))
@@ -246,6 +275,19 @@ export function DeviceDisplayModal({
     })
   }
 
+  function setTemplateParam(key: string, val: string) {
+    setDraft((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        display: {
+          ...prev.display,
+          template_params: { ...(prev.display.template_params || {}), [key]: val },
+        },
+      }
+    })
+  }
+
   async function save() {
     if (!canManage || saving || !draft || !config) return
     setSaving(true)
@@ -255,7 +297,16 @@ export function DeviceDisplayModal({
         expected_version: config.version,
         settings: { display: draft.display },
       })
-      toast.success('画面配置已保存')
+      const refresh = res.refresh
+      if (refresh?.queued) {
+        toast.success('新调色已保存，正在更新当前画面，等待相框同步与回执')
+      } else if (refresh?.reason === 'no_current_frame' || refresh?.reason === 'multi_photo_waits_for_refresh') {
+        toast.success('设置已保存，将在下一张画面生效')
+      } else if (refresh?.reason === 'render_failed' || refresh?.reason === 'asset_unavailable') {
+        toast.error('设置已保存，但当前画面更新失败', '可以稍后重新保存，或等待下一次刷新。')
+      } else {
+        toast.success('画面配置已保存')
+      }
       onSaved(res)
       onClose()
     } catch (err) {
@@ -396,6 +447,43 @@ export function DeviceDisplayModal({
                       )}
                     </Field>
                   ))}
+                </div>
+              ) : null}
+
+              {fitProp ? (
+                <div className="flex flex-col gap-3 rounded-[18px] squircle bg-canvas p-3.5">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="照片适配" htmlFor="dev-fit" hint={fitHint}>
+                      <Select
+                        id="dev-fit"
+                        value={fitMode}
+                        onChange={(e) => setTemplateParam('fit_mode', e.target.value)}
+                        className="bg-surface"
+                      >
+                        {fitOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    {fitMode === 'contain' && matteProp ? (
+                      <Field label="留边颜色" htmlFor="dev-matte" hint={matteHint}>
+                        <Select
+                          id="dev-matte"
+                          value={matteColor}
+                          onChange={(e) => setTemplateParam('matte_color', e.target.value)}
+                          className="bg-surface"
+                        >
+                          {matteOptions.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
             </div>

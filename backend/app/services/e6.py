@@ -22,6 +22,7 @@ import io
 import struct
 import zlib
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from PIL import Image
@@ -389,6 +390,29 @@ def _dither_codes(
     return ALLOWED_CODES_ARR[out_idx]
 
 
+@lru_cache(maxsize=24)
+def _quantize_region_cached(
+    pixel_bytes: bytes,
+    width: int,
+    height: int,
+    dither: str,
+    strength: float,
+    palette_id: str,
+    auto_enhance: bool,
+) -> np.ndarray:
+    """Memoised deterministic dither.
+
+    A live preview and the subsequent "save" submit identical photo pixels and
+    parameters. Re-diffusing the same 800x480 region used to make Save wait for
+    the entire renderer again. Cache only the pure pixel result (never DB or
+    request state); callers receive a copy so the cached array cannot be edited.
+    """
+    rgb = np.frombuffer(pixel_bytes, dtype=np.uint8).reshape((height, width, 3))
+    return _dither_codes(
+        rgb, dither, strength, palette_id=palette_id, auto_enhance=auto_enhance
+    )
+
+
 def quantize_region(
     rgb: Image.Image | np.ndarray,
     dither: str = DEFAULT_DITHER,
@@ -403,7 +427,17 @@ def quantize_region(
     arr = np.asarray(rgb)
     if arr.dtype != np.uint8:
         arr = np.clip(arr, 0, 255).astype(np.uint8)
-    return _dither_codes(arr, dither, strength, palette_id=palette_id, auto_enhance=auto_enhance)
+    if arr.ndim != 3 or arr.shape[2] != 3:
+        raise ValueError(f"expected HxWx3 RGB array, got {arr.shape}")
+    if dither not in SUPPORTED_DITHERS:
+        raise ValueError(f"unsupported dither: {dither}")
+    h, w = arr.shape[:2]
+    strength = max(0.0, min(2.0, float(strength)))
+    palette_id = palette_id if palette_id in PALETTE_PROFILES else "e6_default"
+    return _quantize_region_cached(
+        np.ascontiguousarray(arr).tobytes(),
+        w, h, dither, strength, palette_id, bool(auto_enhance),
+    ).copy()
 
 
 def quantize(

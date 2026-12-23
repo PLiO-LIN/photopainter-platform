@@ -218,6 +218,7 @@ def default_device_settings(db: Session) -> dict:
         "ai": {
             "enabled": False, "wake_mode": "button_only",
             "xiaozhi_ws_url": "", "agent_ref": "", "voice": "", "speech_rate": 1.0,
+            "wake_word": "小智", "persona": "",
         },
         "meta": {"limits_voice_seconds": lim.get("voice_seconds", 60), "retention_days": ret.get("trash_days", 14)},
     })
@@ -421,6 +422,12 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
     speech_rate = ai.get("speech_rate", 1.0)
     if not isinstance(speech_rate, (int, float)) or isinstance(speech_rate, bool) or not (0.5 <= float(speech_rate) <= 2.0):
         raise _invalid("ai.speech_rate must be in 0.5..2.0")
+    wake_word = str(ai.get("wake_word") or "小智").strip()
+    if len(wake_word) > 32:
+        raise _invalid("ai.wake_word must be at most 32 characters")
+    persona = str(ai.get("persona") or "").strip()
+    if len(persona) > 2000:
+        raise _invalid("ai.persona must be at most 2000 characters")
     merged["ai"] = {
         "enabled": bool(ai.get("enabled", False)),
         "wake_mode": wake_mode,
@@ -428,6 +435,8 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
         "agent_ref": str(ai.get("agent_ref") or "").strip()[:120],
         "voice": str(ai.get("voice") or "").strip()[:80],
         "speech_rate": round(float(speech_rate), 2),
+        "wake_word": wake_word,
+        "persona": persona,
     }
     merged.pop("meta", None)
     return merged

@@ -430,6 +430,15 @@ export interface DeviceConfigOptions {
   min_refresh_minutes: number
 }
 
+export interface DeviceConfigRefresh {
+  queued: boolean
+  reason: string
+  plan_id?: string
+  frame_id?: string
+  asset_id?: string
+  replaced_pending?: boolean
+}
+
 export interface DeviceConfigResponse {
   device_id: string
   version: number
@@ -441,6 +450,7 @@ export interface DeviceConfigResponse {
   config_apply_error: string | null
   saved: boolean
   role?: DeviceRole
+  refresh?: DeviceConfigRefresh | null
   options: DeviceConfigOptions
 }
 
@@ -472,7 +482,7 @@ export interface DeviceSettings {
   buttons: Record<string, { short: string; double: string; long: string }>
   offline: { enabled: boolean; cache_count: number; fallback: string }
   audio: { speaker_enabled: boolean; mic_enabled: boolean; volume: number; prompt_tone: boolean; auto_play_photo_voice: boolean }
-  ai: { enabled: boolean; wake_mode: string; xiaozhi_ws_url: string; agent_ref: string; voice: string; speech_rate: number }
+  ai: { enabled: boolean; wake_mode: string; xiaozhi_ws_url: string; agent_ref: string; voice: string; speech_rate: number; wake_word?: string; persona?: string }
   [key: string]: unknown
 }
 

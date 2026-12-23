@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Bot, Mic, QrCode, RotateCcw, Save, Volume2, Wifi, WifiOff } from 'lucide-react'
-import { Badge, Button, EmptyState, ErrorState, Field, InlineNotice, Input, PageHeader, Select, Switch, ToggleRow } from '../components/ui'
+import { Badge, Button, EmptyState, ErrorState, Field, InlineNotice, Input, PageHeader, Select, Switch, Textarea, ToggleRow } from '../components/ui'
 import { useToast } from '../context/ToastContext'
 import { api, ApiError, errorMessage } from '../lib/api'
 import { cx } from '../lib/format'
@@ -15,6 +15,8 @@ interface XiaozhiDraft {
   agent_ref: string
   voice: string
   speech_rate: number
+  wake_word: string
+  persona: string
   speaker_enabled: boolean
   mic_enabled: boolean
   volume: number
@@ -34,6 +36,8 @@ function extractDraft(cfg: DeviceConfigResponse): XiaozhiDraft {
     agent_ref: '',
     voice: '',
     speech_rate: 1.0,
+    wake_word: '小智',
+    persona: '',
   }
   const audio = cfg.settings.audio || { speaker_enabled: true, mic_enabled: true, volume: 55 }
   const mode = ai.wake_mode === 'wake_word' || ai.wake_mode === 'always' ? ai.wake_mode : 'button_only'
@@ -44,6 +48,8 @@ function extractDraft(cfg: DeviceConfigResponse): XiaozhiDraft {
     agent_ref: ai.agent_ref || '',
     voice: ai.voice || '',
     speech_rate: typeof ai.speech_rate === 'number' && Number.isFinite(ai.speech_rate) ? ai.speech_rate : 1.0,
+    wake_word: ai.wake_word || '小智',
+    persona: ai.persona || '',
     speaker_enabled: audio.speaker_enabled ?? true,
     mic_enabled: audio.mic_enabled ?? true,
     volume: typeof audio.volume === 'number' ? audio.volume : 55,
@@ -113,6 +119,8 @@ export default function AiPage() {
             agent_ref: draft.agent_ref.trim(),
             voice: draft.voice.trim(),
             speech_rate: draft.speech_rate,
+            wake_word: draft.wake_word.trim(),
+            persona: draft.persona.trim(),
           },
           audio: {
             speaker_enabled: draft.speaker_enabled,
@@ -126,7 +134,7 @@ export default function AiPage() {
       setDraft(synced)
       cfgQ.reload()
       devicesQ.reload()
-      toast.success('小智配置已保存')
+      toast.info('小智偏好已保存为平台草稿', '当前云端固件尚未接入语音会话，这些设置不会在相框上生效。')
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CONFIG_VERSION_CONFLICT') {
         setError('配置已被更新，请刷新后重试')
@@ -187,6 +195,9 @@ export default function AiPage() {
       ) : draft ? (
         <div className="flex flex-col gap-4">
           {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
+          <InlineNotice tone="warn" title="这里保存的是平台草稿，不会让相框说话">
+            当前相框运行的是云端画框固件：它没有运行原版小智的麦克风采集、唤醒词引擎和语音会话，平台也没有连接小智语音网关。因此此页的启用开关、唤醒方式、音色、人设和音色参数只会被保存，<strong>相框不会据此应答</strong>；原来的“已开启”状态不能说明语音已生效。要真正支持，需要独立接入小智服务、给固件启用麦克风与离线唤醒，并重新编译验证。
+          </InlineNotice>
 
           <section className="rounded-[24px] squircle bg-surface p-5 shadow-soft md:p-6">
             {/* Master Xiaozhi header */}
@@ -207,11 +218,11 @@ export default function AiPage() {
                       {selectedDevice.online ? '在线' : selectedDevice.recently_synced ? '最近同步' : '离线'}
                     </Badge>
                   </div>
-                  <p className="mt-0.5 text-[12px] text-quiet">{draft.enabled ? '小智已开启' : '小智已关闭'}</p>
+                  <p className="mt-0.5 text-[12px] text-quiet">{draft.enabled ? '草稿已勾选启用 · 尚未接入，不会生效' : '草稿未启用 · 当前固件不支持小智语音'}</p>
                 </div>
               </div>
               <Switch
-                label="启用小智"
+                label="启用小智（仅草稿）"
                 checked={draft.enabled}
                 onChange={(v) => setDraft({ ...draft, enabled: v })}
                 disabled={!canManage || saving}
@@ -250,6 +261,45 @@ export default function AiPage() {
                   />
                 </Field>
               </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field
+                  label="唤醒词（偏好草稿）"
+                  htmlFor="xz-wake-word"
+                  hint="例如“小智”或“你好小智”。原版固件还要求对应的离线唤醒模型；当前云端固件不会加载它。"
+                >
+                  <Input
+                    id="xz-wake-word"
+                    value={draft.wake_word}
+                    onChange={(e) => setDraft({ ...draft, wake_word: e.target.value })}
+                    placeholder="小智"
+                    maxLength={32}
+                    disabled={!canManage || saving}
+                  />
+                </Field>
+                <Field
+                  label="语音是否启用（记录项）"
+                  htmlFor="xz-draft-state"
+                  hint="只记录配置意图，不改变相框当前固件的行为。"
+                >
+                  <Input id="xz-draft-state" value={draft.enabled ? '草稿：已勾选启用' : '草稿：未启用'} readOnly />
+                </Field>
+              </div>
+
+              <Field
+                label="人设 / 系统提示词（偏好草稿）"
+                htmlFor="xz-persona"
+                hint="描述你希望助手如何称呼你、用什么语气、遵守哪些边界。原版小智的人设通常在其智能体后台生效；平台当前不会把它发送给任何语音模型。"
+              >
+                <Textarea
+                  id="xz-persona"
+                  rows={4}
+                  maxLength={2000}
+                  value={draft.persona}
+                  onChange={(e) => setDraft({ ...draft, persona: e.target.value })}
+                  placeholder="例如：你是小智，用温和、简洁的中文回答。先听我把话说完，不替我编造事实。"
+                />
+              </Field>
 
               <div>
                 <p className="mb-1.5 px-1 text-[13px] font-medium text-muted">唤醒方式</p>

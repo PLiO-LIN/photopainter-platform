@@ -52,6 +52,7 @@ import {
   DeviceScheduleModal,
 } from '../components/device/DeviceConfigModals'
 import { DeviceDataPanel } from '../components/device/DeviceDataPanel'
+import { DeliveryProgress } from '../components/device/DeliveryProgress'
 import { DeviceSharePanel } from '../components/device/DeviceSharePanel'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
@@ -170,6 +171,7 @@ export default function DeviceDetailPage() {
   const [cancellingTakeover, setCancellingTakeover] = useState<string | null>(null)
   const [commandBusy, setCommandBusy] = useState<string | null>(null)
   const [unbindBusy, setUnbindBusy] = useState(false)
+  const [recentDeliveryPlanId, setRecentDeliveryPlanId] = useState<string | null>(null)
 
   // Announcements modal state
   const [annTitle, setAnnTitle] = useState('')
@@ -260,6 +262,10 @@ export default function DeviceDetailPage() {
   const activeChannel = (state?.power_source || detail.power_source) === 'usb' ? config?.settings.refresh?.usb : config?.settings.refresh?.battery
   const scheduleSummary = formatIntervalLabel(activeChannel || config?.settings.refresh?.battery)
   const aiEnabled = config?.settings.ai?.enabled ?? detail.ai_enabled ?? false
+  const activeDeliveryPlanId =
+    state?.current_plan && ['planned', 'delivered'].includes(state.current_plan.status)
+      ? state.current_plan.id
+      : recentDeliveryPlanId
 
   function refreshAll() {
     detailQ.reload()
@@ -570,6 +576,17 @@ export default function DeviceDetailPage() {
         <InlineNotice tone="danger" title="配置应用失败">
           {state.config_apply_error}
         </InlineNotice>
+      ) : null}
+      {activeDeliveryPlanId ? (
+        <DeliveryProgress
+          deviceId={deviceId || ''}
+          planId={activeDeliveryPlanId}
+          deviceName={detail?.name}
+          onSettled={(phase) => {
+            setRecentDeliveryPlanId(activeDeliveryPlanId)
+            if (phase === 'applied' || phase === 'failed') refreshAll()
+          }}
+        />
       ) : null}
 
       <Tabs<DevTab>

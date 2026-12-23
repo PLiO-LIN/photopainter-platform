@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Button, Checkbox, Field, InlineNotice, Input, Modal, Select, Switch, Tabs, Textarea } from '../ui'
 import { E6ComparePreview } from '../E6ComparePreview'
+import { DeliveryProgress } from '../device/DeliveryProgress'
 import { TemplateMiniPreview } from '../studio/TemplateMiniPreview'
 import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../../context/ToastContext'
@@ -26,6 +27,23 @@ type EditorTab = 'template' | 'text' | 'tune'
 type AccentKey = 'red' | 'blue' | 'green' | 'yellow' | 'ink'
 type FontKey = 'serif' | 'sans' | 'mono'
 type CropAspect = 'free' | '5:3' | '3:5' | '1:1'
+type FitMode = 'cover' | 'contain' | 'smart' | 'blur'
+type MatteColor = 'paper' | 'ink' | 'auto'
+
+// Keep these labels and hints in sync with DeviceConfigModals.tsx so casting
+// and editing describe the same treatment for the same template parameters.
+const FIT_OPTIONS: Array<{ value: FitMode; label: string; hint: string }> = [
+  { value: 'cover', label: '铺满 · 居中裁切', hint: '居中裁切铺满画框，保留现有构图。' },
+  { value: 'contain', label: '完整保留 · 留边', hint: '完整保留画面，用选定衬边补齐空余。' },
+  { value: 'smart', label: '智能适配', hint: '比例接近时铺满；差异较大时不裁切，并自动选择衬边。' },
+  { value: 'blur', label: '柔焦延展', hint: '完整保留前景，用同图柔焦铺底，营造电影感。' },
+]
+
+const MATTE_OPTIONS: Array<{ value: MatteColor; label: string; hint: string }> = [
+  { value: 'paper', label: '纸白边 · 暖纸留白', hint: '暖纸白衬边，清爽而克制。' },
+  { value: 'ink', label: '墨黑边 · 高对比', hint: '墨黑衬边，像装裱在黑卡纸上。' },
+  { value: 'auto', label: '自动衬边 · 随明暗选择', hint: '浅色画面配墨黑，深色或浓郁画面配纸白。' },
+]
 
 const ACCENTS: Array<{ id: AccentKey; hex: string; label: string }> = [
   { id: 'red', hex: '#ae392d', label: '朱红' },
@@ -171,7 +189,8 @@ export function PhotoEditorModal({
   const [accentColor, setAccentColor] = useState<AccentKey>('red')
   const [fontStyle, setFontStyle] = useState<FontKey>('serif')
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>('light')
-  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover')
+  const [fitMode, setFitMode] = useState<FitMode>('cover')
+  const [matteColor, setMatteColor] = useState<MatteColor>('paper')
   const [texts, setTexts] = useState<Record<string, string>>({})
   const [saveCaptionToAsset, setSaveCaptionToAsset] = useState(false)
 
@@ -182,12 +201,19 @@ export function PhotoEditorModal({
   const [pushing, setPushing] = useState(false)
   const [aiWriting, setAiWriting] = useState(false)
   const [savedFrame, setSavedFrame] = useState<{ key: string; frame: Frame } | null>(null)
+  const [pushInfo, setPushInfo] = useState<{ planId: string | null; deviceId: string; deviceName: string; message: string } | null>(null)
 
   const effectiveDeviceId = deviceId || devices.find((d) => d.online)?.id || devices.find((d) => d.recently_synced)?.id || devices[0]?.id || ''
   const currentTemplate = templates.find((t) => t.id === template) || null
   const isPortrait = orientation === 90 || orientation === 270
   const schemaProps = currentTemplate?.params_schema?.properties ?? {}
   const slots = currentTemplate?.slots ?? []
+  const allowedFitModes = schemaProps.fit_mode?.enum
+  const fitOptions = allowedFitModes?.length ? FIT_OPTIONS.filter((o) => allowedFitModes.includes(o.value)) : FIT_OPTIONS
+  const allowedMattes = schemaProps.matte_color?.enum
+  const matteOptions = allowedMattes?.length ? MATTE_OPTIONS.filter((o) => allowedMattes.includes(o.value)) : MATTE_OPTIONS
+  const fitHint = FIT_OPTIONS.find((o) => o.value === fitMode)?.hint ?? ''
+  const matteHint = MATTE_OPTIONS.find((o) => o.value === matteColor)?.hint ?? ''
 
   // Reset state when switching asset / opening modal
   useEffect(() => {
@@ -214,9 +240,11 @@ export function PhotoEditorModal({
     setFontStyle('serif')
     setThemeMode('light')
     setFitMode('cover')
+    setMatteColor('paper')
     setTexts({})
     setSaveCaptionToAsset(false)
     setSavedFrame(null)
+    setPushInfo(null)
   }, [open, asset?.id, isNoteMode])
 
   const editPayload = useMemo(() => {
@@ -256,10 +284,11 @@ export function PhotoEditorModal({
       font_style: fontStyle,
       theme_mode: themeMode,
       fit_mode: fitMode,
+      matte_color: matteColor,
       show_caption: true,
       texts,
     }),
-    [accentColor, fontStyle, themeMode, fitMode, texts],
+    [accentColor, fontStyle, themeMode, fitMode, matteColor, texts],
   )
 
   const renderKey = useMemo(
@@ -403,11 +432,17 @@ export function PhotoEditorModal({
   async function handlePush() {
     if (pushing || !effectiveDeviceId) return
     setPushing(true)
+    setPushInfo(null)
     try {
       const frame = await ensureSavedFrame()
-      const res = await api.post<{ delivered_hint?: boolean; message?: string }>(`/devices/${effectiveDeviceId}/push-frame`, { frame_id: frame.id })
-      toast.success(res.delivered_hint ? '已通知相框刷新' : '已排入同步队列')
-      onClose()
+      const res = await api.post<{ plan_id?: string; delivered_hint?: boolean; message?: string }>(`/devices/${effectiveDeviceId}/push-frame`, { frame_id: frame.id })
+      const device = devices.find((d) => d.id === effectiveDeviceId)
+      setPushInfo({
+        planId: res.plan_id || null,
+        deviceId: effectiveDeviceId,
+        deviceName: device?.name || '相框',
+        message: res.message || '',
+      })
     } catch (err) {
       toast.error('推送失败', errorMessage(err))
     } finally {
@@ -574,6 +609,16 @@ export function PhotoEditorModal({
             ]}
           />
 
+          {pushInfo ? (
+            pushInfo.planId ? (
+              <DeliveryProgress deviceId={pushInfo.deviceId} planId={pushInfo.planId} deviceName={pushInfo.deviceName} />
+            ) : (
+              <InlineNotice tone="info" title={`${pushInfo.deviceName} · 已排入同步队列`}>
+                {pushInfo.message || '相框将在下次联网时同步并显示新画面。'}
+              </InlineNotice>
+            )
+          ) : null}
+
           {tab === 'template' ? (
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
@@ -637,7 +682,7 @@ export function PhotoEditorModal({
               </div>
 
               {'theme_mode' in schemaProps || 'fit_mode' in schemaProps ? (
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="flex flex-col gap-3 rounded-[18px] squircle bg-canvas p-3.5">
                   {'theme_mode' in schemaProps ? (
                     <Field label="底色" htmlFor="ed-theme">
                       <Select id="ed-theme" value={themeMode} onChange={(e) => setThemeMode(e.target.value as 'light' | 'dark')}>
@@ -647,12 +692,28 @@ export function PhotoEditorModal({
                     </Field>
                   ) : null}
                   {'fit_mode' in schemaProps ? (
-                    <Field label="缩放" htmlFor="ed-fit">
-                      <Select id="ed-fit" value={fitMode} onChange={(e) => setFitMode(e.target.value as 'cover' | 'contain')}>
-                        <option value="cover">铺满裁切</option>
-                        <option value="contain">完整留白</option>
-                      </Select>
-                    </Field>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="照片适配" htmlFor="ed-fit" hint={fitHint}>
+                        <Select id="ed-fit" value={fitMode} onChange={(e) => setFitMode(e.target.value as FitMode)}>
+                          {fitOptions.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      {fitMode === 'contain' && 'matte_color' in schemaProps ? (
+                        <Field label="留边颜色" htmlFor="ed-matte" hint={matteHint}>
+                          <Select id="ed-matte" value={matteColor} onChange={(e) => setMatteColor(e.target.value as MatteColor)}>
+                            {matteOptions.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
               ) : null}
@@ -809,6 +870,7 @@ export function PhotoEditorModal({
               ) : null}
             </div>
           ) : null}
+
         </div>
       </div>
     </Modal>

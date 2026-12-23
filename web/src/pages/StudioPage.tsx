@@ -47,6 +47,7 @@ import {
 } from '../components/ui'
 import { Thumb } from '../components/Thumb'
 import { TemplateMiniPreview } from '../components/studio/TemplateMiniPreview'
+import { DeliveryProgress } from '../components/device/DeliveryProgress'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { api, appUrl, errorMessage } from '../lib/api'
@@ -97,7 +98,8 @@ interface TemplateParamsState {
   caption_align: CaptionAlign
   accent_color: AccentKey
   font_style: FontKey
-  fit_mode: 'cover' | 'contain'
+  fit_mode: 'cover' | 'contain' | 'smart' | 'blur'
+  matte_color: 'paper' | 'ink' | 'auto'
   theme_mode: 'light' | 'dark'
   show_qr: boolean
   qr_url: string
@@ -120,6 +122,7 @@ const PARAMS_DEFAULTS: TemplateParamsState = {
   accent_color: 'red',
   font_style: 'serif',
   fit_mode: 'cover',
+  matte_color: 'paper',
   theme_mode: 'light',
   show_qr: false,
   qr_url: '',
@@ -341,6 +344,7 @@ function isValidPalette(v: unknown): v is PaletteId {
 
 interface PushInfo {
   frameId: string
+  deviceId: string
   deviceName: string
   deliveredHint: boolean
   online: boolean
@@ -650,6 +654,7 @@ export default function StudioPage() {
     const res = await api.post<PushFrameResult>(`/devices/${targetDeviceId}/push-frame`, { frame_id: frameId })
     setPushInfo({
       frameId,
+      deviceId: targetDeviceId,
       deviceName: targetDevice?.name || '相框',
       deliveredHint: !!res.delivered_hint,
       online: !!res.online,
@@ -1268,12 +1273,13 @@ export default function StudioPage() {
                 </div>
 
                 {pushInfo ? (
-                  <InlineNotice
-                    tone={pushInfo.deliveredHint ? 'success' : 'info'}
-                    title={`${pushInfo.deviceName} · ${pushInfo.deliveredHint ? '已实时通知相框' : '已加入同步队列'}`}
-                  >
-                    {pushInfo.message}
-                  </InlineNotice>
+                  pushInfo.planId ? (
+                    <DeliveryProgress deviceId={pushInfo.deviceId} planId={pushInfo.planId} deviceName={pushInfo.deviceName} />
+                  ) : (
+                    <InlineNotice tone="info" title={`${pushInfo.deviceName} · 已入队`}>
+                      {pushInfo.message}
+                    </InlineNotice>
+                  )
                 ) : null}
               </div>
             </section>
@@ -1585,7 +1591,12 @@ export default function StudioPage() {
                     <div>
                       <p className="mb-2 text-[12px] font-medium text-muted">照片适配方式</p>
                       <div className="grid grid-cols-2 gap-1.5">
-                        {(['cover', 'contain'] as const).map((m) => (
+                        {([
+                          ['cover', '铺满裁切'],
+                          ['contain', '完整留边'],
+                          ['smart', '智能适配'],
+                          ['blur', '柔焦延展'],
+                        ] as const).map(([m, label]) => (
                           <button
                             key={m}
                             type="button"
@@ -1595,10 +1606,47 @@ export default function StudioPage() {
                               params.fit_mode === m ? 'bg-ink text-white' : 'bg-surface text-muted shadow-soft hover:text-ink',
                             )}
                           >
-                            {m === 'cover' ? '铺满画框' : '完整留白'}
+                            {label}
                           </button>
                         ))}
                       </div>
+                      <p className="mt-2 px-1 text-[11px] leading-4 text-quiet">
+                        {params.fit_mode === 'cover'
+                          ? '用照片铺满画框；比例不同时居中裁去溢出部分，不拉伸。'
+                          : params.fit_mode === 'contain'
+                            ? '保留照片全貌，在画框内留边；窄屏/竖图也不会切掉主体。'
+                            : params.fit_mode === 'smart'
+                              ? '只裁一点就能铺满时铺满，否则保留全貌，并按画面明暗自动配纸白或墨黑边。'
+                              : '完整照片叠在柔焦延展的背景上，适合竖画、细长卷轴与比例差异大的作品。'}
+                      </p>
+                      {params.fit_mode === 'contain' ? (
+                        <div className="mt-3">
+                          <p className="mb-1.5 text-[12px] font-medium text-muted">留边颜色</p>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {([
+                              ['paper', '纸白边'],
+                              ['ink', '墨黑边'],
+                              ['auto', '自动反差'],
+                            ] as const).map(([m, label]) => (
+                              <button
+                                key={m}
+                                type="button"
+                                aria-pressed={params.matte_color === m}
+                                onClick={() => setParams((p) => ({ ...p, matte_color: m }))}
+                                className={cx(
+                                  'h-9 rounded-full text-[12px] font-medium transition-colors',
+                                  params.matte_color === m ? 'bg-ink text-white' : 'bg-surface text-muted shadow-soft hover:text-ink',
+                                )}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                          <p className="mt-1.5 px-1 text-[11px] leading-4 text-quiet">
+                            自动反差：画面边缘偏亮且素净时选墨黑边，其余选纸白边。
+                          </p>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
 

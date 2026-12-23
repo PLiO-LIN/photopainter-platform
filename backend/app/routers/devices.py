@@ -486,7 +486,8 @@ async def _update_config(device_id: str, request: Request, actor: Actor, db: Ses
         raw = {k: v for k, v in body.items() if k not in ("expected_version", "base_version", "version", "note")}
     if not raw:
         raise APIError(422, "EMPTY_CONFIG", "没有可保存的配置项")
-    merged = deep_merge(cfg.settings or {}, raw)
+    old_settings = cfg.settings or {}
+    merged = deep_merge(old_settings, raw)
     validated = validate_device_settings(db, merged, device.id)
     cfg.version += 1
     cfg.settings = validated
@@ -495,11 +496,14 @@ async def _update_config(device_id: str, request: Request, actor: Actor, db: Ses
     cfg.updated_at = utcnow()
     db.add(DeviceConfigRevision(device_id=device.id, version=cfg.version, settings=validated, updated_by_user_id=actor.user.id))
     state = db.get(DeviceState, device.id)
+    # A display recipe change applies to the current picture as well as future
+    # ones. Same asset, freshly rendered with the saved config.
+    refresh = device_sync.enqueue_display_refresh(db, device, old_settings, validated)
     audit(db, action="device.config.update", resource_type="device", resource_id=device.id, user_id=actor.user.id,
           details={"version": cfg.version, "changed_keys": list(raw.keys()), "patch_mode": patch_mode}, ip=client_ip(request))
     db.commit()
     await hub.notify(device.id, "config_updated")
-    out = _config_public(db, device, cfg, state); out["saved"] = True; out["role"] = role
+    out = _config_public(db, device, cfg, state); out["saved"] = True; out["role"] = role; out["refresh"] = refresh
     return out
 
 

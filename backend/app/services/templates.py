@@ -22,7 +22,7 @@ from functools import lru_cache
 from typing import Any, Callable
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from . import e6
 from .e6 import CALIBRATED_RGB
@@ -46,6 +46,28 @@ ACCENT_CODE_MAP = {
     "black": C_INK,
 }
 
+# Photo fitting modes exposed through each template's ``params_schema``.
+# ``contain`` keeps its historical paper-matte default; the matte colour is a
+# separate, optional parameter so existing saved ``fit_mode=contain`` configs
+# keep working unchanged.
+FIT_MODES = ("cover", "contain", "smart", "blur")
+MATTE_COLORS = ("paper", "ink", "auto")
+SMART_FIT_MAX_CROP = 0.12
+_FIT_ALIASES = {
+    "fill": ("cover", "paper"),
+    "crop": ("cover", "paper"),
+    "contain_paper": ("contain", "paper"),
+    "contain_ink": ("contain", "ink"),
+    "contain_auto": ("contain", "auto"),
+}
+_MATTE_ALIASES = {
+    "white": "paper",
+    "cream": "paper",
+    "black": "ink",
+    "contrast": "auto",
+    "automatic": "auto",
+}
+
 # sRGB constants retained for backwards compatibility
 INK = CALIBRATED_RGB[C_INK]
 PAPER = CALIBRATED_RGB[C_PAPER]
@@ -53,6 +75,87 @@ YELLOW = CALIBRATED_RGB[C_YELLOW]
 RED = CALIBRATED_RGB[C_RED]
 BLUE = CALIBRATED_RGB[C_BLUE]
 GREEN = CALIBRATED_RGB[C_GREEN]
+
+
+def _normalize_fit_mode(value: Any, default: str = "cover") -> str:
+    raw = str(value or "").strip().lower()
+    if raw in _FIT_ALIASES:
+        raw = _FIT_ALIASES[raw][0]
+    fallback = default if default in FIT_MODES else "cover"
+    return raw if raw in FIT_MODES else fallback
+
+
+def _normalize_matte_color(value: Any, default: str = "paper") -> str:
+    raw = str(value or "").strip().lower()
+    raw = _MATTE_ALIASES.get(raw, raw)
+    fallback = default if default in MATTE_COLORS else "paper"
+    return raw if raw in MATTE_COLORS else fallback
+
+
+def _cover_crop_fraction(src_w: int, src_h: int, box_w: int, box_h: int) -> float:
+    """Fraction of source area lost by a centered cover crop (0 = same ratio)."""
+    try:
+        iw, ih, bw, bh = float(src_w), float(src_h), float(box_w), float(box_h)
+    except (TypeError, ValueError):
+        return 0.0
+    if min(iw, ih, bw, bh) <= 0:
+        return 0.0
+    sx, sy = bw / iw, bh / ih
+    return max(0.0, min(1.0, 1.0 - min(sx, sy) / max(sx, sy)))
+
+
+def _smart_prefers_cover(src_w: int, src_h: int, box_w: int, box_h: int) -> bool:
+    """Cover is aesthetically preferable when only a small edge strip is lost."""
+    return _cover_crop_fraction(src_w, src_h, box_w, box_h) <= SMART_FIT_MAX_CROP
+
+
+def _auto_matte_code(img: Image.Image) -> int:
+    """Pick a deterministic high-contrast matte from the image's border tone.
+
+    Pale, low-chroma borders look best on an ink-black matte; dark or richly
+    coloured borders need the breathing room of paper white. Sampling a small
+    downscaled probe and clamping the border band to at least one pixel keeps
+    this safe for tiny thumbnails and portrait images.
+    """
+    try:
+        probe = img.convert("RGB")
+        if max(probe.size) > 96:
+            probe.thumbnail((96, 96), Image.Resampling.BOX)
+        arr = np.asarray(probe, dtype=np.float32)
+    except Exception:
+        return C_PAPER
+    if arr.ndim != 3 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        return C_PAPER
+    h, w = arr.shape[:2]
+    band_y = max(1, min(h, int(math.ceil(h * 0.10))))
+    band_x = max(1, min(w, int(math.ceil(w * 0.10))))
+    edges = np.concatenate(
+        [
+            arr[:band_y, :, :].reshape(-1, 3),
+            arr[h - band_y:, :, :].reshape(-1, 3),
+            arr[:, :band_x, :].reshape(-1, 3),
+            arr[:, w - band_x:, :].reshape(-1, 3),
+        ],
+        axis=0,
+    )
+    if edges.size == 0:
+        return C_PAPER
+    r, g, b = edges[:, 0], edges[:, 1], edges[:, 2]
+    lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    mx = edges.max(axis=1)
+    mn = edges.min(axis=1)
+    sat = (mx - mn) / np.maximum(mx, 1.0)
+    pale = float(lum.mean()) >= 0.58 and float(sat.mean()) <= 0.45
+    return C_INK if pale else C_PAPER
+
+
+def _matte_code_for(img: Image.Image, matte_color: str) -> int:
+    matte = _normalize_matte_color(matte_color)
+    if matte == "ink":
+        return C_INK
+    if matte == "auto":
+        return _auto_matte_code(img)
+    return C_PAPER
 
 
 _FONT_META: dict[int, tuple[int, str, str]] = {}
@@ -191,30 +294,98 @@ class CrispCanvas:
         self.codes[y0:y1, x0:x1][sub] = code
         self.mask[y0:y1, x0:x1][sub] = True
 
-    def place_photo(self, img: Image.Image | None, box: tuple[int, int, int, int], *, fit: str = "cover", bg_code: int | None = None, radius: int = 0, centering: tuple[float, float] = (0.5, 0.42)):
+    def _clear_photo_mask(self, x: int, y: int, w: int, h: int):
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(self.w, x + w), min(self.h, y + h)
+        if x0 < x1 and y0 < y1:
+            self.mask[y0:y1, x0:x1] = False
+
+    def place_photo(
+        self,
+        img: Image.Image | None,
+        box: tuple[int, int, int, int],
+        *,
+        fit: str = "cover",
+        bg_code: int | None = None,
+        radius: int = 0,
+        matte_color: str = "paper",
+        centering: tuple[float, float] = (0.5, 0.42),
+    ) -> PhotoPlacement | None:
+        """Place a photo in ``box`` using one of :data:`FIT_MODES`.
+
+        Cover fills and center-crops. Contain keeps the whole image inside the
+        box and paints the rest with the selected matte. Smart chooses between
+        those two from the crop loss and picks a contrasting matte. Blur lays a
+        softened cover crop behind a sharply contained foreground. An explicit
+        ``bg_code`` still overrides the contain matte for legacy callers.
+        """
         if img is None:
-            return
+            return None
         x, y, bw, bh = box
         if bw <= 0 or bh <= 0:
-            return
+            return None
         src = img.convert("RGB")
-        if fit == "contain":
+
+        raw_fit = str(fit or "").strip().lower()
+        alias = _FIT_ALIASES.get(raw_fit)
+        if alias is not None:
+            mode, alias_matte = alias
+            if raw_fit not in ("fill", "crop"):
+                matte_color = alias_matte
+        else:
+            mode = raw_fit if raw_fit in FIT_MODES else "cover"
+        matte = _normalize_matte_color(matte_color)
+
+        if mode == "smart":
+            if _smart_prefers_cover(src.width, src.height, bw, bh):
+                mode = "cover"
+            else:
+                mode = "contain"
+                matte = "auto"
+
+        if mode == "blur":
+            # Cinematic soft backdrop: a blurred cover crop with a slightly
+            # muted, darkened tone so the crisp contained print stays the star.
+            backdrop = ImageOps.fit(src, (bw, bh), method=Image.Resampling.LANCZOS, centering=centering)
+            blur_radius = max(1.0, min(bw, bh) * 0.035)
+            backdrop = backdrop.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+            backdrop = ImageEnhance.Color(backdrop).enhance(0.86)
+            backdrop = ImageEnhance.Brightness(backdrop).enhance(0.80)
+            self._clear_photo_mask(x, y, bw, bh)
+            self.photos.append(PhotoPlacement(image=backdrop, box=(x, y, bw, bh), radius=radius))
+            margin = max(3, int(round(min(bw, bh) * 0.045)))
+            margin = min(margin, max(0, (min(bw, bh) - 4) // 2))
+            inner_w, inner_h = max(1, bw - margin * 2), max(1, bh - margin * 2)
+            fitted = src.copy()
+            fitted.thumbnail((inner_w, inner_h), Image.Resampling.LANCZOS)
+            px = x + margin + (inner_w - fitted.width) // 2
+            py = y + margin + (inner_h - fitted.height) // 2
+            placed = PhotoPlacement(image=fitted, box=(px, py, fitted.width, fitted.height), radius=radius)
+            self._clear_photo_mask(px, py, fitted.width, fitted.height)
+            self.photos.append(placed)
+            return placed
+
+        if mode == "contain":
+            code = bg_code if bg_code is not None else _matte_code_for(src, matte)
+            # Paint the complete photo region first; only the fitted print
+            # punches through the crisp overlay mask.
+            self.rect((x, y, x + bw - 1, y + bh - 1), fill=code, radius=radius)
             fitted = src.copy()
             fitted.thumbnail((bw, bh), Image.Resampling.LANCZOS)
             px = x + (bw - fitted.width) // 2
             py = y + (bh - fitted.height) // 2
-            pw, ph = fitted.width, fitted.height
-        else:
-            fitted = ImageOps.fit(src, (bw, bh), method=Image.Resampling.LANCZOS, centering=centering)
-            px, py, pw, ph = x, y, bw, bh
+            placed = PhotoPlacement(image=fitted, box=(px, py, fitted.width, fitted.height), radius=radius)
+            self._clear_photo_mask(px, py, fitted.width, fitted.height)
+            self.photos.append(placed)
+            return placed
+
         if bg_code is not None and bg_code != self.bg_code:
             self.rect((x, y, x + bw - 1, y + bh - 1), fill=bg_code, radius=radius)
-        # Ensure crisp overlay mask stays clear under the placed photo box so photo is always visible.
-        cx0, cy0 = max(0, px), max(0, py)
-        cx1, cy1 = min(self.w, px + pw), min(self.h, py + ph)
-        if cx0 < cx1 and cy0 < cy1:
-            self.mask[cy0:cy1, cx0:cx1] = False
-        self.photos.append(PhotoPlacement(image=fitted, box=(px, py, pw, ph), radius=radius))
+        fitted = ImageOps.fit(src, (bw, bh), method=Image.Resampling.LANCZOS, centering=centering)
+        placed = PhotoPlacement(image=fitted, box=(x, y, bw, bh), radius=radius)
+        self._clear_photo_mask(x, y, bw, bh)
+        self.photos.append(placed)
+        return placed
 
     def rect(self, xy: tuple[int, int, int, int], *, fill: int | None = None, outline: int | None = None, width: int = 1, radius: int = 0):
         x0, y0, x1, y1 = [int(round(v)) for v in xy]
@@ -644,9 +815,36 @@ def _font_family(params: dict, default: str = "serif") -> str:
     return f if f in ("serif", "kai", "sans", "mono") else default
 
 
+def _fit_config(params: dict, default: str = "cover") -> tuple[str, str]:
+    """Resolve ``fit_mode`` + ``matte_color`` with legacy aliases and safe fallbacks."""
+    raw = str(params.get("fit_mode") or "").strip().lower()
+    alias = _FIT_ALIASES.get(raw)
+    if alias is not None:
+        return alias
+    fit = raw if raw in FIT_MODES else _normalize_fit_mode(default, "cover")
+    if fit == "smart":
+        return fit, "auto"
+    matte = _normalize_matte_color(params.get("matte_color"), "paper")
+    return fit, matte
+
+
 def _fit_mode(params: dict, default: str = "cover") -> str:
-    m = str(params.get("fit_mode") or "").lower()
-    return m if m in ("cover", "contain") else default
+    return _fit_config(params, default)[0]
+
+
+def _matte_color(params: dict, default: str = "paper") -> str:
+    raw_fit = str(params.get("fit_mode") or "").strip().lower()
+    alias = _FIT_ALIASES.get(raw_fit)
+    if alias is not None:
+        return alias[1]
+    if _normalize_fit_mode(raw_fit, "cover") == "smart":
+        return "auto"
+    return _normalize_matte_color(params.get("matte_color"), default)
+
+
+def _fit_kwargs(params: dict, default: str = "cover") -> dict[str, str]:
+    fit, matte = _fit_config(params, default)
+    return {"fit": fit, "matte_color": matte}
 
 
 def _weather_fields(ctx: dict) -> dict:
@@ -761,20 +959,15 @@ def t_museum(img: Image.Image | None, ctx: dict, params: dict, extras: list[Imag
         pw = cw - mx * 2
         ph = 318 if show_cap else ch - 52
 
-    fit = _fit_mode(params, "cover" if portrait else "contain")
-    # Compute exact rendered photo bounds so the hairline border & placard align optically with the print!
+    fit_kwargs = _fit_kwargs(params, "cover" if portrait else "contain")
+    # Compute exact rendered photo bounds so the hairline border & placard align with the print.
     if img is not None:
-        if fit == "contain":
-            fitted = img.convert("RGB").copy()
-            fitted.thumbnail((pw, ph), Image.Resampling.LANCZOS)
-            px = mx + (pw - fitted.width) // 2
-            py = top + (ph - fitted.height) // 2
-            aw, ah = fitted.width, fitted.height
-            c.photos.append(PhotoPlacement(image=fitted, box=(px, py, aw, ah)))
+        placement = c.place_photo(img, (mx, top, pw, ph), **fit_kwargs)
+        if placement is not None:
+            px, py, aw, ah = placement.box
         else:
             px, py, aw, ah = mx, top, pw, ph
-            c.place_photo(img, (px, py, aw, ah), fit="cover")
-        # Delicate 1px gallery inner matte frame
+        # Delicate 1px gallery frame around the actual print (or cover/blur foreground)
         c.rect((px - 1, py - 1, px + aw, py + ah), outline=C_INK, width=1)
     else:
         px, py, aw, ah = mx, top, pw, ph
@@ -853,7 +1046,7 @@ def t_magazine(img: Image.Image | None, ctx: dict, params: dict, extras: list[Im
     footer_note = _slot(params, "footer_note", _date_meta(ctx))
 
     if portrait:
-        c.place_photo(img, (0, 0, cw, 470), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (0, 0, cw, 470), **_fit_kwargs(params, "cover"))
         c.line((32, 492, cw - 32, 492), fg, width=1)
         if masthead:
             c.text((32, 504), masthead, _font(12, "bold", "mono"), accent)
@@ -872,7 +1065,7 @@ def t_magazine(img: Image.Image | None, ctx: dict, params: dict, extras: list[Im
             c.text((32, ch - 30), footer_note, _font(11, "regular", "mono"), fg)
     else:
         split = 496
-        c.place_photo(img, (0, 0, split, ch), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (0, 0, split, ch), **_fit_kwargs(params, "cover"))
         c.line((split, 0, split, ch), fg, width=1)
         x0 = split + 28
         tw = cw - x0 - 26
@@ -917,7 +1110,7 @@ def t_minimal(img: Image.Image | None, ctx: dict, params: dict, extras: list[Ima
     if portrait:
         # Top generous paper art photo, bottom serene vertical/centred poetry & seal
         px, py, pw, ph = 32, 32, cw - 64, 468
-        c.place_photo(img, (px, py, pw, ph), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (px, py, pw, ph), **_fit_kwargs(params, "cover"))
         c.rect((px - 1, py - 1, px + pw, py + ph), outline=C_INK, width=1)
         c.line((32, 524, cw - 32, 524), C_INK, width=1)
         if _show_caption(ctx, params):
@@ -932,7 +1125,7 @@ def t_minimal(img: Image.Image | None, ctx: dict, params: dict, extras: list[Ima
         pw = 500
         ph = 412
         px, py = 34, 34
-        c.place_photo(img, (px, py, pw, ph), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (px, py, pw, ph), **_fit_kwargs(params, "cover"))
         c.rect((px - 1, py - 1, px + pw, py + ph), outline=C_INK, width=1)
 
         if _show_caption(ctx, params):
@@ -964,12 +1157,12 @@ def t_full_bleed(img: Image.Image | None, ctx: dict, params: dict, extras: list[
     reel_tag = _slot(params, "reel_tag", ctx.get("date_short") or "")
 
     if not show_cap:
-        c.place_photo(img, (0, 0, cw, ch), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (0, 0, cw, ch), **_fit_kwargs(params, "cover"))
         return c.build({"subtitle_zh": sub_zh, "subtitle_en": sub_en, "reel_tag": reel_tag})
 
     top_bar = 76 if portrait else 52
     bot_bar = 148 if portrait else 96
-    c.place_photo(img, (0, top_bar, cw, ch - top_bar - bot_bar), fit=_fit_mode(params, "cover"))
+    c.place_photo(img, (0, top_bar, cw, ch - top_bar - bot_bar), **_fit_kwargs(params, "cover"))
     # Crisp pure-black cinema letterbox bars (zero muddy dithering)
     c.rect((0, 0, cw - 1, top_bar - 1), fill=C_INK)
     c.rect((0, ch - bot_bar, cw - 1, ch - 1), fill=C_INK)
@@ -1018,7 +1211,7 @@ def t_polaroid(img: Image.Image | None, ctx: dict, params: dict, extras: list[Im
     inner_top = 56
     inner_bot = ch - (126 if portrait else 96)
     c.rect((24, inner_top - 2, cw - 25, inner_bot + 2), outline=C_PAPER, width=1)
-    c.place_photo(img, (28, inner_top + 2, cw - 56, inner_bot - inner_top - 4), fit=_fit_mode(params, "cover"))
+    c.place_photo(img, (28, inner_top + 2, cw - 56, inner_bot - inner_top - 4), **_fit_kwargs(params, "cover"))
 
     if _show_caption(ctx, params):
         # Clean crisp caption strip above bottom sprockets
@@ -1052,7 +1245,7 @@ def t_postcard(img: Image.Image | None, ctx: dict, params: dict, extras: list[Im
     c.rect((12, 12, cw - 13, ch - 13), outline=C_INK, width=1)
 
     if portrait:
-        c.place_photo(img, (26, 26, cw - 52, 410), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (26, 26, cw - 52, 410), **_fit_kwargs(params, "cover"))
         c.rect((25, 25, cw - 26, 437), outline=C_INK, width=1)
         y0 = 458
         if header_tag:
@@ -1075,7 +1268,7 @@ def t_postcard(img: Image.Image | None, ctx: dict, params: dict, extras: list[Im
         if date_label:
             c.text((cw - 28, ch - 30), f"{postmark_city} · {date_label}" if postmark_city else date_label, _font(11, "regular", "mono"), C_INK, anchor="ra")
     else:
-        c.place_photo(img, (24, 24, 464, ch - 48), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (24, 24, 464, ch - 48), **_fit_kwargs(params, "cover"))
         c.rect((23, 23, 489, ch - 24), outline=C_INK, width=1)
         c.line((506, 28, 506, ch - 28), C_INK, width=1)
 
@@ -1204,11 +1397,11 @@ def t_calendar(img: Image.Image | None, ctx: dict, params: dict, extras: list[Im
     month_tag = _slot(params, "month_tag", f"{now.year} · {now.strftime('%B').upper()}")
 
     if portrait:
-        c.place_photo(img, (24, 24, cw - 48, 355), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (24, 24, cw - 48, 355), **_fit_kwargs(params, "cover"))
         c.rect((23, 23, cw - 24, 380), outline=C_INK, width=1)
         gx0, gx1, gy0 = 28, cw - 28, 398
     else:
-        c.place_photo(img, (22, 22, 386, ch - 44), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (22, 22, 386, ch - 44), **_fit_kwargs(params, "cover"))
         c.rect((21, 21, 409, ch - 22), outline=C_INK, width=1)
         gx0, gx1, gy0 = 434, cw - 24, 24
 
@@ -1290,7 +1483,7 @@ def t_info_panel(img: Image.Image | None, ctx: dict, params: dict, extras: list[
             c.text((cw - 24, 54), f"{int(round(float(wf['temp'])))}°", _font(36, "bold", ff), C_INK, anchor="ra")
             c.text((cw - 24, 98), f"{city_label} · {wf['condition']}", _font(12, "regular", "sans"), C_INK, anchor="ra")
         c.line((24, 128, cw - 24, 128), C_INK, width=1)
-        c.place_photo(img, (24, 144, cw - 48, 390), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (24, 144, cw - 48, 390), **_fit_kwargs(params, "cover"))
         c.rect((23, 143, cw - 24, 535), outline=C_INK, width=1)
         y = 552
         if ctx.get("special_date"):
@@ -1305,7 +1498,7 @@ def t_info_panel(img: Image.Image | None, ctx: dict, params: dict, extras: list[
                 c.text((24, y + 6), subnote, _font(14, "regular", "sans"), C_INK, max_width=cw - 48, max_lines=4)
     else:
         # Landscape 2-column broadsheet: photo left (430px), structured data right
-        c.place_photo(img, (24, 56, 424, ch - 82), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (24, 56, 424, ch - 82), **_fit_kwargs(params, "cover"))
         c.rect((23, 55, 449, ch - 25), outline=C_INK, width=1)
 
         rx = 472
@@ -1401,7 +1594,7 @@ def t_anniversary(img: Image.Image | None, ctx: dict, params: dict, extras: list
         c.text((210, 110), event_title, _font(24, "bold", ff), C_INK, max_width=cw - 246, max_lines=2)
         c.text((210, 186), date_label, _font(12, "regular", "mono"), C_RED)
 
-        c.place_photo(img, (24, 246, cw - 48, 430), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (24, 246, cw - 48, 430), **_fit_kwargs(params, "cover"))
         c.rect((24, 246, cw - 24, 676), outline=C_INK, width=2)
         if caption and _show_caption(ctx, params):
             c.text((26, 696), caption, _font(15, "regular", "sans"), C_INK, max_width=cw - 52, max_lines=3)
@@ -1432,7 +1625,7 @@ def t_anniversary(img: Image.Image | None, ctx: dict, params: dict, extras: list
         if ctx.get("location"):
             c.text((376, ch - 42), ctx["location"][:18], _font(11, "regular", "sans"), C_INK, anchor="ra")
 
-        c.place_photo(img, (412, 22, cw - 434, ch - 44), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (412, 22, cw - 434, ch - 44), **_fit_kwargs(params, "cover"))
         c.rect((411, 21, cw - 21, ch - 21), outline=C_INK, width=2)
 
     _maybe_qr(c, ctx, params, cw - 82, ch - 82, size=54)
@@ -1468,7 +1661,7 @@ def t_weather_dress(img: Image.Image | None, ctx: dict, params: dict, extras: li
         c.line((24, 204, cw - 24, 204), C_INK, width=1)
         if advice:
             c.text((26, 218), advice, _font(16, "regular", ff), C_INK, max_width=cw - 52, max_lines=2)
-        c.place_photo(img, (24, 290, cw - 48, 444), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (24, 290, cw - 48, 444), **_fit_kwargs(params, "cover"))
         c.rect((23, 289, cw - 24, 735), outline=C_INK, width=1)
         if photo_caption and _show_caption(ctx, params):
             c.text((26, 752), photo_caption, _font(15, "bold", ff), C_INK, max_width=cw - 52, max_lines=1)
@@ -1502,7 +1695,7 @@ def t_weather_dress(img: Image.Image | None, ctx: dict, params: dict, extras: li
         foot = " · ".join([s for s in (ctx.get("weekday"), ctx.get("lunar")) if s])
         c.text((28, ch - 36), foot, _font(12, "regular", "sans"), C_INK)
 
-        c.place_photo(img, (438, 24, cw - 464, ch - (74 if photo_caption and _show_caption(ctx, params) else 48)), fit=_fit_mode(params, "cover"))
+        c.place_photo(img, (438, 24, cw - 464, ch - (74 if photo_caption and _show_caption(ctx, params) else 48)), **_fit_kwargs(params, "cover"))
         c.rect((437, 23, cw - 25, ch - (50 if photo_caption and _show_caption(ctx, params) else 24)), outline=C_INK, width=1)
         if photo_caption and _show_caption(ctx, params):
             c.text((438, ch - 38), photo_caption, _font(14, "bold", ff), C_INK, max_width=cw - 464, max_lines=1)
@@ -1523,7 +1716,7 @@ def t_voice_badge(img: Image.Image | None, ctx: dict, params: dict, extras: list
     date_label = _slot(params, "date_label", ctx.get("date_short") or "")
 
     bar_h = 180 if portrait else 128
-    c.place_photo(img, (24, 24, cw - 48, ch - bar_h - 36), fit=_fit_mode(params, "cover"))
+    c.place_photo(img, (24, 24, cw - 48, ch - bar_h - 36), **_fit_kwargs(params, "cover"))
     c.rect((23, 23, cw - 24, ch - bar_h - 11), outline=C_INK, width=1)
 
     # Audio sleeve console on warm paper
@@ -1561,14 +1754,21 @@ def t_voice_badge(img: Image.Image | None, ctx: dict, params: dict, extras: list
 def t_pure_canvas(img: Image.Image | None, ctx: dict, params: dict, extras: list[Image.Image], size: tuple[int, int]) -> ComposedTemplate:
     """13. 纯粹画布 · Pure Canvas — Zero-chrome full-bleed or clean-matted artwork."""
     cw, ch = size
-    fit = _fit_mode(params, "cover")
+    fit, matte = _fit_config(params, "cover")
     c = CrispCanvas(cw, ch, C_PAPER)
     corner_sign = _slot(params, "corner_sign", "")
 
-    if fit == "contain":
-        c.place_photo(img, (24, 24, cw - 48, ch - 48), fit="contain", bg_code=C_PAPER)
-    else:
+    if fit == "cover":
         c.place_photo(img, (0, 0, cw, ch), fit="cover")
+    elif fit == "blur":
+        c.place_photo(img, (0, 0, cw, ch), fit="blur")
+    elif fit == "smart":
+        if img is not None and _smart_prefers_cover(img.width, img.height, cw, ch):
+            c.place_photo(img, (0, 0, cw, ch), fit="cover")
+        else:
+            c.place_photo(img, (24, 24, cw - 48, ch - 48), fit="contain", matte_color="auto")
+    else:  # contain with the selected matte, keeping the historical 24px breathing margin
+        c.place_photo(img, (24, 24, cw - 48, ch - 48), fit="contain", matte_color=matte)
 
     if corner_sign and _show_caption(ctx, params):
         f = _font(12, "regular", "mono")
@@ -1687,7 +1887,18 @@ def _params_schema(*, supports_align: bool = False, supports_fit: bool = True, s
     if supports_align:
         props["caption_align"] = {"type": "string", "enum": ["left", "center", "right"], "default": "left", "label": "文字对齐"}
     if supports_fit:
-        props["fit_mode"] = {"type": "string", "enum": ["cover", "contain"], "default": "cover", "label": "照片适配"}
+        props["fit_mode"] = {
+            "type": "string",
+            "enum": list(FIT_MODES),
+            "default": "cover",
+            "label": "照片适配",
+        }
+        props["matte_color"] = {
+            "type": "string",
+            "enum": list(MATTE_COLORS),
+            "default": "paper",
+            "label": "照片留边",
+        }
     if supports_theme:
         props["theme_mode"] = {"type": "string", "enum": ["light", "dark"], "default": "light", "label": "刊面底色"}
     return {"type": "object", "properties": props}
