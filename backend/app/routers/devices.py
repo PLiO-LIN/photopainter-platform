@@ -1221,6 +1221,9 @@ async def link_device_album(device_id: str, payload: AlbumLinkIn, request: Reque
     link = db.get(DeviceAlbum, (device.id, album.id))
     if link is None:
         db.add(DeviceAlbum(device_id=device.id, album_id=album.id, added_by_user_id=actor.user.id))
+        # Sessions here disable autoflush. Persist the link before settings validation
+        # checks that every playback source is actually linked to this device.
+        db.flush()
     cfg = db.scalar(select(DeviceConfig).where(DeviceConfig.device_id == device.id).with_for_update())
     if cfg is not None:
         settings = copy.deepcopy(cfg.settings or {})

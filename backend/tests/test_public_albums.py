@@ -194,3 +194,68 @@ def test_device_proxy_can_see_public_album_photo_without_becoming_a_collaborator
     asset = SimpleNamespace(id=ASSET, owner_user_id=OWNER, status="active", media_type="image", source_device_id=None)
     assert devices_router._asset_visible_to_device(_ProxyDB(asset, public=True), device, ASSET) is asset
     assert devices_router._asset_visible_to_device(_ProxyDB(asset, public=False), device, ASSET) is None
+
+
+def test_linking_system_album_flushes_link_before_config_validation(monkeypatch):
+    """SessionLocal disables autoflush; validation must see the new device-album link."""
+    import asyncio
+
+    album = _album(is_system=True)
+    device = SimpleNamespace(id="temp-device", owner_user_id=OTHER)
+    cfg = SimpleNamespace(settings={}, version=1, updated_by_user_id=None, updated_at=None)
+    actor = _actor(OTHER, "user")
+    request = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
+    seen = {}
+
+    class DB:
+        flushed = False
+        committed = False
+        added_link = False
+
+        def get(self, model, key):
+            from app.models import Album, DeviceAlbum
+
+            if model is Album:
+                return album
+            if model is DeviceAlbum:
+                if self.added_link:
+                    assert self.flushed, "the new link must be flushed before reading it back"
+                return None
+            return None
+
+        def add(self, obj):
+            from app.models import DeviceAlbum
+
+            if isinstance(obj, DeviceAlbum):
+                self.added_link = True
+
+        def flush(self):
+            self.flushed = True
+
+        def scalar(self, _stmt):
+            return cfg
+
+        def commit(self):
+            self.committed = True
+
+    db = DB()
+    monkeypatch.setattr(devices_router, "_get_device", lambda *a, **k: (device, "owner"))
+
+    async def notify(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(devices_router.hub, "notify", notify)
+
+    def validate(_db, settings, device_id):
+        assert _db.flushed, "link must be written before settings validation"
+        seen["sources"] = settings["playback"]["sources"]
+        seen["version"] = cfg.version
+        return settings
+
+    monkeypatch.setattr(devices_router, "validate_device_settings", validate)
+    out = asyncio.run(
+        devices_router.link_device_album(device.id, devices_router.AlbumLinkIn(album_id=album.id), request, actor, db)
+    )
+    assert out == {"ok": True, "album_id": album.id, "config_version": 2}
+    assert seen == {"sources": [{"album_id": album.id, "weight": 1}], "version": 1}
+    assert db.flushed and db.committed
