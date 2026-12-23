@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Album as AlbumIcon, ArrowRight, Plus } from 'lucide-react'
-import { Button, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Textarea } from '../components/ui'
+import { Badge, Button, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Textarea } from '../components/ui'
 import { Thumb } from '../components/Thumb'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
@@ -135,7 +135,10 @@ export default function AlbumsPage() {
               </div>
               <div className="flex items-center justify-between gap-2 px-1.5 pt-3 pb-1">
                 <div className="min-w-0">
-                  <h2 className="truncate text-[17px] leading-6 font-medium text-ink">{al.name}</h2>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <h2 className="truncate text-[17px] leading-6 font-medium text-ink">{al.name}</h2>
+                    {al.is_system ? <Badge tone="sky">公共相册</Badge> : null}
+                  </div>
                   {al.description ? <p className="mt-0.5 truncate text-[12px] text-quiet">{al.description}</p> : null}
                 </div>
                 <ArrowRight className="size-4 shrink-0 text-icon transition-transform group-hover:translate-x-0.5" aria-hidden="true" />

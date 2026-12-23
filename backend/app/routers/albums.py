@@ -22,7 +22,7 @@ def _owned_album(db: Session, actor: Actor, album_id: str) -> Album:
     return album
 
 
-def album_public(db: Session, album: Album, include_items: bool = False) -> dict:
+def album_public(db: Session, album: Album, actor: Actor, include_items: bool = False) -> dict:
     items = list(db.scalars(select(AlbumItem).where(AlbumItem.album_id == album.id).order_by(AlbumItem.position, AlbumItem.added_at)))
     assets = []
     for it in items:
@@ -33,6 +33,7 @@ def album_public(db: Session, album: Album, include_items: bool = False) -> dict
     data = {
         "id": album.id, "name": album.name, "description": album.description,
         "cover_asset_id": cover_id, "is_system": album.is_system,
+        "can_edit": album.owner_user_id == actor.user.id or actor.user.role == "super_admin",
         "item_count": len(assets), "created_at": iso(album.created_at), "updated_at": iso(album.updated_at),
         "cover_url": f"/api/v1/media/{cover_id}/preview" if cover_id else None,
     }
@@ -59,14 +60,20 @@ class AlbumItemsIn(BaseModel):
 @router.get("")
 def list_albums(actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     rows = list(db.scalars(select(Album).where(Album.owner_user_id == actor.user.id).order_by(Album.created_at.desc())))
+    # The site-wide public album(s) are visible to every signed-in user.  They
+    # stay owned by the administrator and are shown first as the default picks.
+    public_rows = list(db.scalars(select(Album).where(Album.is_system.is_(True), Album.owner_user_id != actor.user.id)))
+    seen = {a.id for a in rows}
+    rows.extend([a for a in public_rows if a.id not in seen])
+    seen = {a.id for a in rows}
     # include albums shared via linked devices where the actor is an active collaborator
     from ..models import DeviceCollaborator
     shared_ids = [c.device_id for c in db.scalars(select(DeviceCollaborator).where(DeviceCollaborator.user_id == actor.user.id, DeviceCollaborator.status == "active"))]
     if shared_ids:
         linked = list(db.scalars(select(Album).join(DeviceAlbum, DeviceAlbum.album_id == Album.id).where(DeviceAlbum.device_id.in_(shared_ids), Album.owner_user_id != actor.user.id).distinct()))
-        seen = {a.id for a in rows}
         rows.extend([a for a in linked if a.id not in seen])
-    return {"items": [album_public(db, a) for a in rows]}
+    rows.sort(key=lambda a: (a.is_system, a.created_at), reverse=True)
+    return {"items": [album_public(db, a, actor) for a in rows]}
 
 
 @router.post("", status_code=201)
@@ -75,12 +82,15 @@ def create_album(payload: AlbumIn, request: Request, actor: Actor = Depends(get_
     db.add(album); db.flush()
     audit(db, action="album.create", resource_type="album", resource_id=album.id, user_id=actor.user.id, ip=client_ip(request))
     db.commit(); db.refresh(album)
-    return album_public(db, album, include_items=True)
+    return album_public(db, album, actor, include_items=True)
 
 
 @router.get("/{album_id}")
 def get_album(album_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    return album_public(db, _owned_album(db, actor, album_id), include_items=True)
+    album = db.get(Album, album_id)
+    if album is None or (not album.is_system and album.owner_user_id != actor.user.id and actor.user.role != "super_admin"):
+        raise not_found("Album")
+    return album_public(db, album, actor, include_items=True)
 
 
 @router.patch("/{album_id}")
@@ -100,7 +110,7 @@ def patch_album(album_id: str, payload: AlbumPatch, request: Request, actor: Act
             album.cover_asset_id = a.id
     audit(db, action="album.update", resource_type="album", resource_id=album.id, user_id=actor.user.id, ip=client_ip(request))
     db.commit(); db.refresh(album)
-    return album_public(db, album, include_items=True)
+    return album_public(db, album, actor, include_items=True)
 
 
 @router.delete("/{album_id}")
@@ -136,7 +146,7 @@ def add_album_items(album_id: str, payload: AlbumItemsIn, request: Request, acto
         pos += 1; added += 1
     audit(db, action="album.items.add", resource_type="album", resource_id=album.id, user_id=actor.user.id, details={"added": added}, ip=client_ip(request))
     db.commit()
-    return album_public(db, album, include_items=True)
+    return album_public(db, album, actor, include_items=True)
 
 
 @router.delete("/{album_id}/items/{asset_id}")
@@ -150,4 +160,4 @@ def remove_album_item(album_id: str, asset_id: str, request: Request, actor: Act
         album.cover_asset_id = None
     audit(db, action="album.items.remove", resource_type="album", resource_id=album.id, user_id=actor.user.id, details={"asset_id": asset_id}, ip=client_ip(request))
     db.commit()
-    return album_public(db, album, include_items=True)
+    return album_public(db, album, actor, include_items=True)

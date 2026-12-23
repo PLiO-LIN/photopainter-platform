@@ -132,6 +132,7 @@ export interface Album {
   description: string
   cover_asset_id: string | null
   is_system: boolean
+  can_edit: boolean
   item_count: number
   created_at: string
   updated_at: string

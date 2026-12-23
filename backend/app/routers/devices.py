@@ -28,6 +28,7 @@ from ..models import (
 from ..ratelimit import clear as rl_clear, hit as rl_hit, enforce as rl_enforce
 from ..security import hash_password, hash_token, new_token, sha256_hex
 from ..services import device_sync, render as render_service
+from ..services.public_albums import asset_in_system_album
 from ..services.e6 import FRAME_LEN, SUPPORTED_DITHERS, palette_profiles_public
 from ..services.media import AUDIO_EXTS
 from ..services.schedule import compute_next_sync
@@ -78,7 +79,7 @@ def _device_state_dict(db: Session, device: Device, state: DeviceState | None, c
     current_asset = None
     if asset is not None and asset.status in ("active", "trashed"):
         title = asset.title or asset.original_filename
-        owner_is_removed = asset.owner_user_id != device.owner_user_id and db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset.owner_user_id, DeviceCollaborator.status == "active")) is None
+        owner_is_removed = asset.owner_user_id != device.owner_user_id and db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset.owner_user_id, DeviceCollaborator.status == "active")) is None and not asset_in_system_album(db, asset.id)
         if owner_is_removed:
             title = "[已移除成员的内容]"
         current_asset = {
@@ -542,7 +543,7 @@ def config_preview(device_id: str, payload: ConfigPreviewIn, actor: Actor = Depe
         asset = db.get(MediaAsset, payload.asset_id)
         if asset is None or asset.status != "active" or asset.media_type != "image":
             raise APIError(422, "INVALID_ASSET", "请选择有效的照片")
-        if asset.owner_user_id != device.owner_user_id and asset.owner_user_id != actor.user.id:
+        if asset.owner_user_id != device.owner_user_id and asset.owner_user_id != actor.user.id and not asset_in_system_album(db, asset.id):
             raise not_found("Media")
     elif state and state.current_asset_id:
         asset = db.get(MediaAsset, state.current_asset_id)
@@ -688,6 +689,10 @@ def _asset_visible_to_device(db: Session, device: Device, asset_id: str) -> Medi
     c = db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset.owner_user_id, DeviceCollaborator.status == "active"))
     if c is not None and asset.source_device_id == device.id:
         return asset
+    # Site-wide public album photos are usable on any device whose viewer is
+    # allowed to see this device, regardless of who uploaded the photo.
+    if asset_in_system_album(db, asset.id):
+        return asset
     return None
 
 
@@ -761,6 +766,8 @@ def _assert_asset_for_device(db: Session, device: Device, actor: Actor, role: st
     if asset.owner_user_id == actor.user.id:
         return asset
     if asset.owner_user_id == device.owner_user_id and role in ("owner", "manager"):
+        return asset
+    if asset_in_system_album(db, asset.id):
         return asset
     raise not_found("Media")
 
@@ -1209,7 +1216,7 @@ def list_device_albums(device_id: str, actor: Actor = Depends(get_current_actor)
 async def link_device_album(device_id: str, payload: AlbumLinkIn, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     device, role = _get_device(db, actor, device_id, "manager")
     album = db.get(Album, payload.album_id)
-    if album is None or (album.owner_user_id not in (device.owner_user_id, actor.user.id)):
+    if album is None or (not album.is_system and album.owner_user_id not in (device.owner_user_id, actor.user.id)):
         raise not_found("Album")
     link = db.get(DeviceAlbum, (device.id, album.id))
     if link is None:

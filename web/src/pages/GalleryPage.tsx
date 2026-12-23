@@ -483,12 +483,14 @@ function DetailContent({
   onClose,
   onEditPhoto,
   reloadDetail,
+  readOnly = false,
 }: {
   asset: MediaDetail
   onChanged: () => void
   onClose: () => void
   onEditPhoto?: (a: MediaAsset) => void
   reloadDetail: () => void
+  readOnly?: boolean
 }) {
   const toast = useToast()
   const confirm = useConfirm()
@@ -650,11 +652,11 @@ function DetailContent({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => void toggleFavorite()} loading={acting && !saving}>
+          {!readOnly ? <Button variant="secondary" size="sm" onClick={() => void toggleFavorite()} loading={acting && !saving}>
             <Heart className={cx('size-4', asset.is_favorite && 'fill-[#b04a3c] text-[#b04a3c]')} aria-hidden="true" />
             {asset.is_favorite ? '取消收藏' : '收藏'}
-          </Button>
-          {!isTrashed ? (
+          </Button> : null}
+          {!readOnly && (!isTrashed ? (
             <>
               {!isAudio && onEditPhoto ? (
                 <Button
@@ -685,7 +687,7 @@ function DetailContent({
                 彻底删除
               </Button>
             </>
-          )}
+          ))}
           {!isAudio && asset.original_url ? (
             <a
               href={appUrl(asset.original_url)}
@@ -744,6 +746,44 @@ function DetailContent({
       </div>
 
       <div className="flex min-w-0 flex-col gap-4">
+        {readOnly ? (
+          <div className="flex min-w-0 flex-col gap-4">
+            <div>
+              <h3 className="text-[13px] font-medium text-muted">作品说明</h3>
+              <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-6 text-ink">{asset.story_text || '暂无说明'}</p>
+            </div>
+            {asset.location_name ? (
+              <div>
+                <h3 className="text-[13px] font-medium text-muted">地点</h3>
+                <p className="mt-1 text-[13px] text-ink">{asset.location_name}</p>
+              </div>
+            ) : null}
+            {asset.tags?.length ? (
+              <div>
+                <h3 className="text-[13px] font-medium text-muted">标签</h3>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {asset.tags.map((t) => <Badge key={t} tone="neutral">{t}</Badge>)}
+                </div>
+              </div>
+            ) : null}
+            {asset.albums.length > 0 ? (
+              <div>
+                <p className="mb-1.5 px-1 text-[13px] font-medium text-muted">所在相册</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {asset.albums.map((al) => (
+                    <Link key={al.id} to={`/albums/${al.id}`} onClick={onClose} className="inline-flex items-center gap-1 rounded-full bg-chip px-3 py-1.5 text-[12px] text-ink transition-colors hover:bg-chip-strong">
+                      {al.name}
+                      <ArrowUpRight className="size-3" aria-hidden="true" />
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <InlineNotice tone="neutral" title="公共相册只读">
+              照片由管理员维护。你可以在自己的设备中关联这个相册来轮播，也可以查看原图；如需调整照片或相册信息，请联系管理员。
+            </InlineNotice>
+          </div>
+        ) : (
         <form onSubmit={save} className="flex flex-col gap-3.5">
           <Field label="标题" htmlFor="detail-title">
             <Input id="detail-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="照片名称" />
@@ -784,8 +824,9 @@ function DetailContent({
             </Button>
           </div>
         </form>
+        )}
 
-        <VoiceSection asset={asset} onChanged={reloadDetail} />
+        {!readOnly ? <VoiceSection asset={asset} onChanged={reloadDetail} /> : null}
 
         {isTrashed ? (
           <InlineNotice tone="warn" title="在回收站中">
@@ -811,11 +852,13 @@ export function MediaDetailModal({
   onClose,
   onEditPhoto,
   onChanged,
+  readOnly = false,
 }: {
   assetId: string
   onClose: () => void
   onEditPhoto?: (a: MediaAsset) => void
   onChanged: () => void
+  readOnly?: boolean
 }) {
   const detailQ = useAsync((signal) => api.get<MediaDetail>(`/media/${assetId}`, { signal }), `media-detail:${assetId}`)
   const asset = detailQ.data
@@ -838,7 +881,7 @@ export function MediaDetailModal({
               {errorMessage(detailQ.error)}
             </InlineNotice>
           ) : null}
-          <DetailContent key={asset.id} asset={asset} onChanged={onChanged} onClose={onClose} onEditPhoto={onEditPhoto} reloadDetail={detailQ.reload} />
+          <DetailContent key={asset.id} asset={asset} onChanged={onChanged} onClose={onClose} onEditPhoto={onEditPhoto} reloadDetail={detailQ.reload} readOnly={readOnly} />
         </>
       ) : null}
     </Modal>
@@ -898,7 +941,10 @@ export default function GalleryPage() {
   }, listKey)
 
   const albumsQ = useAsync((signal) => api.get<{ items: Album[] }>('/albums', { signal }), 'gallery-albums')
-  const albums = albumsQ.data?.items ?? []
+  // The gallery upload / bulk "加入相册" actions may only target albums the
+  // signed-in user can edit.  Public system albums also appear in /albums but
+  // are read-only for everyone except their administrator owner.
+  const albums = useMemo(() => (albumsQ.data?.items ?? []).filter((a) => a.can_edit), [albumsQ.data])
   const effectiveAlbumId = targetAlbumId || albums[0]?.id || ''
 
   const items = useMemo(() => listQ.data?.items ?? [], [listQ.data])

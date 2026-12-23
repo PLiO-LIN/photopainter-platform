@@ -15,13 +15,14 @@ from ..audit import audit
 from ..config import settings
 from ..errors import APIError
 from ..models import (
-    AudioDelivery, ContentItem, ContentSource, Device, DeviceAlert, DeviceCollaborator, DeviceCommand,
+    Album, AlbumItem, DeviceAlbum, AudioDelivery, ContentItem, ContentSource, Device, DeviceAlert, DeviceCollaborator, DeviceCommand,
     DeviceConfig, DevicePlayHistory, DeviceState, DeviceSyncCache, DeviceSyncLog, DeviceTelemetry,
     DeviceTelemetryHourly, DisplayPlan, FirmwareRelease, FirmwareRollout, FirmwareRolloutDevice, Frame,
     MediaAsset, ScheduledAnnouncement, StorageObject, TakeoverEvent, VoiceClip, utcnow,
 )
 from . import render as render_service
 from .ota import HARDWARE_MODEL, compare_versions, is_downgrade
+from .public_albums import asset_ids_in_device_system_albums, asset_in_system_album
 from .schedule import compute_next_sync, in_dnd
 from .settings import default_device_settings, get_setting
 from .storage import issue_object_url
@@ -403,7 +404,7 @@ def _active_takeover(db: Session, device: Device, now: datetime, state: DeviceSt
             if asset is None or asset.status != "active":
                 ev.status = "cancelled"; continue
             # Removed collaborators' assets cannot be delivered.
-            if asset.owner_user_id != device.owner_user_id:
+            if asset.owner_user_id != device.owner_user_id and not asset_in_system_album(db, asset.id):
                 collab = db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset.owner_user_id, DeviceCollaborator.status == "active"))
                 if collab is None:
                     ev.status = "cancelled"; continue
@@ -486,12 +487,15 @@ def _pick_content_item(db: Session, device: Device, cfg: dict) -> dict | None:
 def _eligible_assets(db: Session, device: Device, cfg: dict, *, scene_album_id: str | None = None) -> list[MediaAsset]:
     owner_id = device.owner_user_id
     collab_ids = [c.user_id for c in db.scalars(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.status == "active"))]
+    # The normal pool is the device owner's photos plus active collaborators'
+    # uploads.  Photos from public/system albums linked to this device are also
+    # eligible even though they are owned by the administrator.
+    public_ids = asset_ids_in_device_system_albums(device.id)
+    visible = (MediaAsset.owner_user_id == owner_id) | MediaAsset.id.in_(public_ids)
     if collab_ids:
-        assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "active", MediaAsset.media_type == "image", ((MediaAsset.owner_user_id == owner_id) | ((MediaAsset.owner_user_id.in_(collab_ids)) & (MediaAsset.source_device_id == device.id))))))
-    else:
-        assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "active", MediaAsset.media_type == "image", MediaAsset.owner_user_id == owner_id)))
+        visible = visible | ((MediaAsset.owner_user_id.in_(collab_ids)) & (MediaAsset.source_device_id == device.id))
+    assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "active", MediaAsset.media_type == "image", visible)))
     if scene_album_id:
-        from ..models import AlbumItem, DeviceAlbum
         linked = db.get(DeviceAlbum, (device.id, scene_album_id))
         if linked is None:
             return []
@@ -502,7 +506,6 @@ def _eligible_assets(db: Session, device: Device, cfg: dict, *, scene_album_id: 
     sources = ((cfg.get("playback") or {}).get("sources") or [])
     album_ids = [s.get("album_id") for s in sources if isinstance(s, dict) and s.get("album_id")]
     if album_ids:
-        from ..models import AlbumItem, DeviceAlbum
         linked = {d.album_id for d in db.scalars(select(DeviceAlbum).where(DeviceAlbum.device_id == device.id))}
         allowed_albums = [aid for aid in album_ids if aid in linked]
         if not allowed_albums:
@@ -771,7 +774,7 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
             asset_p = db.get(MediaAsset, pending_plan.asset_id)
             if asset_p is None or asset_p.status != "active":
                 pending_plan.status = "cancelled"
-            elif asset_p.owner_user_id != device.owner_user_id and db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset_p.owner_user_id, DeviceCollaborator.status == "active")) is None:
+            elif asset_p.owner_user_id != device.owner_user_id and db.scalar(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.user_id == asset_p.owner_user_id, DeviceCollaborator.status == "active")) is None and not asset_in_system_album(db, asset_p.id):
                 pending_plan.status = "cancelled"
                 if pending_plan.takeover_id:
                     ev = db.get(TakeoverEvent, pending_plan.takeover_id)

@@ -280,6 +280,7 @@ export default function AlbumDetailPage() {
 
   const items = album?.items ?? []
   const coverId = album?.cover_asset_id ?? null
+  const canEdit = album?.can_edit === true
 
   async function setCover(asset: MediaAsset) {
     if (!album || busyId) return
@@ -374,28 +375,36 @@ export default function AlbumDetailPage() {
           title={
             <span className="flex flex-wrap items-center gap-3">
               {album.name}
-              {album.is_system ? <Badge tone="sky">系统相册</Badge> : null}
+              {album.is_system ? <Badge tone="sky">公共相册</Badge> : null}
             </span>
           }
           subtitle={
             album.description || (
+              canEdit ? (
               <span className="text-quiet">还没有描述。可以编辑相册，写下这段时光的关键词与故事。</span>
+              ) : (
+                <span className="text-quiet">由管理员维护的全站公共相册。</span>
+              )
             )
           }
           actions={
-            <>
-              <Button variant="secondary" onClick={() => setEditOpen(true)}>
-                <Pencil className="size-4" aria-hidden="true" />
-                编辑相册
-              </Button>
-              <Button variant="primary" onClick={() => setPickerOpen(true)}>
-                <ImagePlus className="size-4" aria-hidden="true" />
-                添加照片
-              </Button>
-              <IconButton label="删除相册" onClick={() => void deleteAlbum()} disabled={deleting} className="text-danger hover:bg-danger-soft">
-                <Trash2 className="size-[18px]" aria-hidden="true" />
-              </IconButton>
-            </>
+            canEdit ? (
+              <>
+                <Button variant="secondary" onClick={() => setEditOpen(true)}>
+                  <Pencil className="size-4" aria-hidden="true" />
+                  编辑相册
+                </Button>
+                <Button variant="primary" onClick={() => setPickerOpen(true)}>
+                  <ImagePlus className="size-4" aria-hidden="true" />
+                  添加照片
+                </Button>
+                <IconButton label="删除相册" onClick={() => void deleteAlbum()} disabled={deleting} className="text-danger hover:bg-danger-soft">
+                  <Trash2 className="size-[18px]" aria-hidden="true" />
+                </IconButton>
+              </>
+            ) : (
+              <Badge tone="neutral">只读 · 管理员维护</Badge>
+            )
           }
         />
         <div className="flex flex-wrap items-center gap-2 text-[12px] text-quiet">
@@ -422,8 +431,8 @@ export default function AlbumDetailPage() {
         <EmptyState
           icon={ImagePlus}
           title="这个相册还是空的"
-          description="从图库挑选照片加入相册，再把相册设为相框的轮播来源，让同一段时光轮流亮起。"
-          action={
+          description={canEdit ? '从图库挑选照片加入相册，再把相册设为相框的轮播来源，让同一段时光轮流亮起。' : '管理员还没有向公共相册添加照片。'}
+          action={canEdit ? (
             <>
               <Button variant="primary" onClick={() => setPickerOpen(true)}>
                 <ImagePlus className="size-4" aria-hidden="true" />
@@ -434,7 +443,7 @@ export default function AlbumDetailPage() {
                 上传新照片
               </Link>
             </>
-          }
+          ) : undefined}
         />
       ) : (
         <section aria-label="相册照片">
@@ -472,7 +481,7 @@ export default function AlbumDetailPage() {
                       </p>
                     </div>
                   </button>
-                  <div className="flex items-center gap-1 px-1.5 pt-1 pb-1.5">
+                  {canEdit ? <div className="flex items-center gap-1 px-1.5 pt-1 pb-1.5">
                     <Button
                       variant="ghost"
                       size="sm"
@@ -494,12 +503,12 @@ export default function AlbumDetailPage() {
                     >
                       <X className="size-4" aria-hidden="true" />
                     </IconButton>
-                  </div>
+                  </div> : null}
                 </article>
               )
             })}
 
-            <button
+            {canEdit ? <button
               type="button"
               onClick={() => setPickerOpen(true)}
               className="flex min-h-[210px] flex-col items-center justify-center gap-2 rounded-[26px] bg-surface/75 text-muted shadow-soft transition-all hover:bg-surface hover:text-ink hover:shadow-float"
@@ -508,7 +517,7 @@ export default function AlbumDetailPage() {
                 <Plus className="size-5" aria-hidden="true" />
               </span>
               <span className="text-[13px] font-medium">继续添加照片</span>
-            </button>
+            </button> : null}
           </div>
         </section>
       )}
@@ -536,7 +545,8 @@ export default function AlbumDetailPage() {
         <MediaDetailModal
           assetId={detailId}
           onClose={() => setDetailId(null)}
-          onEditPhoto={(a) => setEditorAsset(a)}
+          readOnly={!canEdit}
+          onEditPhoto={canEdit ? (a) => setEditorAsset(a) : undefined}
           onChanged={() => albumQ.reload()}
         />
       ) : null}

@@ -44,7 +44,7 @@ def asset_summary(asset: MediaAsset) -> dict:
     }
 
 
-def asset_detail(db: Session, asset: MediaAsset) -> dict:
+def asset_detail(db: Session, asset: MediaAsset, viewer: User | None = None) -> dict:
     data = asset_summary(asset)
     data.update({
         "sha256_original": asset.sha256_original,
@@ -59,9 +59,14 @@ def asset_detail(db: Session, asset: MediaAsset) -> dict:
     })
     from ..models import AlbumItem, Album
     albums = list(db.scalars(select(Album).join(AlbumItem, AlbumItem.album_id == Album.id).where(AlbumItem.asset_id == asset.id, Album.owner_user_id == asset.owner_user_id)))
-    data["albums"] = [{"id": a.id, "name": a.name} for a in albums]
+    # A recipient of a public-album photo must not discover the owner's other,
+    # private albums (or listen to their voice clips) through the asset detail.
+    is_owner_or_admin = viewer is None or asset.owner_user_id == viewer.id or viewer.role == "super_admin"
+    if not is_owner_or_admin:
+        albums = [a for a in albums if a.is_system]
+    data["albums"] = [{"id": a.id, "name": a.name, "is_system": a.is_system} for a in albums]
     clips = list(db.scalars(select(VoiceClip).where(VoiceClip.asset_id == asset.id, VoiceClip.deleted_at.is_(None)).order_by(VoiceClip.created_at.desc())))
-    data["voice_clips"] = [voice_public(c) for c in clips]
+    data["voice_clips"] = [voice_public(c) for c in clips] if is_owner_or_admin else []
     return data
 
 
@@ -76,12 +81,24 @@ def voice_public(clip: VoiceClip) -> dict:
     }
 
 
-def get_owned_asset(db: Session, actor: Actor, asset_id: str, *, allow_trashed: bool = True, allow_purged: bool = False) -> MediaAsset:
+def get_owned_asset(
+    db: Session,
+    actor: Actor,
+    asset_id: str,
+    *,
+    allow_trashed: bool = True,
+    allow_purged: bool = False,
+    allow_public: bool = False,
+) -> MediaAsset:
     asset = db.get(MediaAsset, asset_id)
     if asset is None:
         raise not_found("Media")
     if asset.owner_user_id != actor.user.id and actor.user.role != "super_admin":
-        raise not_found("Media")
+        # Photos curated into a site-wide system album are read-only for other
+        # users.  Mutating routes keep allow_public=False and remain owner-only.
+        from ..services.public_albums import asset_in_system_album
+        if not (allow_public and asset.status == "active" and asset_in_system_album(db, asset.id)):
+            raise not_found("Media")
     if asset.status == "purged" and not allow_purged:
         raise APIError(410, "ASSET_PURGED", "This asset has been permanently purged")
     if asset.status == "trashed" and not allow_trashed:
@@ -135,7 +152,7 @@ async def upload_media(
     audit(db, action="media.upload", resource_type="media", resource_id=asset.id, user_id=actor.user.id, details={"media_type": asset.media_type, "bytes": len(data)}, ip=client_ip(request))
     db.commit()
     db.refresh(asset)
-    return asset_detail(db, asset)
+    return asset_detail(db, asset, actor.user)
 
 
 @router.get("/media")
@@ -188,8 +205,8 @@ def list_media(
 
 @router.get("/media/{asset_id}")
 def get_media(asset_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True, allow_purged=True)
-    return asset_detail(db, asset)
+    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True, allow_purged=True, allow_public=True)
+    return asset_detail(db, asset, actor.user)
 
 
 class MediaPatch(BaseModel):
@@ -224,7 +241,7 @@ def patch_media(asset_id: str, payload: MediaPatch, request: Request, actor: Act
             raise APIError(422, "INVALID_DATE", "captured_at must be ISO-8601")
     audit(db, action="media.update", resource_type="media", resource_id=asset.id, user_id=actor.user.id, details={"fields": [k for k, v in payload.model_dump().items() if v is not None]}, ip=client_ip(request))
     db.commit(); db.refresh(asset)
-    return asset_detail(db, asset)
+    return asset_detail(db, asset, actor.user)
 
 
 @router.delete("/media/{asset_id}")
@@ -283,7 +300,7 @@ def _serve_object(db: Session, object_id: str | None, *, cache: str = "private, 
 
 @router.get("/media/{asset_id}/thumbnail")
 def media_thumbnail(asset_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True)
+    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True, allow_public=True)
     if asset.media_type != "image":
         raise APIError(404, "THUMBNAIL_NOT_AVAILABLE", "Audio has no thumbnail")
     return _serve_object(db, asset.thumb_object_id)
@@ -291,7 +308,7 @@ def media_thumbnail(asset_id: str, actor: Actor = Depends(get_current_actor), db
 
 @router.get("/media/{asset_id}/preview")
 def media_preview(asset_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True)
+    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True, allow_public=True)
     if asset.media_type == "image":
         return _serve_object(db, asset.preview_object_id)
     return _serve_object(db, asset.preview_object_id)
@@ -299,7 +316,7 @@ def media_preview(asset_id: str, actor: Actor = Depends(get_current_actor), db: 
 
 @router.get("/media/{asset_id}/original")
 def media_original(asset_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True)
+    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True, allow_public=True)
     obj = db.get(StorageObject, asset.original_object_id)
     if obj is None:
         raise not_found("Object")
@@ -313,7 +330,7 @@ def media_original(asset_id: str, actor: Actor = Depends(get_current_actor), db:
 
 @router.get("/media/{asset_id}/content")
 def media_content(asset_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True)
+    asset = get_owned_asset(db, actor, asset_id, allow_trashed=True, allow_public=True)
     obj = db.get(StorageObject, asset.preview_object_id if asset.media_type == "audio" else asset.original_object_id)
     if obj is None:
         raise not_found("Object")

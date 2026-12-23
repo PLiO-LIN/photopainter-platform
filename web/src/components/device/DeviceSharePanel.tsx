@@ -92,7 +92,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
   const allAlbums = useMemo(() => albumsQ.data?.items ?? [], [albumsQ.data])
   const linkedAlbums = useMemo(() => linkedQ.data?.items ?? [], [linkedQ.data])
   const linkedIds = useMemo(() => new Set(linkedAlbums.map((a) => a.id)), [linkedAlbums])
-  const availableAlbums = useMemo(() => allAlbums.filter((a) => !linkedIds.has(a.id)), [allAlbums, linkedIds])
+  const availableAlbums = useMemo(() => allAlbums.filter((a) => !linkedIds.has(a.id) && (a.can_edit || a.is_system)), [allAlbums, linkedIds])
 
   /* ---------------------------------------------- collaborators state */
   const [email, setEmail] = useState('')
@@ -678,7 +678,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
               <p className="mt-2 text-[12px] text-warn">相册列表读取失败：{errorMessage(albumsQ.error)} <button type="button" onClick={albumsQ.reload} className="font-medium text-link hover:underline">重试</button></p>
             ) : availableAlbums.length === 0 ? (
               <p className="mt-1.5 text-[12px] leading-5 text-quiet">
-                {allAlbums.length === 0 ? '你还没有相册。' : '你的相册都已经关联到这台设备了。'}
+                {allAlbums.length === 0 ? '你还没有相册。' : '可关联的相册都已经关联到这台设备了。'}
                 <Link to="/albums" className="ml-1 font-medium text-link hover:underline">前往相册</Link>
               </p>
             ) : (
@@ -687,7 +687,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
                   <Select id="link-album-select" value={effectiveAlbumToLink} onChange={(e) => setAlbumToLink(e.target.value)}>
                     {availableAlbums.map((a) => (
                       <option key={a.id} value={a.id}>
-                        {a.name}
+                        {a.is_system ? '公共相册 · ' : ''}{a.name}
                         {typeof a.item_count === 'number' ? `（${a.item_count} 张）` : ''}
                       </option>
                     ))}
@@ -699,7 +699,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
                 </Button>
               </div>
             )}
-            <p className="mt-2 text-[11px] leading-4 text-quiet">关联后会自动把相册加入播放来源；如需调整权重或选片顺序，请到「设备配置 → 轮播与播放」。合作者只能关联自己名下的相册。</p>
+            <p className="mt-2 text-[11px] leading-4 text-quiet">关联后会自动把相册加入播放来源；如需调整权重或选片顺序，请到「设备配置 → 轮播与播放」。合作者可以关联自己名下的相册及全站公共相册。</p>
           </div>
         ) : (
           <p className="mt-3 px-1 text-[12px] leading-5 text-quiet">关联或取消关联相册需要管理员及以上角色；你当前是{ROLE_LABEL[role] || role}。</p>
