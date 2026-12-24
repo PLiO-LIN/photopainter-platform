@@ -274,7 +274,7 @@ export default function GuestUploadPage() {
             <p className="flex items-start gap-2 text-[12px] leading-5 text-muted">
               <Info className="mt-0.5 size-4 shrink-0 text-icon" aria-hidden="true" />
               {result.delivered_hint
-                ? '相框已连接实时通道，并收到「有新照片」的提示。它会在下一次同步时取回并显示这张照片；如果主人设置了勿扰或播放队列，可能会稍晚出现。'
+                ? '相框已连接实时通道，并收到「有新照片」的提示。它会在下一次同步时取回并显示这张照片；如果主人设置了勿扰或播放设置，可能会稍晚出现。'
                 : '照片已安全进入等待队列。相框会在下一次同步或唤醒时取回并显示；具体时间取决于相框的电量与刷新计划。'}
             </p>
           </div>

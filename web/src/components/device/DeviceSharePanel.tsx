@@ -274,7 +274,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
       const res = await api.post<{ ok: boolean; album_id: string; config_version?: number }>(`/devices/${deviceId}/albums`, { album_id: albumId })
       toast.success(
         '相册已关联',
-        `「${album?.name || '相册'}」已加入轮播来源${typeof res.config_version === 'number' ? `，生成配置 v${res.config_version}` : ''}；可在「切图间隔与轮播」选择要播放的相册与顺序/随机模式。`,
+        `「${album?.name || '相册'}」已加入播放内容${typeof res.config_version === 'number' ? `，生成配置 v${res.config_version}` : ''}；可在设备页「播放设置」里统一选择相册、多张图和播放方式。`,
       )
       setAlbumToLink('')
       linkedQ.reload()
@@ -627,7 +627,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
               compact
               icon={AlbumIcon}
               title="还没有关联相册"
-              description="关联一个相册后，相框会自动从里面挑照片轮播；也可以把相册里当前的照片通过「投送」临时送过去。"
+              description="关联一个相册后，相框会从里面挑照片轮播；也可以把相册里当前的照片通过「投送」临时送过去。"
               action={
                 availableAlbums.length > 0 && canManage ? (
                   <span className="text-[12px] text-quiet">从下方选择相册并点击「关联到设备」。</span>
@@ -702,7 +702,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
                 </Button>
               </div>
             )}
-            <p className="mt-2 text-[11px] leading-4 text-quiet">关联后会自动把相册加入播放来源；如需调整权重或选片顺序，请到「设备配置 → 轮播与播放」。合作者可以关联自己名下的相册及全站公共相册。</p>
+            <p className="mt-2 text-[11px] leading-4 text-quiet">关联后会先把相册加入这台设备的播放内容；更常用的方式是在设备页「播放设置」里直接选择相册、多张图和播放方式。合作者可以关联自己名下的相册及全站公共相册。</p>
           </div>
         ) : (
           <p className="mt-3 px-1 text-[12px] leading-5 text-quiet">关联或取消关联相册需要管理员及以上角色；你当前是{ROLE_LABEL[role] || role}。</p>

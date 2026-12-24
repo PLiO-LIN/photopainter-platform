@@ -12,6 +12,7 @@ import {
   Frame as FrameIcon,
   Heart,
   LayoutDashboard,
+  ListMusic,
   Lock,
   LockOpen,
   Palette,
@@ -52,6 +53,7 @@ import {
   DeviceScheduleModal,
 } from '../components/device/DeviceConfigModals'
 import { DeviceDataPanel } from '../components/device/DeviceDataPanel'
+import { DevicePlaybackModal } from '../components/device/DevicePlaybackModal'
 import { DeliveryProgress } from '../components/device/DeliveryProgress'
 import { DeviceSharePanel } from '../components/device/DeviceSharePanel'
 import { useConfirm } from '../context/ConfirmContext'
@@ -72,7 +74,14 @@ import type {
 } from '../lib/types'
 
 type DevTab = 'overview' | 'data' | 'share'
-type ActiveModal = null | 'display' | 'schedule' | 'audio' | 'announcements' | 'hardware'
+type ActiveModal = null | 'display' | 'playback' | 'schedule' | 'audio' | 'announcements' | 'hardware'
+
+const PLAY_ORDER_LABEL: Record<string, string> = {
+  weighted: '加权随机',
+  shuffle: '随机循环',
+  sequential: '顺序循环',
+  recent: '最新优先',
+}
 
 const nowMs = (): number => Date.now()
 
@@ -274,6 +283,19 @@ export default function DeviceDetailPage() {
   const activeTemplateName = config?.options.templates?.find((t) => t.id === activeTemplateId)?.name || (activeTemplateId === 'pure_canvas_v1' ? '无模板' : activeTemplateId)
   const activeChannel = (state?.power_source || detail.power_source) === 'usb' ? config?.settings.refresh?.usb : config?.settings.refresh?.battery
   const scheduleSummary = formatIntervalLabel(activeChannel || config?.settings.refresh?.battery)
+  const playbackSummary = (() => {
+    if (!queue) return ''
+    const playback = queue.playback
+    const sourceAlbums = playback.source_album_ids?.length ?? 0
+    const pinnedPhotos = playback.asset_ids?.length ?? 0
+    if (sourceAlbums === 0 && pinnedPhotos === 1) return '单图播放'
+    const order = PLAY_ORDER_LABEL[playback.order] || playback.order || '轮播'
+    if (sourceAlbums === 0 && pinnedPhotos === 0) return `全部可用照片 · ${order}`
+    const parts: string[] = []
+    if (sourceAlbums > 0) parts.push(`${sourceAlbums} 本相册`)
+    if (pinnedPhotos > 0) parts.push(`${pinnedPhotos} 张单图`)
+    return `${parts.join(' + ')} · ${order}`
+  })()
   const aiEnabled = config?.settings.ai?.enabled ?? detail.ai_enabled ?? false
   const activeDeliveryPlanId =
     state?.current_plan && ['planned', 'delivered'].includes(state.current_plan.status)
@@ -703,22 +725,23 @@ export default function DeviceDetailPage() {
               </div>
             </section>
 
-            {/* Photo Playback Queue */}
+            {/* What the frame will play next */}
             <section className="rounded-[24px] squircle bg-surface p-4 shadow-soft md:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-[16px] font-medium text-ink">播放队列</h2>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <h2 className="text-[16px] font-medium text-ink">接下来播放</h2>
                   {queue ? <span className="tabular text-[12px] text-quiet">{queue.total_eligible} 张</span> : null}
+                  {playbackSummary ? <span className="text-[12px] text-quiet">· {playbackSummary}</span> : null}
                 </div>
                 <div className="flex items-center gap-2">
                   {canManage ? (
                     <button
                       type="button"
-                      onClick={() => setActiveModal('schedule')}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-canvas px-3 text-[12px] font-medium text-ink transition-colors hover:bg-chip"
+                      onClick={() => setActiveModal('playback')}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-[12px] font-medium text-black transition-colors hover:bg-primary-deep"
                     >
-                      <Clock3 className="size-3.5 text-icon" aria-hidden="true" />
-                      {scheduleSummary}
+                      <ListMusic className="size-3.5" aria-hidden="true" />
+                      播放设置
                     </button>
                   ) : null}
                   <IconButton label="刷新队列" size="sm" onClick={queueQ.reload} className="h-8 w-8">
@@ -789,15 +812,16 @@ export default function DeviceDetailPage() {
               ) : queue && queue.total_eligible === 0 && canManage ? (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[16px] squircle bg-canvas px-4 py-3 text-left">
                   <p className="text-[12px] leading-5 text-quiet">
-                    还没有可轮播的照片：先把相册关联到设备。也可在任意相册页点「用于相框轮播」。
+                    还没有可轮播的照片：点「播放设置」选相册、多张照片，或单独固定一张照片。
                   </p>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Link
-                      to={`/devices/${deviceId}?tab=share`}
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal('playback')}
                       className="inline-flex h-8 items-center rounded-full bg-primary px-3.5 text-[12px] font-medium text-black hover:bg-primary-deep"
                     >
-                      去共享与相册关联
-                    </Link>
+                      选择播放内容
+                    </button>
                     <Link
                       to="/albums?tab=public"
                       className="inline-flex h-8 items-center rounded-full bg-surface px-3.5 text-[12px] font-medium text-muted shadow-soft hover:text-ink"
@@ -824,8 +848,14 @@ export default function DeviceDetailPage() {
                 onClick={() => setActiveModal('display')}
               />
               <LaunchRow
+                icon={ListMusic}
+                label="播放内容与顺序"
+                value={playbackSummary || '选择照片与播放方式'}
+                onClick={() => setActiveModal('playback')}
+              />
+              <LaunchRow
                 icon={Clock3}
-                label="切图间隔与轮播"
+                label="切图间隔与高级规则"
                 value={scheduleSummary}
                 onClick={() => setActiveModal('schedule')}
               />
@@ -867,6 +897,15 @@ export default function DeviceDetailPage() {
       {/* Secondary Modals */}
       <DeviceDisplayModal
         open={activeModal === 'display'}
+        deviceId={deviceId}
+        config={config}
+        canManage={canManage}
+        onClose={() => setActiveModal(null)}
+        onSaved={() => refreshAll()}
+      />
+
+      <DevicePlaybackModal
+        open={activeModal === 'playback'}
         deviceId={deviceId}
         config={config}
         canManage={canManage}

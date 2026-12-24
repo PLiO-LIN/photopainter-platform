@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { LoaderCircle, MoreHorizontal, MousePointer2, Plus, Star, X } from 'lucide-react'
+import { Check, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Star, X } from 'lucide-react'
 import { Thumb } from '../Thumb'
 import { cx, fmtBytes } from '../../lib/format'
 import type { MediaAsset } from '../../lib/types'
@@ -11,6 +11,9 @@ interface AlbumMasonryProps {
   coverId: string | null
   canEdit: boolean
   busy: BusyAction
+  selectionMode?: boolean
+  selectedIds?: ReadonlySet<string>
+  onToggleSelect?: (asset: MediaAsset) => void
   onOpen: (asset: MediaAsset) => void
   onSetCover: (asset: MediaAsset) => void
   onRemove: (asset: MediaAsset) => void
@@ -39,7 +42,19 @@ function columnCount(width: number) {
  * grid track to express the measured height. The DOM stays in album order for keyboard
  * and screen-reader navigation; only the grid placement is calculated.
  */
-export function AlbumMasonry({ items, coverId, canEdit, busy, onOpen, onSetCover, onRemove, onAdd }: AlbumMasonryProps) {
+export function AlbumMasonry({
+  items,
+  coverId,
+  canEdit,
+  busy,
+  selectionMode = false,
+  selectedIds,
+  onToggleSelect,
+  onOpen,
+  onSetCover,
+  onRemove,
+  onAdd,
+}: AlbumMasonryProps) {
   const gridRef = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<{ width: number; gap: number } | null>(null)
 
@@ -95,15 +110,19 @@ export function AlbumMasonry({ items, coverId, canEdit, busy, onOpen, onSetCover
   return (
     <section aria-label="相册照片">
       <div className="mb-3 flex items-center justify-between gap-3 px-1 text-[12px] leading-4 text-quiet">
-        <span>按原始画幅排布</span>
-        <span className="photo-hint-hover items-center gap-1.5">
-          <MousePointer2 className="size-3.5" aria-hidden="true" />
-          移到照片上看详情
-        </span>
-        <span className="photo-hint-tap items-center gap-1.5">
-          <MousePointer2 className="size-3.5" aria-hidden="true" />
-          点按照片看详情
-        </span>
+        <span>{selectionMode ? '点按照片勾选或取消' : '按原始画幅排布'}</span>
+        {!selectionMode ? (
+          <>
+            <span className="photo-hint-hover items-center gap-1.5">
+              <MousePointer2 className="size-3.5" aria-hidden="true" />
+              移到照片上看详情
+            </span>
+            <span className="photo-hint-tap items-center gap-1.5">
+              <MousePointer2 className="size-3.5" aria-hidden="true" />
+              点按照片看详情
+            </span>
+          </>
+        ) : null}
       </div>
 
       <div
@@ -117,7 +136,9 @@ export function AlbumMasonry({ items, coverId, canEdit, busy, onOpen, onSetCover
                 key={asset.id}
                 className={cx(
                   'photo-tile group relative min-w-0 transition-[z-index] hover:z-20 focus-within:z-20',
-                  coverId === asset.id && 'rounded-[20px] ring-2 ring-[#e8c53a]/90 ring-offset-2 ring-offset-canvas',
+                  selectionMode && selectedIds?.has(asset.id)
+                    ? 'rounded-[20px] ring-2 ring-[#0b57d0] ring-offset-2 ring-offset-canvas'
+                    : !selectionMode && coverId === asset.id && 'rounded-[20px] ring-2 ring-[#e8c53a]/90 ring-offset-2 ring-offset-canvas',
                 )}
                 style={{ gridColumn: placement.column + 1, gridRow: `${placement.rowStart} / span ${placement.rowSpan}` }}
               >
@@ -126,6 +147,9 @@ export function AlbumMasonry({ items, coverId, canEdit, busy, onOpen, onSetCover
                   isCover={coverId === asset.id}
                   canEdit={canEdit}
                   busy={busy}
+                  selectionMode={selectionMode}
+                  selected={!!selectionMode && !!selectedIds?.has(asset.id)}
+                  onToggleSelect={onToggleSelect}
                   onOpen={onOpen}
                   onSetCover={onSetCover}
                   onRemove={onRemove}
@@ -136,7 +160,7 @@ export function AlbumMasonry({ items, coverId, canEdit, busy, onOpen, onSetCover
             ))
           : null}
 
-        {layout && addPlacement && onAdd ? (
+        {layout && addPlacement && onAdd && !selectionMode ? (
           <button
             type="button"
             onClick={onAdd}
@@ -159,6 +183,9 @@ function PhotoTile({
   isCover,
   canEdit,
   busy,
+  selectionMode,
+  selected,
+  onToggleSelect,
   onOpen,
   onSetCover,
   onRemove,
@@ -169,6 +196,9 @@ function PhotoTile({
   isCover: boolean
   canEdit: boolean
   busy: BusyAction
+  selectionMode: boolean
+  selected: boolean
+  onToggleSelect?: (asset: MediaAsset) => void
   onOpen: (asset: MediaAsset) => void
   onSetCover: (asset: MediaAsset) => void
   onRemove: (asset: MediaAsset) => void
@@ -213,13 +243,18 @@ function PhotoTile({
     if (!canEdit) setMenuOpen(false)
   }, [canEdit])
 
+  useEffect(() => {
+    if (selectionMode) setMenuOpen(false)
+  }, [selectionMode])
+
   return (
     <>
       <button
         type="button"
-        onClick={() => onOpen(asset)}
-        aria-label={`查看 ${title} 详情`}
-        aria-describedby={detailsId}
+        onClick={() => (selectionMode ? onToggleSelect?.(asset) : onOpen(asset))}
+        aria-label={selectionMode ? `${selected ? '取消选择' : '选择'}照片 ${title}` : `查看 ${title} 详情`}
+        aria-describedby={selectionMode ? undefined : detailsId}
+        aria-pressed={selectionMode ? selected : undefined}
         className="relative block w-full rounded-[20px] text-left outline-none focus-visible:ring-2 focus-visible:ring-link focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
         style={{ aspectRatio: `${width} / ${height}` }}
       >
@@ -234,7 +269,19 @@ function PhotoTile({
           imgClassName="transition-[opacity,transform] duration-500 ease-out group-hover:scale-[1.012]"
         />
 
-        {isCover ? (
+        {selectionMode ? (
+          <span
+            aria-hidden="true"
+            className={cx(
+              'pointer-events-none absolute top-2 right-2 z-30 flex size-7 items-center justify-center rounded-full border-2 border-white shadow-soft transition-colors',
+              selected ? 'bg-primary text-black' : 'bg-black/25 text-transparent',
+            )}
+          >
+            <Check className="size-4" strokeWidth={3} />
+          </span>
+        ) : null}
+
+        {!selectionMode && isCover ? (
           <span className="pointer-events-none absolute top-2 left-2 z-20 inline-flex items-center gap-1 rounded-full bg-white/92 px-2.5 py-1 text-[11px] leading-4 font-medium text-ink shadow-soft backdrop-blur-md">
             <Star className="size-3 fill-[#e8c53a] text-[#b8961f]" aria-hidden="true" />
             相册封面
@@ -286,7 +333,7 @@ function PhotoTile({
         </span>
       </button>
 
-      {canEdit ? (
+      {canEdit && !selectionMode ? (
         <>
           {/* Fine pointers get the two frequent actions directly after hover/focus. */}
           <div className="photo-tile-actions absolute top-2 right-2 z-30 flex items-center gap-1.5">

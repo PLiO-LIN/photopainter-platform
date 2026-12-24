@@ -149,7 +149,7 @@ export default function AlbumsPage() {
 
           {tab === 'mine' ? (
             <section id="albums-panel-mine" role="tabpanel" aria-labelledby="albums-tab-mine" className="flex flex-col gap-3">
-              <p className="text-[13px] leading-5 text-muted">你自己的相册都在这里，不会和公共图库混在一起。相册仅你与获得设备访问权的合作者可见，也可以加入播放队列。</p>
+              <p className="text-[13px] leading-5 text-muted">你自己的相册都在这里，不会和公共图库混在一起。相册仅你与获得设备访问权的合作者可见，也可以在设备的「播放设置」里直接选择轮播。</p>
               {ownAlbums.length > 0 ? (
               <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
                 {ownAlbums.map((al) => <AlbumCard key={al.id} album={al} fromTab="mine" />)}
@@ -160,7 +160,7 @@ export default function AlbumsPage() {
                     <AlbumIcon className="size-5" strokeWidth={1.6} aria-hidden="true" />
                   </div>
                   <p className="mt-3 text-[15px] font-medium text-ink">还没有自己的相册</p>
-                  <p className="mx-auto mt-1 max-w-md text-[13px] leading-5 text-muted">把喜欢的照片收进来，之后也更容易按相册加入播放队列。</p>
+                  <p className="mx-auto mt-1 max-w-md text-[13px] leading-5 text-muted">把喜欢的照片收进来，之后在设备里选相册播放就更方便。</p>
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
                       <Plus className="size-4" aria-hidden="true" />
@@ -175,7 +175,7 @@ export default function AlbumsPage() {
             </section>
           ) : (
             <section id="albums-panel-public" role="tabpanel" aria-labelledby="albums-tab-public" className="flex flex-col gap-3">
-              <p className="text-[13px] leading-5 text-muted">全站公共图库，由管理员按类目整理。所有已登录用户可只读浏览、查看大图，并选择其中几个相册或照片加入自己的播放队列或投放到相框。</p>
+              <p className="text-[13px] leading-5 text-muted">全站公共图库，由管理员按类目整理。所有已登录用户可只读浏览、勾选照片或整本保存到我的相册（仅引用原图），之后在设备的「播放设置」里选择轮播。</p>
               {publicAlbums.length > 0 ? (
                 <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
                   {publicAlbums.map((al) => <AlbumCard key={al.id} album={al} fromTab="public" />)}

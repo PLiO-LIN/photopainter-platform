@@ -16,7 +16,6 @@ import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
 import NotFoundPage from './pages/NotFoundPage'
 import PairPage from './pages/PairPage'
-import PlaybackQueuesPage from './pages/PlaybackQueuesPage'
 import PublicDevicePage from './pages/PublicDevicePage'
 import RegisterPage from './pages/RegisterPage'
 import SetupPage from './pages/SetupPage'
@@ -80,7 +79,7 @@ export default function App() {
           <Route path="/gallery" element={<GalleryPage />} />
           <Route path="/albums" element={<AlbumsPage />} />
           <Route path="/albums/:id" element={<AlbumDetailPage />} />
-          <Route path="/queues" element={<PlaybackQueuesPage />} />
+          <Route path="/queues" element={<Navigate to="/devices" replace />} />
           <Route path="/studio" element={<StudioRedirect />} />
           <Route path="/devices" element={<DevicesPage />} />
           <Route path="/devices/:id" element={<DeviceDetailPage />} />

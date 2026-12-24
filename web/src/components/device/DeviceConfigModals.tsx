@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowDown,
   Bot,
-  ArrowUp,
   CalendarClock,
   Check,
   ChevronRight,
@@ -31,7 +29,6 @@ import { api, ApiError, errorMessage } from '../../lib/api'
 import { cx, fmtBytes, fmtDateTime } from '../../lib/format'
 import { useAsync } from '../../lib/hooks'
 import type {
-  Album,
   ConfigPreviewResult,
   ConfigRevision,
   DeviceConfigResponse,
@@ -68,13 +65,6 @@ const MATTE_OPTIONS = [
   { value: 'ink', label: '墨黑边 · 高对比', hint: '墨黑衬边，像装裱在黑卡纸上。' },
   { value: 'auto', label: '自动衬边 · 随明暗选择', hint: '浅色画面配墨黑，深色或浓郁画面配纸白。' },
 ] as const
-
-const ORDER_LABEL: Record<string, string> = {
-  weighted: '加权随机 · 相册权重决定出现频率',
-  shuffle: '随机播放 · 每张机会均等',
-  sequential: '顺序播放 · 按相册列表及相册内顺序',
-  recent: '最新优先 · 新照片更常出现',
-}
 
 const BUTTON_ACTION_LABEL: Record<string, string> = {
   next: '下一张',
@@ -619,9 +609,7 @@ export function DeviceScheduleModal({
     `sched-linked-${deviceId}`,
     { enabled: open },
   )
-  const albumsQ = useAsync((signal) => api.get<{ items: Album[] }>('/albums', { signal }), `sched-albums-${deviceId}`, { enabled: open })
   const linkedAlbums = useMemo(() => linkedQ.data?.items ?? [], [linkedQ.data])
-  const allAlbums = useMemo(() => albumsQ.data?.items ?? [], [albumsQ.data])
 
   useEffect(() => {
     if (!open || !config) return
@@ -636,8 +624,6 @@ export function DeviceScheduleModal({
 
   const templates = config.options.templates || []
   const minMin = config.options.min_refresh_minutes
-  const sources = draft.playback.sources || []
-  const availableSources = linkedAlbums.filter((a) => !sources.some((s) => s.album_id === a.id))
 
   async function save() {
     if (!canManage || saving || !draft || !config) return
@@ -693,7 +679,7 @@ export function DeviceScheduleModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="切图间隔与轮播"
+      title="切图间隔与高级规则"
       size="lg"
       footer={
         <>
@@ -717,7 +703,7 @@ export function DeviceScheduleModal({
           onChange={setTab}
           items={[
             { id: 'interval', label: '切图间隔', icon: Clock3 },
-            { id: 'playback', label: '轮播规则', icon: Sparkles },
+            { id: 'playback', label: '高级规则', icon: Sparkles },
             { id: 'dnd', label: '免打扰', icon: CalendarClock },
           ]}
         />
@@ -829,20 +815,10 @@ export function DeviceScheduleModal({
 
         {tab === 'playback' ? (
           <div className="flex flex-col gap-4">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="播放顺序" htmlFor="sch-order">
-                <Select
-                  id="sch-order"
-                  value={draft.playback.order}
-                  onChange={(e) => setDraft({ ...draft, playback: { ...draft.playback, order: e.target.value } })}
-                >
-                  {Object.entries(ORDER_LABEL).map(([v, label]) => (
-                    <option key={v} value={v}>
-                      {label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+            <InlineNotice tone="info" title="播放方式已移到「播放设置」">
+              在设备页点「播放设置」，可以直接选相册、多张照片或我的播放队列，并选择单图播放、顺序循环、随机循环等。这里保留收藏权重、去重窗口与分时场景等高级规则。
+            </InlineNotice>
+            <div className="grid gap-3 sm:grid-cols-2">
               <Field label="收藏权重" htmlFor="sch-fav">
                 <Input
                   id="sch-fav"
@@ -871,95 +847,6 @@ export function DeviceScheduleModal({
                 checked={draft.playback.history_today_first}
                 onChange={(v) => setDraft({ ...draft, playback: { ...draft.playback, history_today_first: v } })}
               />
-            </div>
-
-            {/* Album sources */}
-            <div className="rounded-[18px] squircle bg-canvas p-3.5">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[13px] font-medium text-ink">选择要轮播的相册</span>
-                <span className="text-[12px] text-quiet">{sources.length ? `${sources.length} 个 · 按列表顺序` : '当前：全部可用照片'}</span>
-              </div>
-              {sources.length > 0 ? (
-                <div className="flex flex-col gap-1.5">
-                  {sources.map((s, idx) => {
-                    const al = linkedAlbums.find((a) => a.id === s.album_id) || allAlbums.find((a) => a.id === s.album_id)
-                    const moveSource = (delta: number) => {
-                      const j = idx + delta
-                      if (j < 0 || j >= sources.length) return
-                      const next = [...sources]
-                      ;[next[idx], next[j]] = [next[j], next[idx]]
-                      setDraft({ ...draft, playback: { ...draft.playback, sources: next } })
-                    }
-                    return (
-                      <div key={s.album_id} className="flex items-center gap-2 rounded-[14px] squircle bg-surface px-3 py-2">
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{al?.name || s.album_id.slice(0, 8)}</span>
-                        <button
-                          type="button"
-                          aria-label={`上移 ${al?.name || '相册'}`}
-                          disabled={idx === 0}
-                          onClick={() => moveSource(-1)}
-                          className="flex size-7 items-center justify-center rounded-full text-quiet hover:bg-chip hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
-                        >
-                          <ArrowUp className="size-3.5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`下移 ${al?.name || '相册'}`}
-                          disabled={idx === sources.length - 1}
-                          onClick={() => moveSource(1)}
-                          className="flex size-7 items-center justify-center rounded-full text-quiet hover:bg-chip hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
-                        >
-                          <ArrowDown className="size-3.5" aria-hidden="true" />
-                        </button>
-                        <Input
-                          aria-label="权重"
-                          type="number"
-                          min={0.1}
-                          max={10}
-                          step={0.1}
-                          value={s.weight ?? 1}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              playback: {
-                                ...draft.playback,
-                                sources: sources.map((x) => (x.album_id === s.album_id ? { ...x, weight: Math.max(0.1, Number(e.target.value) || 1) } : x)),
-                              },
-                            })
-                          }
-                          className="h-8 w-[64px] px-2 text-[12px]"
-                        />
-                        <button
-                          type="button"
-                          aria-label="移除"
-                          onClick={() => setDraft({ ...draft, playback: { ...draft.playback, sources: sources.filter((x) => x.album_id !== s.album_id) } })}
-                          className="flex size-7 items-center justify-center rounded-full text-quiet hover:bg-danger-soft hover:text-danger"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : null}
-              {availableSources.length > 0 ? (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {availableSources.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => setDraft({ ...draft, playback: { ...draft.playback, sources: [...sources, { album_id: a.id, weight: 1 }] } })}
-                      className="inline-flex h-8 items-center gap-1 rounded-full bg-surface px-3 text-[12px] text-ink shadow-soft hover:bg-chip"
-                    >
-                      <Plus className="size-3" aria-hidden="true" />
-                      {a.name}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              <p className="mt-2 text-[11px] leading-4 text-quiet">
-                从已关联的相册里选择要播放的几个；可用上移 / 下移调整顺序。顺序播放按此列表依次轮遍各相册内照片；随机播放忽略顺序与权重，加权随机按右侧权重抽取。
-              </p>
             </div>
 
             {/* Scenes */}
