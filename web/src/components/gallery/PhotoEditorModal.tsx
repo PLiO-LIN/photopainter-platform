@@ -24,7 +24,7 @@ import { api, appUrl, errorMessage } from '../../lib/api'
 import { cx } from '../../lib/format'
 import { useAsync } from '../../lib/hooks'
 import { FULL_CROP, isFullCrop, normalizeCropRect } from '../../lib/crop'
-import { CropDialog } from '../CropDialog'
+import { CropDialog, type AspectKey } from '../CropDialog'
 import type {
   DeviceSummary,
   Frame,
@@ -675,6 +675,17 @@ export function PhotoEditorModal({
   function updateCropAspect(next: CropAspect) {
     setCropOverridden(true)
     setCropAspect(next)
+    // "5:3 横" and "3:5 竖" describe the finished frame direction, so keep the
+    // live E6 preview in step with the selected crop ratio. Otherwise a 3:5
+    // crop stays inside a landscape canvas and looks clipped/shrunk in preview.
+    if (next === '3:5') setOrientation((previous) => (previous === 90 || previous === 270 ? previous : 90))
+    if (next === '5:3') setOrientation((previous) => (previous === 0 || previous === 180 ? previous : 0))
+  }
+
+  function chooseOrientation(next: 0 | 90) {
+    setOrientation(next)
+    if (next === 90 && cropAspect === '5:3') setCropAspect('3:5')
+    if (next === 0 && cropAspect === '3:5') setCropAspect('5:3')
   }
 
   function restorePhotoPreset() {
@@ -682,11 +693,15 @@ export function PhotoEditorModal({
     applyPhotoPreset(activePhotoPreset)
   }
 
-  function applyCustomCrop(next: PhotoPresetCrop) {
+  function applyCustomCrop(next: PhotoPresetCrop, aspect: AspectKey) {
     const normalized = normalizeCropRect(next)
     if (!normalized) return
     setPresetCrop(normalized)
     setCropOverridden(false)
+    // A fixed portrait/landscape ratio chosen in the crop dialog should produce
+    // a same-direction finished frame, not a portrait strip on a landscape canvas.
+    if (aspect === '3:5') setOrientation((previous) => (previous === 90 || previous === 270 ? previous : 90))
+    if (aspect === '5:3') setOrientation((previous) => (previous === 0 || previous === 180 ? previous : 0))
     setCropAspect('free')
     setZoom(1)
     setPanX(0)
@@ -800,7 +815,8 @@ export function PhotoEditorModal({
                 <button
                   key={deg}
                   type="button"
-                  onClick={() => setOrientation(deg)}
+                  aria-pressed={deg === 0 ? !isPortrait : isPortrait}
+                  onClick={() => chooseOrientation(deg)}
                   className={cx(
                     'h-7 rounded-[9px] squircle px-3 text-[12px] transition-all',
                     (deg === 0 ? !isPortrait : isPortrait) ? 'bg-surface font-medium text-ink shadow-soft' : 'text-muted hover:text-ink',
@@ -1072,7 +1088,7 @@ export function PhotoEditorModal({
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="text-[13px] font-medium text-ink">裁切范围</p>
-                      <p className="mt-0.5 text-[11px] leading-4 text-quiet">选比例后缩放，或直接框选任意区域。</p>
+                      <p className="mt-0.5 text-[11px] leading-4 text-quiet">选「5:3 横」或「3:5 竖」会自动切到对应预览方向；1:1 或自定义区域按当前画框适配。</p>
                     </div>
                     <Button
                       type="button"

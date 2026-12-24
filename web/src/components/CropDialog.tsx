@@ -7,7 +7,7 @@ import { displayRectToSourceCrop, FULL_CROP, normalizeCropRect, quantizeCropRect
 import { useBodyScrollLock } from '../lib/hooks'
 import type { PhotoPresetCrop } from '../lib/types'
 
-type AspectKey = 'free' | 'orig' | '5:3' | '3:5' | '1:1' | '16:9'
+export type AspectKey = 'free' | 'orig' | '5:3' | '3:5' | '1:1' | '16:9'
 type Handle = 'move' | 'nw' | 'ne' | 'sw' | 'se'
 
 const ASPECTS: Array<{ id: AspectKey; label: string; ratio?: number }> = [
@@ -127,7 +127,7 @@ export function CropDialog({
   flipV?: boolean
   initialCrop: PhotoPresetCrop | null
   onCancel: () => void
-  onApply: (crop: PhotoPresetCrop) => void
+  onApply: (crop: PhotoPresetCrop, aspect: AspectKey) => void
 }) {
   const titleId = useId()
   const stageRef = useRef<HTMLDivElement>(null)
@@ -485,7 +485,7 @@ export function CropDialog({
             <Button type="button" variant="secondary" size="sm" onClick={onCancel}>
               取消
             </Button>
-            <Button type="button" variant="primary" size="sm" disabled={!validCrop || imageState !== 'ready'} onClick={() => validSourceCrop && validCrop && onApply(validSourceCrop)}>
+            <Button type="button" variant="primary" size="sm" disabled={!validCrop || imageState !== 'ready'} onClick={() => validSourceCrop && validCrop && onApply(validSourceCrop, aspect)}>
               应用裁切
             </Button>
           </div>
