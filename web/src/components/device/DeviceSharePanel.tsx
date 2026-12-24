@@ -605,7 +605,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
             关联相册
             <span className="tabular text-[12px] font-normal text-quiet">{linkedAlbums.length}</span>
           </h2>
-          <Link to="/albums" className="inline-flex h-8 items-center gap-1 rounded-full bg-canvas px-3 text-[12px] font-medium text-muted hover:bg-chip hover:text-ink">
+          <Link to="/gallery?view=albums" className="inline-flex h-8 items-center gap-1 rounded-full bg-canvas px-3 text-[12px] font-medium text-muted hover:bg-chip hover:text-ink">
             管理相册
             <ExternalLink className="size-3.5" aria-hidden="true" />
           </Link>
@@ -632,7 +632,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
                 availableAlbums.length > 0 && canManage ? (
                   <span className="text-[12px] text-quiet">从下方选择相册并点击「关联到设备」。</span>
                 ) : (
-                  <Link to="/albums" className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-[13px] font-medium text-black hover:bg-primary-deep">
+                  <Link to="/gallery?view=albums" className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-[13px] font-medium text-black hover:bg-primary-deep">
                     去创建相册
                   </Link>
                 )
@@ -682,7 +682,7 @@ export function DeviceSharePanel({ deviceId, role, isOwner, onChanged }: { devic
             ) : availableAlbums.length === 0 ? (
               <p className="mt-1.5 text-[12px] leading-5 text-quiet">
                 {allAlbums.length === 0 ? '你还没有相册。' : '可关联的相册都已经关联到这台设备了。'}
-                <Link to="/albums" className="ml-1 font-medium text-link hover:underline">前往相册</Link>
+                <Link to="/gallery?view=albums" className="ml-1 font-medium text-link hover:underline">前往相册</Link>
               </p>
             ) : (
               <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-end">

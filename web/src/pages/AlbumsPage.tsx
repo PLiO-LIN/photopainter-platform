@@ -202,7 +202,7 @@ export default function AlbumsPage() {
   )
 }
 
-function AlbumCard({ album: al, fromTab }: { album: Album; fromTab: 'mine' | 'public' }) {
+export function AlbumCard({ album: al, fromTab }: { album: Album; fromTab: 'mine' | 'public' }) {
   return (
     <Link
       to={`/albums/${al.id}`}

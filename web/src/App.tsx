@@ -7,7 +7,6 @@ import AccountPage from './pages/AccountPage'
 import AdminPage from './pages/AdminPage'
 import AiPage from './pages/AiPage'
 import AlbumDetailPage from './pages/AlbumDetailPage'
-import AlbumsPage from './pages/AlbumsPage'
 import DeviceDetailPage from './pages/DeviceDetailPage'
 import DevicesPage from './pages/DevicesPage'
 import GalleryPage from './pages/GalleryPage'
@@ -26,6 +25,13 @@ function StudioRedirect() {
   const asset = params.get('asset')
   if (asset) return <Navigate to={`/gallery?edit=${encodeURIComponent(asset)}`} replace />
   return <Navigate to="/gallery?create=note" replace />
+}
+
+/** Albums now live inside the unified gallery hub. */
+function AlbumsRedirect() {
+  const [params] = useSearchParams()
+  const tab = params.get('tab')
+  return <Navigate to={tab === 'public' ? '/gallery?view=public' : '/gallery?view=albums'} replace />
 }
 
 /** Bounce unauthenticated visitors to the login page, preserving the intended destination. */
@@ -77,7 +83,7 @@ export default function App() {
         >
           <Route path="/" element={<HomePage />} />
           <Route path="/gallery" element={<GalleryPage />} />
-          <Route path="/albums" element={<AlbumsPage />} />
+          <Route path="/albums" element={<AlbumsRedirect />} />
           <Route path="/albums/:id" element={<AlbumDetailPage />} />
           <Route path="/queues" element={<Navigate to="/devices" replace />} />
           <Route path="/studio" element={<StudioRedirect />} />

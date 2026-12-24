@@ -193,7 +193,7 @@ export default function AlbumDetailPage() {
   // opened from a shared/direct link that has no list navigation state.
   const fromAlbumsTab = (location.state as { fromAlbumsTab?: string } | null)?.fromAlbumsTab
   const backToPublic = album?.is_system === true || (!album && fromAlbumsTab === 'public')
-  const albumsHref = backToPublic ? '/albums?tab=public' : '/albums'
+  const albumsHref = backToPublic ? '/gallery?view=public' : '/gallery?view=albums'
   const backLabel = backToPublic ? '返回公共相册' : album ? '返回我的相册' : '返回相册'
   const cameFromAlbums = (fromAlbumsTab === 'mine' || fromAlbumsTab === 'public') && location.key !== 'default'
   function goBack(event: MouseEvent<HTMLAnchorElement>) {
@@ -295,7 +295,7 @@ export default function AlbumDetailPage() {
     try {
       await api.delete(`/albums/${album.id}`)
       toast.success('相册已删除', '里面的照片仍保留在原处。')
-      navigate(album.is_system ? '/albums?tab=public' : '/albums', { replace: true })
+      navigate(album.is_system ? '/gallery?view=public' : '/gallery?view=albums', { replace: true })
     } catch (err) {
       toast.error('删除相册失败', errorMessage(err))
       setDeleting(false)

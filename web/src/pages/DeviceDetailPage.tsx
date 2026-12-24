@@ -823,7 +823,7 @@ export default function DeviceDetailPage() {
                       选择播放内容
                     </button>
                     <Link
-                      to="/albums?tab=public"
+                      to="/gallery?view=public"
                       className="inline-flex h-8 items-center rounded-full bg-surface px-3.5 text-[12px] font-medium text-muted shadow-soft hover:text-ink"
                     >
                       逛公共相册

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Album,
   Bot,
   Frame,
   House,
@@ -33,30 +32,35 @@ interface NavItem {
 const primaryNav: NavItem[] = [
   { to: '/', label: '首页', icon: House, end: true },
   { to: '/gallery', label: '图库', icon: Images },
-  { to: '/albums', label: '相册', icon: Album },
   { to: '/devices', label: '设备', icon: Frame },
   { to: '/ai', label: '小智', icon: Bot },
 ]
 
 function NavRow({ item, onNavigate }: { item: NavItem; onNavigate?: () => void }) {
+  const location = useLocation()
+  const extraActive = item.to === '/gallery' && (location.pathname === '/albums' || location.pathname.startsWith('/albums/'))
   return (
     <NavLink
       to={item.to}
       end={item.end}
       onClick={onNavigate}
-      className={({ isActive }) =>
-        cx(
+      className={({ isActive }) => {
+        const active = isActive || extraActive
+        return cx(
           'group flex h-10 items-center gap-3 rounded-[13px] squircle px-3 text-[14px] transition-colors duration-200',
-          isActive ? 'bg-chip font-medium text-ink' : 'text-muted hover:bg-chip/60 hover:text-ink',
+          active ? 'bg-chip font-medium text-ink' : 'text-muted hover:bg-chip/60 hover:text-ink',
         )
-      }
+      }}
     >
-      {({ isActive }) => (
-        <>
-          <item.icon className={cx('size-[18px] shrink-0 transition-colors', isActive ? 'text-ink' : 'text-icon group-hover:text-ink')} strokeWidth={1.8} aria-hidden="true" />
-          <span className="truncate">{item.label}</span>
-        </>
-      )}
+      {({ isActive }) => {
+        const active = isActive || extraActive
+        return (
+          <>
+            <item.icon className={cx('size-[18px] shrink-0 transition-colors', active ? 'text-ink' : 'text-icon group-hover:text-ink')} strokeWidth={1.8} aria-hidden="true" />
+            <span className="truncate">{item.label}</span>
+          </>
+        )
+      }}
     </NavLink>
   )
 }
@@ -135,14 +139,14 @@ function LogoutButton({ compact = false }: { compact?: boolean }) {
 function MobileDock({ onMore }: { onMore: () => void }) {
   const location = useLocation()
   const isActive = (to: string, end?: boolean) => (end ? location.pathname === to : location.pathname === to || location.pathname.startsWith(`${to}/`))
-  const moreActive = ['/albums', '/ai', '/pair', '/account', '/admin'].some((p) => isActive(p))
+  const moreActive = ['/ai', '/pair', '/account', '/admin'].some((p) => isActive(p))
   return (
     <nav
       className="floating-bar fixed bottom-[max(10px,env(safe-area-inset-bottom))] left-1/2 z-40 flex w-[calc(100%-20px)] max-w-[430px] -translate-x-1/2 items-center justify-around rounded-[24px] squircle px-2 py-1.5 md:hidden"
       aria-label="底部导航"
     >
       <DockLink to="/" label="首页" icon={House} active={location.pathname === '/'} />
-      <DockLink to="/gallery" label="图库" icon={Images} active={isActive('/gallery')} />
+      <DockLink to="/gallery" label="图库" icon={Images} active={isActive('/gallery') || isActive('/albums')} />
       <Link
         to="/gallery?upload=1"
         aria-label="上传照片"
@@ -215,7 +219,6 @@ export function Shell() {
   const moreLinks = useMemo(
     () =>
       [
-        { to: '/albums', label: '相册', icon: Album },
         { to: '/ai', label: '小智', icon: Bot },
         { to: '/pair', label: '配对设备', icon: QrCode },
         { to: '/account', label: '账户与设置', icon: UserRound },
