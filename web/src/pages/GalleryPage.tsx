@@ -694,6 +694,19 @@ function DetailContent({
               {readOnly ? '投放 / 导出' : '创作与导出'}
             </Button>
           ) : null}
+          {!isTrashed && !isAudio && onAddToMyAlbum ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                onClose()
+                onAddToMyAlbum(asset)
+              }}
+            >
+              <FolderPlus className="size-4" aria-hidden="true" />
+              保存到我的相册
+            </Button>
+          ) : null}
           {!readOnly && (!isTrashed ? (
             <>
               <Button variant="ghost" size="sm" onClick={() => void trash()} disabled={acting} className="text-danger hover:bg-danger-soft">
@@ -806,23 +819,8 @@ function DetailContent({
                 </div>
               </div>
             ) : null}
-            {!isAudio && !isTrashed && onAddToMyAlbum ? (
-              <div className="flex flex-col items-start gap-1.5">
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    onClose()
-                    onAddToMyAlbum(asset)
-                  }}
-                >
-                  <FolderPlus className="size-4" aria-hidden="true" />
-                  保存到我的相册
-                </Button>
-                <p className="text-[11px] leading-4 text-quiet">只建立引用关系，不复制文件，也不占用个人存储空间。</p>
-              </div>
-            ) : null}
             <InlineNotice tone="neutral" title="公共相册只读">
-              照片由管理员维护。你可以保存到自己的相册引用收藏、在自己的设备中关联这个相册来轮播，也可以查看原图；如需调整照片或相册信息，请联系管理员。
+              照片由管理员维护。可以「保存到我的相册」引用收藏：只建立引用关系，不复制文件，也不占用个人存储空间；也可以在自己的设备中关联这个相册来轮播，或查看原图。如需调整照片或相册信息，请联系管理员。
             </InlineNotice>
           </div>
         ) : (
