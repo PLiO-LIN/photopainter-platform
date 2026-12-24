@@ -22,7 +22,12 @@ from ..models import (
 )
 from . import render as render_service
 from .ota import HARDWARE_MODEL, compare_versions, is_downgrade
-from .public_albums import asset_ids_in_device_system_albums, asset_ids_in_system_albums, asset_in_system_album
+from .public_albums import (
+    asset_ids_in_device_linked_public_albums,
+    asset_ids_in_device_system_albums,
+    asset_ids_in_system_albums,
+    asset_in_system_album,
+)
 from .schedule import compute_next_sync, in_dnd
 from .settings import default_device_settings, get_setting
 from .storage import issue_object_url
@@ -489,9 +494,15 @@ def _eligible_assets(db: Session, device: Device, cfg: dict, *, scene_album_id: 
     collab_ids = [c.user_id for c in db.scalars(select(DeviceCollaborator).where(DeviceCollaborator.device_id == device.id, DeviceCollaborator.status == "active"))]
     # The normal pool is the device owner's photos plus active collaborators'
     # uploads.  Photos from public/system albums linked to this device are also
-    # eligible even though they are owned by the administrator.
+    # eligible even though they are owned by the administrator.  The same is
+    # true for public photos saved by reference into a linked personal album.
     public_ids = asset_ids_in_device_system_albums(device.id)
-    visible = (MediaAsset.owner_user_id == owner_id) | MediaAsset.id.in_(public_ids)
+    linked_public_ids = asset_ids_in_device_linked_public_albums(device.id)
+    visible = (
+        (MediaAsset.owner_user_id == owner_id)
+        | MediaAsset.id.in_(public_ids)
+        | MediaAsset.id.in_(linked_public_ids)
+    )
     if collab_ids:
         visible = visible | ((MediaAsset.owner_user_id.in_(collab_ids)) & (MediaAsset.source_device_id == device.id))
     playback = cfg.get("playback") or {}

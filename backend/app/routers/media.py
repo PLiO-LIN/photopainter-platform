@@ -61,12 +61,14 @@ def asset_detail(db: Session, asset: MediaAsset, viewer: User | None = None) -> 
         "has_original_object": bool(asset.original_object_id),
     })
     from ..models import AlbumItem, Album
-    albums = list(db.scalars(select(Album).join(AlbumItem, AlbumItem.album_id == Album.id).where(AlbumItem.asset_id == asset.id, Album.owner_user_id == asset.owner_user_id)))
+    albums = list(db.scalars(select(Album).join(AlbumItem, AlbumItem.album_id == Album.id).where(AlbumItem.asset_id == asset.id)))
     # A recipient of a public-album photo must not discover the owner's other,
     # private albums (or listen to their voice clips) through the asset detail.
     is_owner_or_admin = viewer is None or asset.owner_user_id == viewer.id or viewer.role == "super_admin"
-    if not is_owner_or_admin:
-        albums = [a for a in albums if a.is_system]
+    if viewer is not None and viewer.role != "super_admin":
+        # Reference albums owned by the viewer are useful (and safe) to show;
+        # albums owned by other users must stay hidden unless they are public.
+        albums = [a for a in albums if a.is_system or getattr(a, "owner_user_id", None) == getattr(viewer, "id", None)]
     data["albums"] = [{"id": a.id, "name": a.name, "is_system": a.is_system} for a in albums]
     clips = list(db.scalars(select(VoiceClip).where(VoiceClip.asset_id == asset.id, VoiceClip.deleted_at.is_(None)).order_by(VoiceClip.created_at.desc())))
     data["voice_clips"] = [voice_public(c) for c in clips] if is_owner_or_admin else []

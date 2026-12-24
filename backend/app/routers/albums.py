@@ -10,6 +10,7 @@ from ..db import get_db
 from ..deps import Actor, client_ip, get_current_actor, iso
 from ..errors import APIError, not_found
 from ..models import Album, AlbumItem, DeviceAlbum, MediaAsset
+from ..services.public_albums import asset_can_be_referenced_in_album, asset_in_system_album
 from .media import asset_summary
 
 router = APIRouter(prefix="/api/v1/albums", tags=["albums"])
@@ -22,14 +23,33 @@ def _owned_album(db: Session, actor: Actor, album_id: str) -> Album:
     return album
 
 
+def _asset_visible_in_album(db: Session, album: Album, actor: Actor, asset: MediaAsset) -> bool:
+    """Mirror the album read rules, including saved public-photo references.
+
+    Own photos remain visible in a shared/linked album, and public photos saved
+    by reference stay visible only while they are active in a system album.
+    """
+    if asset.status != "active":
+        return False
+    if actor.user.role == "super_admin" or album.is_system:
+        return True
+    if asset.owner_user_id in (actor.user.id, album.owner_user_id):
+        return True
+    return asset_in_system_album(db, asset.id)
+
+
 def album_public(db: Session, album: Album, actor: Actor, include_items: bool = False) -> dict:
     items = list(db.scalars(select(AlbumItem).where(AlbumItem.album_id == album.id).order_by(AlbumItem.position, AlbumItem.added_at)))
     assets = []
     for it in items:
         a = db.get(MediaAsset, it.asset_id)
-        if a is not None and a.status == "active":
+        if a is not None and _asset_visible_in_album(db, album, actor, a):
             assets.append(a)
     cover_id = album.cover_asset_id or (assets[0].id if assets else None)
+    if cover_id:
+        cover_asset = db.get(MediaAsset, cover_id)
+        if cover_asset is None or not _asset_visible_in_album(db, album, actor, cover_asset):
+            cover_id = assets[0].id if assets else None
     data = {
         "id": album.id, "name": album.name, "description": album.description,
         "cover_asset_id": cover_id, "is_system": album.is_system,
@@ -54,7 +74,7 @@ class AlbumPatch(BaseModel):
 
 
 class AlbumItemsIn(BaseModel):
-    asset_ids: list[str] = Field(min_length=1, max_length=100)
+    asset_ids: list[str] = Field(min_length=1, max_length=500)
 
 
 @router.get("")
@@ -108,8 +128,8 @@ def patch_album(album_id: str, payload: AlbumPatch, request: Request, actor: Act
             album.cover_asset_id = None
         else:
             a = db.get(MediaAsset, payload.cover_asset_id)
-            if a is None or a.owner_user_id != actor.user.id:
-                raise APIError(422, "INVALID_COVER", "Cover asset must be your active photo")
+            if a is None or not asset_can_be_referenced_in_album(db, actor.user, a):
+                raise APIError(422, "INVALID_COVER", "Cover asset must be your active photo or a public-album photo")
             album.cover_asset_id = a.id
     audit(db, action="album.update", resource_type="album", resource_id=album.id, user_id=actor.user.id, ip=client_ip(request))
     db.commit(); db.refresh(album)
@@ -141,8 +161,8 @@ def add_album_items(album_id: str, payload: AlbumItemsIn, request: Request, acto
     added = 0
     for aid in payload.asset_ids:
         a = db.get(MediaAsset, aid)
-        if a is None or a.owner_user_id != actor.user.id or a.status != "active":
-            raise APIError(422, "INVALID_ASSET", "Only your active assets can be added", details={"asset_id": aid})
+        if a is None or not asset_can_be_referenced_in_album(db, actor.user, a):
+            raise APIError(422, "INVALID_ASSET", "Only your active photos or public-album photos can be added", details={"asset_id": aid})
         if aid in by_asset:
             continue
         db.add(AlbumItem(album_id=album.id, asset_id=aid, position=pos, added_by_user_id=actor.user.id))

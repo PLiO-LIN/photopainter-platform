@@ -507,6 +507,7 @@ function DetailContent({
   onEditPhoto,
   reloadDetail,
   readOnly = false,
+  onAddToMyAlbum,
 }: {
   asset: MediaDetail
   onChanged: () => void
@@ -514,6 +515,7 @@ function DetailContent({
   onEditPhoto?: (a: MediaAsset) => void
   reloadDetail: () => void
   readOnly?: boolean
+  onAddToMyAlbum?: (asset: MediaDetail) => void
 }) {
   const toast = useToast()
   const confirm = useConfirm()
@@ -804,8 +806,23 @@ function DetailContent({
                 </div>
               </div>
             ) : null}
+            {!isAudio && !isTrashed && onAddToMyAlbum ? (
+              <div className="flex flex-col items-start gap-1.5">
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    onClose()
+                    onAddToMyAlbum(asset)
+                  }}
+                >
+                  <FolderPlus className="size-4" aria-hidden="true" />
+                  保存到我的相册
+                </Button>
+                <p className="text-[11px] leading-4 text-quiet">只建立引用关系，不复制文件，也不占用个人存储空间。</p>
+              </div>
+            ) : null}
             <InlineNotice tone="neutral" title="公共相册只读">
-              照片由管理员维护。你可以在自己的设备中关联这个相册来轮播，也可以查看原图；如需调整照片或相册信息，请联系管理员。
+              照片由管理员维护。你可以保存到自己的相册引用收藏、在自己的设备中关联这个相册来轮播，也可以查看原图；如需调整照片或相册信息，请联系管理员。
             </InlineNotice>
           </div>
         ) : (
@@ -878,12 +895,14 @@ export function MediaDetailModal({
   onEditPhoto,
   onChanged,
   readOnly = false,
+  onAddToMyAlbum,
 }: {
   assetId: string
   onClose: () => void
   onEditPhoto?: (a: MediaAsset) => void
   onChanged: () => void
   readOnly?: boolean
+  onAddToMyAlbum?: (asset: MediaDetail) => void
 }) {
   const detailQ = useAsync((signal) => api.get<MediaDetail>(`/media/${assetId}`, { signal }), `media-detail:${assetId}`)
   const asset = detailQ.data
@@ -906,7 +925,16 @@ export function MediaDetailModal({
               {errorMessage(detailQ.error)}
             </InlineNotice>
           ) : null}
-          <DetailContent key={asset.id} asset={asset} onChanged={onChanged} onClose={onClose} onEditPhoto={onEditPhoto} reloadDetail={detailQ.reload} readOnly={readOnly} />
+          <DetailContent
+            key={asset.id}
+            asset={asset}
+            onChanged={onChanged}
+            onClose={onClose}
+            onEditPhoto={onEditPhoto}
+            reloadDetail={detailQ.reload}
+            readOnly={readOnly}
+            onAddToMyAlbum={onAddToMyAlbum}
+          />
         </>
       ) : null}
     </Modal>

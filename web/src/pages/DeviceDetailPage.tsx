@@ -786,6 +786,26 @@ export default function DeviceDetailPage() {
                     </div>
                   ))}
                 </div>
+              ) : queue && queue.total_eligible === 0 && canManage ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[16px] squircle bg-canvas px-4 py-3 text-left">
+                  <p className="text-[12px] leading-5 text-quiet">
+                    还没有可轮播的照片：先把相册关联到设备。也可在任意相册页点「用于相框轮播」。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Link
+                      to={`/devices/${deviceId}?tab=share`}
+                      className="inline-flex h-8 items-center rounded-full bg-primary px-3.5 text-[12px] font-medium text-black hover:bg-primary-deep"
+                    >
+                      去共享与相册关联
+                    </Link>
+                    <Link
+                      to="/albums?tab=public"
+                      className="inline-flex h-8 items-center rounded-full bg-surface px-3.5 text-[12px] font-medium text-muted shadow-soft hover:text-ink"
+                    >
+                      逛公共相册
+                    </Link>
+                  </div>
+                </div>
               ) : (
                 <div className="mt-3 rounded-[16px] squircle bg-canvas px-4 py-5 text-center text-[13px] text-quiet">
                   暂无可轮播照片

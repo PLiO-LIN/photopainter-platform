@@ -929,3 +929,87 @@ def test_defaults_and_legacy_configs_are_backward_compatible(world):
     bad3["playback"]["asset_ids"] = [f"id-{i}" for i in range(501)]
     with pytest.raises(Exception):
         validate_device_settings(db, bad3, w.device.id)
+
+
+def test_public_photo_saved_to_personal_album_is_a_reference_and_is_playable(world):
+    """A public photo links into a private album without copying or quota use."""
+    import pytest
+    from app.errors import APIError
+    from app.models import MediaAsset
+    from app.routers import albums as albums_router
+    from app.routers import media as media_router
+
+    w = world
+    db = w.db
+    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
+    owner_actor = Actor(user=w.owner)
+
+    before_assets = int(db.scalar(select(func.count()).select_from(MediaAsset)) or 0)
+    updated = albums_router.add_album_items(
+        w.a1.id,
+        albums_router.AlbumItemsIn(asset_ids=[w.p5.id]),
+        request,
+        owner_actor,
+        db,
+    )
+    after_assets = int(db.scalar(select(func.count()).select_from(MediaAsset)) or 0)
+    assert after_assets == before_assets, "reference add must not clone a media asset"
+    assert updated["item_count"] == 4
+    assert any(item["id"] == w.p5.id for item in updated["items"])
+    assert w.p5.owner_user_id == w.admin.id, "the saved photo keeps its original owner"
+
+    # A reference can also be chosen as the album cover.
+    covered = albums_router.patch_album(
+        w.a1.id,
+        albums_router.AlbumPatch(cover_asset_id=w.p5.id),
+        request,
+        owner_actor,
+        db,
+    )
+    assert covered["cover_asset_id"] == w.p5.id
+    assert w.p5.id in (covered["cover_url"] or "")
+
+    # The public photo's detail now exposes the saver's own album too.
+    detail = media_router.asset_detail(db, w.p5, w.owner)
+    album_ids = {album["id"] for album in detail["albums"]}
+    assert w.a1.id in album_ids and w.public.id in album_ids
+
+    # Another user's private asset is still rejected, atomically.
+    private_asset = _asset(db, w.admin, "admin-private-reference", day=31)
+    db.commit()
+    items_before_rejected_add = int(db.scalar(select(func.count()).select_from(AlbumItem)) or 0)
+    with pytest.raises(APIError) as rejected:
+        albums_router.add_album_items(
+            w.a1.id,
+            albums_router.AlbumItemsIn(asset_ids=[private_asset.id]),
+            request,
+            owner_actor,
+            db,
+        )
+    assert rejected.value.status_code == 422
+    assert int(db.scalar(select(func.count()).select_from(AlbumItem)) or 0) == items_before_rejected_add
+
+    # Playback follows the linked personal album and includes the saved public
+    # photo, while other admin-only or unrelated photos stay out.
+    template = create_template(w, w.owner, "收藏轮播", album_ids=[w.a1.id])
+    applied = apply_template(w, w.owner, template["id"], w.device)
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["eligible_count"] == 4
+    assert set(eligible_ids(w, w.device)) == {w.p1.id, w.p2.id, w.p3.id, w.p5.id}
+    queue = devices_router.get_device_queue(w.device.id, limit=30, actor=owner_actor, db=db)
+    assert queue["total_eligible"] == 4
+    assert any(item["id"] == w.p5.id for item in queue["upcoming"])
+
+    # If the photo leaves the public library, reference-only visibility and
+    # playback entitlement end together; the marker is hidden and cover falls back.
+    public_item = db.scalar(
+        select(AlbumItem).where(AlbumItem.album_id == w.public.id, AlbumItem.asset_id == w.p5.id)
+    )
+    assert public_item is not None
+    db.delete(public_item)
+    db.commit()
+    after_unpublish = albums_router.get_album(w.a1.id, actor=owner_actor, db=db)
+    assert after_unpublish["item_count"] == 3
+    assert all(item["id"] != w.p5.id for item in after_unpublish["items"])
+    assert after_unpublish["cover_asset_id"] == w.p1.id
+    assert set(eligible_ids(w, w.device)) == {w.p1.id, w.p2.id, w.p3.id}

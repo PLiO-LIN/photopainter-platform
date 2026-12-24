@@ -4,10 +4,12 @@ import {
   Album as AlbumIcon,
   ArrowLeft,
   Check,
+  FolderPlus,
   ImagePlus,
   Pencil,
   Plus,
   Search,
+  Smartphone,
   Star,
   Trash2,
 } from 'lucide-react'
@@ -27,7 +29,9 @@ import {
 import { Thumb } from '../components/Thumb'
 import { MediaDetailModal } from './GalleryPage'
 import { AlbumMasonry } from '../components/gallery/AlbumMasonry'
+import { AlbumPlaybackModal } from '../components/gallery/AlbumPlaybackModal'
 import { PhotoEditorModal } from '../components/gallery/PhotoEditorModal'
+import { SavePublicPhotosModal } from '../components/gallery/SavePublicPhotosModal'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
@@ -110,21 +114,36 @@ function PhotoPickerModal({
   const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [q, setQ] = useState('')
+  const [scope, setScope] = useState<'mine' | 'all'>('mine')
   const [saving, setSaving] = useState(false)
   const libraryQ = useAsync(
-    (signal) => api.get<{ items: MediaAsset[]; next_cursor: string | null }>('/media', { signal, query: { status: 'active', media_type: 'image', limit: 100 } }),
-    `album-picker:${album.id}`,
+    async (signal) => {
+      const res = await api.get<{ items: MediaAsset[]; next_cursor: string | null }>('/media', {
+        signal,
+        query: { status: 'active', media_type: 'image', limit: 100, include_public: scope === 'all' ? true : undefined },
+      })
+      return { ...res, scope }
+    },
+    `album-picker:${album.id}:${scope}`,
   )
+  const libraryData = libraryQ.data?.scope === scope ? libraryQ.data : null
+  const libraryLoading = libraryQ.loading || (libraryQ.data !== null && libraryQ.data.scope !== scope)
   const existingIds = useMemo(() => new Set((album.items || []).map((i) => i.id)), [album.items])
   const candidates = useMemo(() => {
-    const all = (libraryQ.data?.items || []).filter((a) => !existingIds.has(a.id))
+    const all = (libraryData?.items || []).filter((a) => !existingIds.has(a.id))
     const needle = q.trim().toLowerCase()
     if (!needle) return all
     return all.filter((a) => {
       const hay = [a.title || '', a.story_text || '', a.location_name || '', ...(a.tags || [])].join(' ').toLowerCase()
       return hay.includes(needle)
     })
-  }, [libraryQ.data, existingIds, q])
+  }, [libraryData, existingIds, q])
+
+  function changeScope(next: 'mine' | 'all') {
+    if (next === scope) return
+    setScope(next)
+    setSelected(new Set())
+  }
 
   function toggle(id: string) {
     setSelected((prev) => {
@@ -159,7 +178,9 @@ function PhotoPickerModal({
       open
       onClose={onClose}
       title="从图库添加照片"
-      description={`选择要收进「${album.name}」的照片。这里显示最近上传的图库照片，已在相册中的不会重复出现。`}
+      description={`选择要收进「${album.name}」的照片。${
+        scope === 'all' ? '当前包含公共图库；公共照片只建立引用，不占个人存储空间。' : '这里显示最近上传的图库照片，已在相册中的不会重复出现。'
+      }`}
       size="xl"
       dismissible={!saving}
       footer={
@@ -175,6 +196,33 @@ function PhotoPickerModal({
         </>
       }
     >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-full bg-chip p-1" role="group" aria-label="照片来源">
+          <button
+            type="button"
+            aria-pressed={scope === 'mine'}
+            onClick={() => changeScope('mine')}
+            className={cx(
+              'h-8 rounded-full px-3 text-[12px] font-medium transition-colors',
+              scope === 'mine' ? 'bg-ink text-white' : 'text-muted hover:text-ink',
+            )}
+          >
+            我的图库
+          </button>
+          <button
+            type="button"
+            aria-pressed={scope === 'all'}
+            onClick={() => changeScope('all')}
+            className={cx(
+              'h-8 rounded-full px-3 text-[12px] font-medium transition-colors',
+              scope === 'all' ? 'bg-ink text-white' : 'text-muted hover:text-ink',
+            )}
+          >
+            我的图库 + 公共图库
+          </button>
+        </div>
+        <span className="text-[11px] text-quiet">公共照片只引用，不占个人存储空间</span>
+      </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-icon" aria-hidden="true" />
@@ -194,20 +242,28 @@ function PhotoPickerModal({
         ) : null}
       </div>
 
-      {libraryQ.loading && !libraryQ.data ? (
+      {libraryLoading && !libraryData ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
           {Array.from({ length: 8 }).map((_, i) => (
             <div key={i} className="skeleton aspect-[4/3] rounded-[20px]" />
           ))}
         </div>
-      ) : libraryQ.error && !libraryQ.data ? (
+      ) : libraryQ.error && !libraryData ? (
         <ErrorState error={libraryQ.error} onRetry={libraryQ.reload} title="图库照片没有加载出来" />
       ) : candidates.length === 0 ? (
         <EmptyState
           compact
           icon={ImagePlus}
-          title={q.trim() ? '没有匹配的照片' : existingIds.size > 0 && (libraryQ.data?.items.length || 0) > 0 ? '图库里的照片都已在相册中' : '图库里还没有照片'}
-          description={q.trim() ? '换个关键词，或清空筛选看看全部可选照片。' : '先去图库上传照片，再回来把它们加入这个相册。'}
+          title={
+            q.trim()
+              ? '没有匹配的照片'
+              : existingIds.size > 0 && (libraryData?.items.length || 0) > 0
+                ? '可选照片都已在相册中'
+                : scope === 'all'
+                  ? '没有可添加的照片'
+                  : '图库里还没有照片'
+          }
+          description={q.trim() ? '换个关键词，或清空筛选看看全部可选照片。' : scope === 'all' ? '可以切换回「我的图库」，或去公共相册里保存。' : '先去图库上传照片，再回来把它们加入这个相册。'}
           action={
             q.trim() ? (
               <Button variant="secondary" onClick={() => setQ('')}>
@@ -254,8 +310,12 @@ function PhotoPickerModal({
           })}
         </div>
       )}
-      {libraryQ.data && (libraryQ.data.items.length || 0) >= 100 ? (
-        <p className="mt-4 text-[12px] text-quiet">这里只列出最近 100 张照片。要加入更早的照片，可在图库里批量选择后加入相册。</p>
+      {libraryData && (libraryData.items.length || 0) >= 100 ? (
+        <p className="mt-4 text-[12px] text-quiet">
+          {scope === 'all'
+            ? '这里显示最近 100 张自己的照片与公共图库照片；公共照片仅引用，不占个人存储空间。更早的公共照片可从对应公共相册保存到我的相册。'
+            : '这里只列出最近 100 张照片。要加入更早的照片，可在图库里批量选择后加入相册，或使用「我的图库 + 公共图库」。'}
+        </p>
       ) : null}
     </Modal>
   )
@@ -272,6 +332,8 @@ export default function AlbumDetailPage() {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [editorAsset, setEditorAsset] = useState<MediaAsset | null>(null)
+  const [playbackOpen, setPlaybackOpen] = useState(false)
+  const [saveTarget, setSaveTarget] = useState<{ items: MediaAsset[]; defaultAlbumName: string } | null>(null)
   const [busy, setBusy] = useState<{ id: string; action: 'cover' | 'remove' } | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -315,7 +377,7 @@ export default function AlbumDetailPage() {
     if (!album || busy) return
     const ok = await confirm({
       title: `把「${asset.title || '未命名照片'}」移出相册？`,
-      message: '照片本身仍会保留在图库里，只是不再属于这个相册。使用该相册的设备轮播会随之更新。',
+      message: '照片本身仍会保留在原处（你的图库或公共相册），只是不再属于这个相册。使用该相册的设备轮播会随之更新。',
       confirmLabel: '移出相册',
     })
     if (!ok) return
@@ -323,7 +385,7 @@ export default function AlbumDetailPage() {
     try {
       const updated = await api.delete<AlbumWithItems>(`/albums/${album.id}/items/${asset.id}`)
       albumQ.setData(updated)
-      toast.success('已从相册移出', '照片仍保留在图库中。')
+      toast.success('已从相册移出', '照片仍保留在原图库或公共相册中。')
     } catch (err) {
       toast.error('移出相册失败', errorMessage(err))
     } finally {
@@ -335,7 +397,7 @@ export default function AlbumDetailPage() {
     if (!album || deleting) return
     const ok = await confirm({
       title: `删除相册「${album.name}」？`,
-      message: '相册本身会被删除，相册里的照片仍保留在图库中；已绑定该相册的设备轮播来源也会被移除。此操作不可撤销。',
+      message: '相册本身会被删除，照片仍保留在原处（个人图库或公共相册）；已绑定该相册的设备轮播来源也会被移除。此操作不可撤销。',
       confirmLabel: '删除相册',
       tone: 'danger',
     })
@@ -343,7 +405,7 @@ export default function AlbumDetailPage() {
     setDeleting(true)
     try {
       await api.delete(`/albums/${album.id}`)
-      toast.success('相册已删除', '里面的照片还在图库里。')
+      toast.success('相册已删除', '里面的照片仍保留在原处。')
       navigate(album.is_system ? '/albums?tab=public' : '/albums', { replace: true })
     } catch (err) {
       toast.error('删除相册失败', errorMessage(err))
@@ -402,8 +464,9 @@ export default function AlbumDetailPage() {
             )
           }
           actions={
-            canEdit ? (
-              <>
+            <>
+              {canEdit ? (
+                <>
                 <Button variant="secondary" onClick={() => setEditOpen(true)}>
                   <Pencil className="size-4" aria-hidden="true" />
                   编辑相册
@@ -415,10 +478,25 @@ export default function AlbumDetailPage() {
                 <IconButton label="删除相册" onClick={() => void deleteAlbum()} disabled={deleting} className="text-danger hover:bg-danger-soft">
                   <Trash2 className="size-[18px]" aria-hidden="true" />
                 </IconButton>
-              </>
-            ) : (
-              <Badge tone="neutral">只读 · 管理员维护</Badge>
-            )
+                </>
+              ) : (
+                <Badge tone="neutral">只读 · 管理员维护</Badge>
+              )}
+              <Button variant="secondary" onClick={() => setPlaybackOpen(true)} disabled={items.length === 0}>
+                <Smartphone className="size-4" aria-hidden="true" />
+                用于相框轮播
+              </Button>
+              {album.is_system ? (
+                <Button
+                  variant={canEdit ? 'secondary' : 'primary'}
+                  onClick={() => setSaveTarget({ items, defaultAlbumName: album.name.slice(0, 120) })}
+                  disabled={items.length === 0}
+                >
+                  <FolderPlus className="size-4" aria-hidden="true" />
+                  保存到我的相册
+                </Button>
+              ) : null}
+            </>
           }
         />
         <div className="flex flex-wrap items-center gap-2 text-[12px] text-quiet">
@@ -496,10 +574,26 @@ export default function AlbumDetailPage() {
           assetId={detailId}
           onClose={() => setDetailId(null)}
           readOnly={!canEdit}
+          onAddToMyAlbum={
+            album.is_system
+              ? (asset) => {
+                  setSaveTarget({ items: [asset], defaultAlbumName: `${album.name} · 收藏`.slice(0, 120) })
+                }
+              : undefined
+          }
           onEditPhoto={(a) => setEditorAsset(a)}
           onChanged={() => albumQ.reload()}
         />
       ) : null}
+      {saveTarget ? (
+        <SavePublicPhotosModal
+          items={saveTarget.items}
+          sourceLabel={album.name}
+          defaultAlbumName={saveTarget.defaultAlbumName}
+          onClose={() => setSaveTarget(null)}
+        />
+      ) : null}
+      {playbackOpen ? <AlbumPlaybackModal album={album} onClose={() => setPlaybackOpen(false)} /> : null}
       <PhotoEditorModal open={!!editorAsset} asset={editorAsset} allowCaptionWriteback={canEdit} onClose={() => setEditorAsset(null)} />
     </div>
   )
