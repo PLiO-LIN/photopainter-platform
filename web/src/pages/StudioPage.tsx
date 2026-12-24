@@ -48,10 +48,12 @@ import {
 import { Thumb } from '../components/Thumb'
 import { TemplateMiniPreview } from '../components/studio/TemplateMiniPreview'
 import { DeliveryProgress } from '../components/device/DeliveryProgress'
+import { CropDialog } from '../components/CropDialog'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { api, appUrl, errorMessage } from '../lib/api'
 import { cx, fmtBytes, timeAgo } from '../lib/format'
+import { FULL_CROP, isFullCrop, normalizeCropRect } from '../lib/crop'
 import { useAsync, useDebounced, useDocumentTitle } from '../lib/hooks'
 import type {
   DeviceSummary,
@@ -479,6 +481,8 @@ export default function StudioPage() {
   const [cropZoom, setCropZoom] = useState(1.0)
   const [focusX, setFocusX] = useState(50)
   const [focusY, setFocusY] = useState(50)
+  const [customCrop, setCustomCrop] = useState<CropSpec | null>(null)
+  const [cropDialogOpen, setCropDialogOpen] = useState(false)
 
   /* preview stage presentation */
   const [mockup, setMockup] = useState<MockupStyle>('walnut')
@@ -501,8 +505,8 @@ export default function StudioPage() {
   }, [templates, tplCat])
 
   const cropSpec = useMemo(
-    () => computeCropSpec(selectedAsset?.width, selectedAsset?.height, cropAspect, cropZoom, focusX, focusY),
-    [selectedAsset?.width, selectedAsset?.height, cropAspect, cropZoom, focusX, focusY],
+    () => customCrop ?? computeCropSpec(selectedAsset?.width, selectedAsset?.height, cropAspect, cropZoom, focusX, focusY),
+    [customCrop, selectedAsset?.width, selectedAsset?.height, cropAspect, cropZoom, focusX, focusY],
   )
 
   const apiEditPayload = useMemo(() => {
@@ -849,17 +853,26 @@ export default function StudioPage() {
     setStrength(typeof ed.strength === 'number' && Number.isFinite(ed.strength) ? Math.max(0, Math.min(2, ed.strength)) : 1.0)
     setOrientation(([0, 90, 180, 270].includes(frame.orientation_deg) ? frame.orientation_deg : 0) as Orientation)
     const frameAsset = frame.media_id ? photos.find((p) => p.id === frame.media_id) : null
-    const savedCrop = ed.crop && typeof ed.crop === 'object' ? (ed.crop as Partial<CropSpec>) : null
-    const cropControls = savedCrop && typeof savedCrop.x === 'number' && typeof savedCrop.y === 'number'
-      && typeof savedCrop.w === 'number' && typeof savedCrop.h === 'number'
-      ? inferCropControls(savedCrop as CropSpec, frameAsset?.width, frameAsset?.height)
+    const savedCrop = normalizeCropRect(ed.crop)
+    const cropControls = savedCrop && !isFullCrop(savedCrop)
+      ? inferCropControls(savedCrop, frameAsset?.width, frameAsset?.height)
       : null
     if (cropControls) {
+      setCustomCrop(null)
       setCropAspect(cropControls.aspect)
       setCropZoom(cropControls.zoom)
       setFocusX(cropControls.focusX)
       setFocusY(cropControls.focusY)
+    } else if (savedCrop && !isFullCrop(savedCrop)) {
+      // Arbitrary saved crop rectangles cannot always be represented by the
+      // fixed aspect + zoom controls. Preserve them exactly as custom crops.
+      setCustomCrop(savedCrop)
+      setCropAspect('orig')
+      setCropZoom(1.0)
+      setFocusX(50)
+      setFocusY(50)
     } else {
+      setCustomCrop(null)
       setCropAspect('orig')
       setCropZoom(1.0)
       setFocusX(50)
@@ -916,6 +929,8 @@ export default function StudioPage() {
 
   function resetAllAdjustments() {
     setEdit({ ...EDIT_DEFAULTS, contrast: 4, sharpness: 6 })
+    setCustomCrop(null)
+    setCropDialogOpen(false)
     setCropAspect('orig')
     setCropZoom(1.0)
     setFocusX(50)
@@ -925,6 +940,17 @@ export default function StudioPage() {
     setPaletteId('e6_default')
     setAutoEnhance(true)
     setPresetId('gallery')
+  }
+
+  function applyCustomCrop(next: CropSpec) {
+    const normalized = normalizeCropRect(next)
+    if (!normalized) return
+    setCustomCrop(normalized)
+    setCropAspect('orig')
+    setCropZoom(1.0)
+    setFocusX(50)
+    setFocusY(50)
+    setCropDialogOpen(false)
   }
 
   const isPortrait = orientation === 90 || orientation === 270
@@ -1747,16 +1773,40 @@ export default function StudioPage() {
                         <button
                           key={a.key}
                           type="button"
-                          onClick={() => setCropAspect(a.key)}
+                          aria-pressed={!customCrop && cropAspect === a.key}
+                          onClick={() => {
+                            setCustomCrop(null)
+                            setCropAspect(a.key)
+                          }}
                           className={cx(
                             'h-8 rounded-full px-3 text-[12px] font-medium transition-colors',
-                            cropAspect === a.key ? 'bg-ink text-white' : 'bg-surface text-muted shadow-soft hover:text-ink',
+                            !customCrop && cropAspect === a.key ? 'bg-ink text-white' : 'bg-surface text-muted shadow-soft hover:text-ink',
                           )}
                         >
                           {a.label}
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        aria-pressed={!!customCrop}
+                        onClick={() => setCropDialogOpen(true)}
+                        className={cx(
+                          'inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12px] font-medium transition-colors',
+                          customCrop ? 'bg-ink text-white' : 'bg-surface text-muted shadow-soft hover:text-ink',
+                        )}
+                      >
+                        <Crop className="size-3.5" aria-hidden="true" />
+                        自定义裁切…
+                      </button>
                     </div>
+                    {customCrop ? (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] leading-4 text-quiet">
+                        <span>已应用自定义裁切；使用缩放、焦点或比例按钮会切回按比例裁切。</span>
+                        <button type="button" onClick={() => setCustomCrop(null)} className="font-medium text-link hover:underline">
+                          清除
+                        </button>
+                      </div>
+                    ) : null}
 
                     <EditSlider
                       id="crop-zoom"
@@ -1765,11 +1815,14 @@ export default function StudioPage() {
                       min={1}
                       max={2.4}
                       step={0.05}
-                      onChange={setCropZoom}
+                      onChange={(value) => {
+                        setCustomCrop(null)
+                        setCropZoom(value)
+                      }}
                       format={(v) => `${v.toFixed(2)}×`}
                     />
 
-                    {cropSpec ? (
+                    {cropSpec && !customCrop ? (
                       <div className="grid grid-cols-2 gap-3">
                         <EditSlider
                           id="crop-fx"
@@ -1778,7 +1831,10 @@ export default function StudioPage() {
                           min={0}
                           max={100}
                           step={2}
-                          onChange={setFocusX}
+                          onChange={(value) => {
+                            setCustomCrop(null)
+                            setFocusX(value)
+                          }}
                           format={(v) => `${v}%`}
                         />
                         <EditSlider
@@ -1788,7 +1844,10 @@ export default function StudioPage() {
                           min={0}
                           max={100}
                           step={2}
-                          onChange={setFocusY}
+                          onChange={(value) => {
+                            setCustomCrop(null)
+                            setFocusY(value)
+                          }}
                           format={(v) => `${v}%`}
                         />
                       </div>
@@ -2045,6 +2104,19 @@ export default function StudioPage() {
           </div>
         )}
       </section>
+      {cropDialogOpen && selectedAsset ? (
+        <CropDialog
+          src={appUrl(selectedAsset.preview_url || selectedAsset.original_url)}
+          width={selectedAsset.width || 800}
+          height={selectedAsset.height || 480}
+          rotate={edit.rotate}
+          flipH={edit.flip_h}
+          flipV={edit.flip_v}
+          initialCrop={cropSpec ?? FULL_CROP}
+          onCancel={() => setCropDialogOpen(false)}
+          onApply={applyCustomCrop}
+        />
+      ) : null}
     </div>
   )
 }

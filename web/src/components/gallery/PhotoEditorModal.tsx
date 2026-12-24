@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
   BookmarkCheck,
+  Crop,
   Download,
   FlipHorizontal2,
   FlipVertical2,
@@ -22,6 +23,8 @@ import { useToast } from '../../context/ToastContext'
 import { api, appUrl, errorMessage } from '../../lib/api'
 import { cx } from '../../lib/format'
 import { useAsync } from '../../lib/hooks'
+import { FULL_CROP, isFullCrop, normalizeCropRect } from '../../lib/crop'
+import { CropDialog } from '../CropDialog'
 import type {
   DeviceSummary,
   Frame,
@@ -89,25 +92,6 @@ function isMatteColor(value: unknown): value is MatteColor {
 function presetTuneValue(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0
   return Math.max(-100, Math.min(100, Math.round(value)))
-}
-
-function normalizePhotoPresetCrop(value: unknown): PhotoPresetCrop | null {
-  if (!value || typeof value !== 'object') return null
-  const { x, y, w, h } = value as Record<string, unknown>
-  if (
-    typeof x !== 'number' ||
-    typeof y !== 'number' ||
-    typeof w !== 'number' ||
-    typeof h !== 'number' ||
-    !Number.isFinite(x) ||
-    !Number.isFinite(y) ||
-    !Number.isFinite(w) ||
-    !Number.isFinite(h)
-  ) {
-    return null
-  }
-  if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.0001 || y + h > 1.0001) return null
-  return { x, y, w, h }
 }
 
 function isAndroidWebView(): boolean {
@@ -233,6 +217,7 @@ export function PhotoEditorModal({
   const [zoom, setZoom] = useState(1)
   const [panX, setPanX] = useState(0)
   const [panY, setPanY] = useState(0)
+  const [cropDialogOpen, setCropDialogOpen] = useState(false)
 
   // Curated per-photo preset loaded from the server.
   const [photoPreset, setPhotoPreset] = useState<PhotoPreset | null>(null)
@@ -304,13 +289,14 @@ export function PhotoEditorModal({
     setRotate(isQuarterTurn(edit.rotate) ? edit.rotate : 0)
     setFlipH(edit.flip_h === true)
     setFlipV(edit.flip_v === true)
-    setPresetCrop(normalizePhotoPresetCrop(edit.crop))
+    setPresetCrop(normalizeCropRect(edit.crop))
 
     // The saved crop is the entire manual crop state; zoom/pan/aspect start neutral.
     setCropAspect('free')
     setZoom(1)
     setPanX(0)
     setPanY(0)
+    setCropDialogOpen(false)
     setCropOverridden(false)
 
     setFitMode(isFitMode(templateParams.fit_mode) ? templateParams.fit_mode : 'cover')
@@ -441,6 +427,7 @@ export function PhotoEditorModal({
     cropOverridden,
     presetCrop,
   ])
+  const customCropActive = !cropOverridden && !!presetCrop && !isFullCrop(presetCrop)
 
   const templateParams = useMemo(
     () => ({
@@ -663,6 +650,7 @@ export function PhotoEditorModal({
     setPanY(0)
     setPresetCrop(null)
     setCropOverridden(true)
+    setCropDialogOpen(false)
     setDither('stucki')
     setStrength(1)
     setPaletteId('e6_default')
@@ -694,12 +682,25 @@ export function PhotoEditorModal({
     applyPhotoPreset(activePhotoPreset)
   }
 
+  function applyCustomCrop(next: PhotoPresetCrop) {
+    const normalized = normalizeCropRect(next)
+    if (!normalized) return
+    setPresetCrop(normalized)
+    setCropOverridden(false)
+    setCropAspect('free')
+    setZoom(1)
+    setPanX(0)
+    setPanY(0)
+    setCropDialogOpen(false)
+  }
+
   const visibleTemplates = useMemo(
     () => (isNoteMode ? templates.filter((t) => t.supports_no_photo) : templates),
     [templates, isNoteMode],
   )
 
   return (
+    <>
     <Modal
       open={open}
       onClose={onClose}
@@ -1067,27 +1068,49 @@ export function PhotoEditorModal({
               </div>
 
               {!isNoteMode ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      ['free', '原比例'],
-                      ['5:3', '5:3 横'],
-                      ['3:5', '3:5 竖'],
-                      ['1:1', '1:1 方'],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
+                <div className="flex flex-col gap-3 rounded-[18px] squircle bg-canvas p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-[13px] font-medium text-ink">裁切范围</p>
+                      <p className="mt-0.5 text-[11px] leading-4 text-quiet">选比例后缩放，或直接框选任意区域。</p>
+                    </div>
+                    <Button
                       type="button"
-                      onClick={() => updateCropAspect(id)}
-                      className={cx(
-                        'h-8 rounded-[10px] squircle px-3 text-[12px] transition-colors',
-                        cropAspect === id ? 'bg-ink font-medium text-white' : 'bg-chip text-muted hover:text-ink',
-                      )}
+                      variant={customCropActive ? 'primary' : 'secondary'}
+                      size="sm"
+                      onClick={() => setCropDialogOpen(true)}
+                      disabled={presetPending}
                     >
-                      {label}
-                    </button>
-                  ))}
+                      <Crop className="size-3.5" aria-hidden="true" />
+                      {customCropActive ? '调整自定义裁切' : '自定义裁切…'}
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        ['free', '自由'],
+                        ['5:3', '5:3 横'],
+                        ['3:5', '3:5 竖'],
+                        ['1:1', '1:1 方'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={!customCropActive && cropAspect === id}
+                        onClick={() => updateCropAspect(id)}
+                        className={cx(
+                          'h-8 rounded-full px-3 text-[12px] transition-colors',
+                          !customCropActive && cropAspect === id ? 'bg-ink font-medium text-white' : 'bg-chip text-muted hover:text-ink',
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {customCropActive ? (
+                    <p className="text-[11px] leading-4 text-quiet">已应用自定义裁切区域；上方缩放和偏移滑杆会切回按比例裁切。</p>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1103,5 +1126,19 @@ export function PhotoEditorModal({
         </div>
       </div>
     </Modal>
+    {cropDialogOpen && !isNoteMode && asset ? (
+      <CropDialog
+        src={appUrl(asset.preview_url || asset.original_url)}
+        width={asset.width || 800}
+        height={asset.height || 480}
+        rotate={isQuarterTurn(rotate) ? rotate : 0}
+        flipH={flipH}
+        flipV={flipV}
+        initialCrop={editPayload.crop ?? FULL_CROP}
+        onCancel={() => setCropDialogOpen(false)}
+        onApply={applyCustomCrop}
+      />
+    ) : null}
+    </>
   )
 }
