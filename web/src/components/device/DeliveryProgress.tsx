@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Circle, Clock3, RefreshCw, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import type { DeviceCurrentPlan, DeviceStateResponse } from '../../lib/types'
@@ -77,6 +77,8 @@ export function DeliveryProgress({
   className?: string
 }) {
   const [snapshot, setSnapshot] = useState<ProgressSnapshot>({ state: null, loading: true, error: false })
+  const [expanded, setExpanded] = useState(false)
+  const detailsId = useId()
   const settledRef = useRef<string | null>(null)
   const callbackRef = useRef(onSettled)
   useEffect(() => {
@@ -134,16 +136,33 @@ export function DeliveryProgress({
 
   const title =
     phase === 'applied'
-      ? prefix + '屏幕已确认显示'
+      ? prefix + '已显示在相框'
       : phase === 'failed'
         ? prefix + '这次更新未完成'
         : phase === 'picked'
-        ? prefix + '相框已取走画面，等待屏幕回执'
-        : phase === 'missing'
-          ? snapshot.loading
-            ? prefix + '画面已保存，正在查询投递状态'
-            : prefix + '暂未查到这次更新'
-          : prefix + '画面已保存，等待相框下次联网'
+          ? prefix + '相框正在刷新屏幕'
+          : phase === 'missing'
+            ? snapshot.loading
+              ? prefix + '正在确认投递状态'
+              : prefix + '这次更新暂未查到'
+            : prefix + '等待相框取图'
+
+  const summary =
+    phase === 'applied'
+      ? '已收到屏幕回执'
+      : phase === 'failed'
+        ? plan?.error_code
+          ? `相框返回 ${plan.error_code}`
+          : '更新已取消或被新画面替代'
+        : phase === 'picked'
+          ? `${lastSync || '刚刚'} 已取图${refreshSeconds ? ` · 上次刷新约 ${refreshSeconds} 秒` : ''}`
+          : phase === 'missing'
+            ? snapshot.loading
+              ? '画面已经保存'
+              : '可能已被新的画面替代'
+            : eta
+              ? `预计 ${eta} 唤醒取图`
+              : '相框联网后自动取图'
 
   const body =
     phase === 'applied'
@@ -164,22 +183,89 @@ export function DeliveryProgress({
               ? `相框按省电周期唤醒。计划唤醒 ${eta}；它联网取图并刷新后才会收到回执。休眠中无法由网页强行唤醒。`
               : '相框还没有报告下一次唤醒时间。它联网取图并刷新后才会收到回执，页面会自动更新。'
 
+  const tone =
+    phase === 'failed' ? 'danger' : phase === 'applied' ? 'success' : 'info'
+  const toneClass = {
+    danger: 'text-danger',
+    success: 'text-success',
+    info: 'text-info',
+  }[tone]
+  const iconClass = {
+    danger: 'bg-danger-soft text-danger',
+    success: 'bg-success-soft text-success',
+    info: 'bg-info-soft text-info',
+  }[tone]
+  const completed = phase === 'applied' ? 4 : phase === 'picked' ? 2 : phase === 'queued' || phase === 'missing' ? 1 : 0
+  const activeStep = phase === 'applied' ? -1 : phase === 'picked' ? 2 : 1
+
   return (
-    <div className={'rounded-[18px] squircle px-4 py-3 text-[13px] ' + (phase === 'failed' ? 'bg-danger-soft text-danger' : phase === 'applied' ? 'bg-success-soft text-success' : 'bg-info-soft text-info') + ' ' + className} role={phase === 'failed' ? 'alert' : 'status'} aria-live="polite">
-      <div className="flex items-start gap-2">
-        {phase === 'applied' ? <Check className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : phase === 'failed' ? <X className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : phase === 'picked' ? <RefreshCw className="mt-0.5 size-4 shrink-0 animate-spin [animation-duration:3s]" aria-hidden="true" /> : <Clock3 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+    <div
+      className={'rounded-[20px] squircle bg-surface shadow-soft ' + className}
+      role={phase === 'failed' ? 'alert' : 'status'}
+      aria-live="polite"
+    >
+      <div className="flex items-center gap-3 p-3">
+        <span className={'flex size-9 shrink-0 items-center justify-center rounded-full ' + iconClass}>
+          {phase === 'applied' ? (
+            <Check className="size-4" strokeWidth={2.2} aria-hidden="true" />
+          ) : phase === 'failed' ? (
+            <X className="size-4" aria-hidden="true" />
+          ) : phase === 'picked' ? (
+            <RefreshCw className="size-4 animate-spin [animation-duration:3s]" aria-hidden="true" />
+          ) : (
+            <Clock3 className="size-4" aria-hidden="true" />
+          )}
+        </span>
         <div className="min-w-0 flex-1">
-          <p className="font-medium">{title}</p>
-          <p className="mt-0.5 leading-5 opacity-90">{body}</p>
-          {snapshot.error ? <p className="mt-1 text-[12px] opacity-80">暂时无法刷新进度，正在重试。画面已经保存，不会因页面关闭而丢失。</p> : null}
-          <ol className="mt-2.5 flex flex-wrap gap-x-4 gap-y-2" aria-label="投放进度">
+          <p className={'truncate text-[14px] leading-5 font-medium ' + toneClass}>{title}</p>
+          <p className="mt-0.5 truncate text-[12px] leading-4 text-quiet">{summary}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          className="flex size-9 shrink-0 items-center justify-center rounded-full text-icon transition-colors hover:bg-canvas hover:text-ink"
+          aria-label={expanded ? '收起投递详情' : '查看投递详情'}
+        >
+          <span className="text-[12px]">{expanded ? '收起' : '详情'}</span>
+        </button>
+      </div>
+
+      {!expanded && phase !== 'failed' && completed > 0 && completed < 4 ? (
+        <div className="mx-3 grid grid-cols-4 gap-1 pb-3" aria-hidden="true">
+          {[0, 1, 2, 3].map((index) => (
+            <span
+              key={index}
+              className={
+                'h-1 rounded-full ' +
+                (index < completed
+                  ? 'bg-primary'
+                  : index === activeStep
+                    ? 'animate-pulse bg-primary/50'
+                    : 'bg-chip-strong')
+              }
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {expanded ? (
+        <div id={detailsId} className="border-t border-chip px-4 pt-3 pb-4 text-[13px] text-muted">
+          <p className="leading-5">{body}</p>
+          {snapshot.error ? (
+            <p className="mt-1.5 text-[12px] leading-5 text-quiet">
+              暂时无法刷新进度，正在重试。画面已经保存，不会因页面关闭而丢失。
+            </p>
+          ) : null}
+          <ol className="mt-3 flex flex-wrap gap-x-4 gap-y-2" aria-label="投放进度">
             <Step done={phase !== 'missing'} active={false}>生成画面</Step>
             <Step done={phase === 'picked' || phase === 'applied' || (phase === 'failed' && !!plan)} active={phase === 'queued' || phase === 'missing'} failed={phase === 'failed' && !plan}>已入队</Step>
             <Step done={phase === 'applied'} active={phase === 'picked'} failed={phase === 'failed' && !!plan}>相框取图</Step>
             <Step done={phase === 'applied'} active={false} failed={phase === 'failed' && !!plan}>屏幕回执</Step>
           </ol>
         </div>
-      </div>
+      ) : null}
     </div>
   )
 }

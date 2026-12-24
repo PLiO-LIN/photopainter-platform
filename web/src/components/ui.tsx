@@ -303,18 +303,25 @@ export function Tabs<T extends string>({
   onChange,
   ariaLabel,
   className,
+  stretch = false,
 }: {
   items: Array<TabItem<T>>
   value: T
   onChange: (id: T) => void
   ariaLabel?: string
   className?: string
+  /** Let every segment share the row (used for the few primary segmented controls). */
+  stretch?: boolean
 }) {
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={cx('no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-[14px] squircle bg-chip p-1', className)}
+      className={cx(
+        'no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-[14px] squircle bg-chip p-1',
+        stretch && 'flex w-full md:inline-flex md:w-auto md:self-start',
+        className,
+      )}
     >
       {items.map((item) => {
         const active = item.id === value
@@ -328,6 +335,7 @@ export function Tabs<T extends string>({
             onClick={() => onChange(item.id)}
             className={cx(
               'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[11px] squircle px-3.5 text-[13px] transition-all duration-200 max-md:h-10',
+              stretch && 'min-w-0 flex-1 justify-center md:flex-none',
               active ? 'bg-surface font-medium text-ink shadow-[0_1px_4px_rgba(23,42,58,0.12)]' : 'text-muted hover:text-ink',
             )}
           >

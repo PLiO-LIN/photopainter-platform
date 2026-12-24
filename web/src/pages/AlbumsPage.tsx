@@ -6,7 +6,7 @@ import { Thumb } from '../components/Thumb'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
 import { cx } from '../lib/format'
-import { useAsync, useDocumentTitle } from '../lib/hooks'
+import { useAsync, useDocumentTitle, useIsMobile } from '../lib/hooks'
 import { useLongPress } from '../lib/useLongPress'
 import type { Album } from '../lib/types'
 
@@ -219,6 +219,7 @@ export function AlbumCard({
   onToggleSelect?: () => void
   onLongPressSelect?: () => void
 }) {
+  const isMobile = useIsMobile()
   const longPress = useLongPress({
     onLongPress: onLongPressSelect,
     enabled: !selectionMode && !!onLongPressSelect,
@@ -244,14 +245,14 @@ export function AlbumCard({
       onClick={handleClick}
       aria-current={selected ? 'true' : undefined}
       className={cx(
-        'group flex flex-col rounded-[24px] squircle bg-surface p-3 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float',
+        'group flex flex-col rounded-[20px] squircle bg-surface p-2.5 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float sm:rounded-[24px] sm:p-3',
         selectionMode && 'select-none',
         selected && 'ring-2 ring-[#0b57d0] ring-offset-2 ring-offset-canvas',
       )}
     >
-      <div className="relative aspect-[4/3] overflow-hidden rounded-[16px] squircle bg-chip">
+      <div className="relative aspect-[4/3] overflow-hidden rounded-[14px] squircle bg-chip sm:rounded-[16px]">
         {al.cover_url ? (
-          <Thumb src={al.cover_url} alt={al.name} rounded="rounded-[16px]" className="h-full w-full" imgClassName="transition-transform duration-500 group-hover:scale-[1.03]" />
+          <Thumb src={al.cover_url} alt={al.name} rounded="rounded-[14px] sm:rounded-[16px]" className="h-full w-full" imgClassName="transition-transform duration-500 group-hover:scale-[1.03]" />
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,#e3f1ff,#c2e2fd_45%,#f5efe6)] text-[#2c4c62]">
             <AlbumIcon className="size-8" strokeWidth={1.4} aria-hidden="true" />
@@ -260,7 +261,11 @@ export function AlbumCard({
         <span className="absolute top-2.5 left-2.5 rounded-full bg-black/40 px-2.5 py-0.5 text-[11px] text-white backdrop-blur-md">
           {al.item_count} 张
         </span>
-        {al.is_system ? <Badge tone="sky" className="absolute top-2.5 right-2.5">公共相册</Badge> : null}
+        {al.is_system && !(isMobile && fromTab === 'public') ? (
+          <Badge tone="sky" className="absolute top-2.5 right-2.5">
+            公共相册
+          </Badge>
+        ) : null}
         {selectionMode ? (
           <span
             aria-hidden="true"
@@ -273,12 +278,18 @@ export function AlbumCard({
           </span>
         ) : null}
       </div>
-      <div className="flex items-start justify-between gap-2 px-1.5 pt-3 pb-1">
+      <div className="flex items-start justify-between gap-1.5 px-1 pt-2.5 pb-0.5 sm:gap-2 sm:px-1.5 sm:pt-3 sm:pb-1">
         <div className="min-w-0">
-          <h3 className="text-[16px] leading-6 font-medium text-ink">{al.name}</h3>
-          {al.description ? <p className="mt-0.5 line-clamp-2 text-[12px] leading-[18px] text-quiet">{al.description}</p> : null}
+          <h3 className="line-clamp-2 text-[14px] leading-5 font-medium text-ink [overflow-wrap:anywhere] [word-break:keep-all] sm:text-[16px] sm:leading-6">
+            {al.name}
+          </h3>
+          {al.description ? (
+            <p className="mt-0.5 hidden text-[12px] leading-[18px] text-quiet sm:line-clamp-2 sm:block">
+              {al.description}
+            </p>
+          ) : null}
         </div>
-        <ArrowRight className="mt-1 size-4 shrink-0 text-icon transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+        <ArrowRight className="mt-1 hidden size-4 shrink-0 text-icon transition-transform group-hover:translate-x-0.5 sm:block" aria-hidden="true" />
       </div>
     </Link>
   )

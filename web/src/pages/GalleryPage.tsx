@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Album as AlbumIcon,
+  ArrowLeft,
   ArrowUpRight,
   Check,
   CloudUpload,
@@ -13,11 +14,13 @@ import {
   Images,
   ListChecks,
   Mic,
+  MoreHorizontal,
   Music2,
   Palette,
   Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   StickyNote,
   Trash2,
@@ -43,6 +46,7 @@ import {
   ToggleRow,
 } from '../components/ui'
 import { Thumb } from '../components/Thumb'
+import { ActionSheetRow } from '../components/ActionSheet'
 import { MobilePhotoGrid } from '../components/gallery/MobilePhotoGrid'
 import { PhotoEditorModal } from '../components/gallery/PhotoEditorModal'
 import { AlbumCard, CreateAlbumModal } from './AlbumsPage'
@@ -64,6 +68,7 @@ import type { Album, MediaAsset, MediaDetail, VoiceClip } from '../lib/types'
 type StatusTab = 'active' | 'trashed'
 type TypeFilter = 'image' | 'audio' | 'all'
 type GalleryView = 'library' | 'albums' | 'public' | 'trash'
+type GalleryMainTab = 'photos' | 'albums'
 
 interface MediaListResponse {
   items: MediaAsset[]
@@ -1015,10 +1020,12 @@ export default function GalleryPage() {
     view === 'albums' ? '图库 · 我的相册' : view === 'public' ? '图库 · 公共相册' : view === 'trash' ? '图库 · 回收站' : '图库',
   )
   const rawType = searchParams.get('type')
-  const type: TypeFilter = rawType === 'audio' || rawType === 'all' ? rawType : 'image'
+  // The trash holds every media type; active photos keep the photo/voice filter.
+  const type: TypeFilter = view === 'trash' ? 'all' : rawType === 'audio' || rawType === 'all' ? rawType : 'image'
   const favOnly = status === 'active' && searchParams.get('fav') === '1'
   const query = searchParams.get('q') || ''
   const debounced = useDebounced(query.trim(), 350)
+  const activeFilterCount = (type !== 'image' ? 1 : 0) + (favOnly ? 1 : 0)
   const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [targetAlbumId, setTargetAlbumId] = useState('')
@@ -1033,6 +1040,8 @@ export default function GalleryPage() {
   const [rowBusy, setRowBusy] = useState<string | null>(null)
   const [bulkBusy, setBulkBusy] = useState<'album' | 'trash' | null>(null)
   const [pageState, setPageState] = useState<{ key: string; cursors: Array<string | null> }>({ key: '', cursors: [null] })
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [filterOpen, setFilterOpen] = useState(false)
 
   const uploadOpen = manualUpload || searchParams.get('upload') === '1'
 
@@ -1133,6 +1142,8 @@ export default function GalleryPage() {
     params.delete('view')
     params.delete('status')
     params.delete('fav')
+    params.delete('type')
+    params.delete('q')
     if (next === 'albums') params.set('view', 'albums')
     if (next === 'public') params.set('view', 'public')
     if (next === 'trash') params.set('view', 'trash')
@@ -1381,11 +1392,46 @@ export default function GalleryPage() {
 
   return (
     <div className={cx('flex flex-col gap-5 md:gap-7', (selectMode || albumSelectMode) && 'pb-44 md:pb-24')}>
-      <PageHeader
-        title="图库"
-        actions={
-          <>
-            {view === 'library' || view === 'trash' ? (
+      {/* Phone: one large title plus an overflow button. Desktop keeps the full action bar. */}
+      <div className="-mt-1 flex items-center justify-between gap-2 md:hidden">
+        {view === 'trash' ? (
+          <div className="flex min-w-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => switchView('library')}
+              aria-label="返回图库"
+              className="-ml-2 flex size-10 shrink-0 items-center justify-center rounded-full text-ink active:bg-chip"
+            >
+              <ArrowLeft className="size-5" strokeWidth={2} aria-hidden="true" />
+            </button>
+            <h1 className="text-[26px] leading-8 font-[500] tracking-[-0.025em] text-ink">回收站</h1>
+          </div>
+        ) : (
+          <h1 className="text-[30px] leading-9 font-[500] tracking-[-0.025em] text-ink">图库</h1>
+        )}
+        {view !== 'trash' && !selectMode && !albumSelectMode ? (
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            aria-label="更多图库操作"
+            aria-haspopup="dialog"
+            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface text-ink shadow-soft transition-colors active:bg-chip"
+          >
+            <MoreHorizontal className="size-5" aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+
+      <div className="hidden md:block">
+        <PageHeader
+          title={view === 'trash' ? '回收站' : '图库'}
+          actions={
+            view === 'trash' ? (
+              <Button variant="secondary" size="sm" onClick={() => switchView('library')}>
+                <ArrowLeft className="size-4" aria-hidden="true" />
+                返回图库
+              </Button>
+            ) : view === 'library' ? (
               <>
                 <Button variant="secondary" size="sm" onClick={() => setEditorTarget({ asset: null, mode: 'note' })}>
                   <StickyNote className="size-4" aria-hidden="true" />
@@ -1398,70 +1444,51 @@ export default function GalleryPage() {
                     setSelectMode((s) => !s)
                     setSelected(new Set())
                   }}
-                  disabled={status === 'trashed' || !items.length}
+                  disabled={!items.length}
                 >
                   <ListChecks className="size-4" aria-hidden="true" />
                   {selectMode ? '完成' : '多选'}
                 </Button>
+                <Button variant="secondary" size="sm" onClick={() => switchView('trash')}>
+                  <Trash2 className="size-4" aria-hidden="true" />
+                  回收站
+                </Button>
+                <Button variant="primary" size="sm" onClick={openUpload}>
+                  <Upload className="size-4" aria-hidden="true" />
+                  上传
+                </Button>
               </>
-            ) : null}
-            {view === 'albums' && !albumSelectMode ? (
-              <Button variant="secondary" size="sm" onClick={() => setCreateAlbumOpen(true)}>
-                <Plus className="size-4" aria-hidden="true" />
-                新建相册
-              </Button>
-            ) : null}
-            {view === 'albums' && albumSelectMode ? (
-              <Button variant="secondary" size="sm" onClick={exitAlbumSelection}>
-                完成
-              </Button>
-            ) : null}
-            {view !== 'public' && !albumSelectMode ? (
+            ) : view === 'albums' ? (
               <Button variant="primary" size="sm" onClick={openUpload}>
                 <Upload className="size-4" aria-hidden="true" />
                 上传
               </Button>
-            ) : null}
-          </>
-        }
-      />
-
-      <div className="flex flex-col gap-3">
-        <Tabs<GalleryView>
-          ariaLabel="图库与相册"
-          items={[
-            { id: 'library', label: '我的图库' },
-            { id: 'albums', label: '我的相册' },
-            { id: 'public', label: '公共相册' },
-            { id: 'trash', label: '回收站' },
-          ]}
-          value={view}
-          onChange={switchView}
+            ) : undefined
+          }
         />
-        {view === 'library' || view === 'trash' ? (
-          <>
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex flex-wrap items-center gap-2">
-                {status === 'active' ? (
-                  <Tabs<TypeFilter>
-                    ariaLabel="媒体类型"
-                    items={[
-                      { id: 'image', label: '照片' },
-                      { id: 'audio', label: '语音' },
-                      { id: 'all', label: '全部' },
-                    ]}
-                    value={type}
-                    onChange={switchType}
-                  />
-                ) : null}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[200px] flex-1 sm:w-[280px] sm:flex-none">
+      </div>
+
+      {view !== 'trash' ? (
+        <div className="flex flex-col gap-3">
+          <Tabs<GalleryMainTab>
+            ariaLabel="图库分类"
+            value={view === 'library' ? 'photos' : 'albums'}
+            onChange={(next) => switchView(next === 'photos' ? 'library' : 'albums')}
+            stretch
+            items={[
+              { id: 'photos', label: '照片' },
+              { id: 'albums', label: '相册' },
+            ]}
+          />
+          {view === 'library' ? (
+            <>
+              <div className="flex items-center gap-2 md:max-w-[560px]">
+                <div className="relative min-w-0 flex-1">
                   <Search className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-icon" aria-hidden="true" />
                   <Input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="搜索标题、故事或地点"
+                    placeholder="搜索照片"
                     aria-label="搜索图库"
                     maxLength={120}
                     className="h-11 pr-10 pl-10"
@@ -1477,57 +1504,63 @@ export default function GalleryPage() {
                     </button>
                   ) : null}
                 </div>
-                {status === 'active' ? (
-                  <button
-                    type="button"
-                    aria-pressed={favOnly}
-                    onClick={() => {
-                      setFavOnly(!favOnly)
-                      setSelected(new Set())
-                      setSelectMode(false)
-                    }}
-                    className={cx(
-                      'inline-flex h-11 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium transition-colors',
-                      favOnly ? 'bg-[#fbe4e0] text-[#9e3d30]' : 'bg-chip text-muted hover:bg-chip-strong hover:text-ink',
-                    )}
-                  >
-                    <Heart className={cx('size-4', favOnly && 'fill-[#b04a3c] text-[#b04a3c]')} aria-hidden="true" />
-                    只看收藏
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setFilterOpen(true)}
+                  aria-label={activeFilterCount > 0 ? `筛选照片，已启用 ${activeFilterCount} 项` : '筛选照片'}
+                  aria-haspopup="dialog"
+                  className={cx(
+                    'relative flex size-11 shrink-0 items-center justify-center rounded-full transition-colors',
+                    activeFilterCount > 0 ? 'bg-primary text-black' : 'bg-chip text-muted hover:bg-chip-strong hover:text-ink',
+                  )}
+                >
+                  <SlidersHorizontal className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
+                  {activeFilterCount > 0 ? (
+                    <span className="absolute top-2.5 right-2.5 size-1.5 rounded-full bg-link ring-2 ring-primary" aria-hidden="true" />
+                  ) : null}
+                </button>
               </div>
-            </div>
+              {activeFilterCount > 0 ? (
+                <div className="flex items-center justify-between gap-2 px-1 text-[12px] leading-4 text-quiet">
+                  <span>
+                    {[type === 'audio' ? '仅语音' : type === 'all' ? '照片和语音' : '仅照片', favOnly ? '仅收藏' : '']
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  <button type="button" onClick={clearFilters} className="font-medium text-link">
+                    清除筛选
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      ) : (
+        <p className="flex items-center gap-1.5 px-0.5 text-[12px] leading-5 text-quiet">
+          <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
+          回收站中的项目到期后自动清理。
+        </p>
+      )}
 
-            {status === 'trashed' ? (
-              <InlineNotice tone="neutral">回收站中的项目到期后自动清理。</InlineNotice>
-            ) : null}
-            {listQ.error && items.length > 0 ? (
-              <InlineNotice tone="warn" title="刷新列表时出错">
-                {errorMessage(listQ.error)} · 当前展示的是上次成功加载的内容。
-              </InlineNotice>
-            ) : null}
-          </>
-        ) : null}
-      </div>
+      {listQ.error && items.length > 0 && (view === 'library' || view === 'trash') ? (
+        <InlineNotice tone="warn" title="刷新列表时出错">
+          {errorMessage(listQ.error)} · 当前展示的是上次成功加载的内容。
+        </InlineNotice>
+      ) : null}
 
       {view === 'albums' || view === 'public' ? (
-        <div className="flex flex-col gap-4">
-          <p className="max-w-3xl text-[13px] leading-5 text-muted">
-            {view === 'albums'
-              ? `相册是图库里的分组，不会把照片从图库移走。上传时可以直接选择一本相册，也可以先放到默认图库，再在这里整理。${isMobile ? '长按相册卡片可多选并删除。' : ''}`
-              : '全站公共图库，由管理员按类目整理。所有已登录用户都可以只读浏览、勾选照片或整本保存到我的相册，之后在设备的「播放设置」里选择轮播。'}
-          </p>
+        <div className="flex flex-col gap-8">
           {albumsQ.error && allAlbums.length > 0 ? (
             <InlineNotice tone="warn" title="刷新相册时出错">
               {errorMessage(albumsQ.error)} · 当前展示的是上次成功加载的内容。
             </InlineNotice>
           ) : null}
           {albumsQ.loading && !albumsQ.data ? (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="rounded-[24px] squircle bg-surface p-3 shadow-soft">
+            <div className="grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-3">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="rounded-[20px] squircle bg-surface p-2.5 shadow-soft sm:rounded-[24px] sm:p-3">
                   <div className="skeleton aspect-[4/3] rounded-[16px] squircle" />
-                  <div className="px-2 pt-4 pb-2">
+                  <div className="px-2 pt-3 pb-1">
                     <div className="skeleton h-5 w-1/2 rounded-full" />
                   </div>
                 </div>
@@ -1535,51 +1568,107 @@ export default function GalleryPage() {
             </div>
           ) : albumsQ.error && !albumsQ.data ? (
             <ErrorState error={albumsQ.error} onRetry={albumsQ.reload} title="相册加载失败" />
-          ) : view === 'albums' ? (
-            ownAlbums.length > 0 ? (
-              <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
-                {ownAlbums.map((al) => (
-                  <AlbumCard
-                    key={al.id}
-                    album={al}
-                    fromTab="mine"
-                    selectionMode={albumSelectMode && al.can_edit}
-                    selected={selectedAlbumIds.has(al.id)}
-                    onToggleSelect={() => toggleAlbumSelect(al)}
-                    onLongPressSelect={isMobile && al.can_edit ? () => startAlbumSelecting(al) : undefined}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-[24px] squircle bg-surface px-5 py-8 text-center shadow-soft">
-                <div className="mx-auto flex size-12 items-center justify-center rounded-[16px] squircle bg-primary-soft text-ink">
-                  <AlbumIcon className="size-5" strokeWidth={1.6} aria-hidden="true" />
-                </div>
-                <p className="mt-3 text-[15px] font-medium text-ink">还没有自己的相册</p>
-                <p className="mx-auto mt-1 max-w-md text-[13px] leading-5 text-muted">
-                  把喜欢的照片收进来，之后在设备里选相册播放就更方便。上传时也可以直接选择相册。
-                </p>
-                <div className="mt-4 flex flex-wrap justify-center gap-2">
-                  <Button variant="primary" size="sm" onClick={() => setCreateAlbumOpen(true)}>
-                    <Plus className="size-4" aria-hidden="true" />
-                    新建我的相册
-                  </Button>
-                  {publicAlbums.length > 0 ? (
-                    <Button variant="secondary" size="sm" onClick={() => switchView('public')}>
-                      先逛逛公共相册
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            )
-          ) : publicAlbums.length > 0 ? (
-            <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
-              {publicAlbums.map((al) => (
-                <AlbumCard key={al.id} album={al} fromTab="public" />
-              ))}
-            </div>
           ) : (
-            <EmptyState icon={AlbumIcon} title="暂时没有公共相册" description="公共图库更新后会显示在这里。" />
+            <>
+              {view === 'albums' ? (
+                <section aria-labelledby="my-albums-heading">
+                  <div className="mb-3 flex items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 id="my-albums-heading" className="text-[20px] leading-7 font-[500] tracking-[-0.01em] text-ink">
+                        我的相册
+                      </h2>
+                      <p className="mt-0.5 text-[12px] leading-4 text-quiet">相册只负责分组，照片仍留在图库。</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {albumSelectMode ? (
+                        <button
+                          type="button"
+                          onClick={exitAlbumSelection}
+                          className="inline-flex h-9 items-center rounded-full px-3 text-[13px] font-medium text-link"
+                        >
+                          完成
+                        </button>
+                      ) : (
+                        <>
+                          {ownAlbums.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedAlbumIds(new Set())
+                                setAlbumSelectMode(true)
+                              }}
+                              className="inline-flex h-9 items-center rounded-full px-3 text-[13px] text-link transition-colors hover:bg-chip"
+                            >
+                              编辑
+                            </button>
+                          ) : null}
+                          <Button variant="secondary" size="sm" onClick={() => setCreateAlbumOpen(true)}>
+                            <Plus className="size-4" aria-hidden="true" />
+                            新建相册
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  {ownAlbums.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-3">
+                      {ownAlbums.map((al) => (
+                        <AlbumCard
+                          key={al.id}
+                          album={al}
+                          fromTab="mine"
+                          selectionMode={albumSelectMode && al.can_edit}
+                          selected={selectedAlbumIds.has(al.id)}
+                          onToggleSelect={() => toggleAlbumSelect(al)}
+                          onLongPressSelect={isMobile && al.can_edit ? () => startAlbumSelecting(al) : undefined}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-3 rounded-[22px] bg-surface p-4 shadow-soft">
+                      <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-info-soft text-ink">
+                        <AlbumIcon className="size-5" strokeWidth={1.6} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[15px] font-medium text-ink">还没有相册</p>
+                        <p className="mt-0.5 text-[12px] leading-5 text-quiet">新建一本，把想一起轮播的照片收进去。</p>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              ) : null}
+
+              {view === 'public' || publicAlbums.length > 0 ? (
+                <section aria-labelledby="public-albums-heading">
+                  <div className="mb-3 flex items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 id="public-albums-heading" className="text-[20px] leading-7 font-[500] tracking-[-0.01em] text-ink">
+                        公共相册
+                      </h2>
+                      <p className="mt-0.5 text-[12px] leading-4 text-quiet">官方整理，可整本保存到我的相册。</p>
+                    </div>
+                    {view === 'public' ? (
+                      <button
+                        type="button"
+                        onClick={() => switchView('albums')}
+                        className="inline-flex h-9 shrink-0 items-center rounded-full px-3 text-[13px] text-link"
+                      >
+                        全部相册
+                      </button>
+                    ) : null}
+                  </div>
+                  {publicAlbums.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-3">
+                      {publicAlbums.map((al) => (
+                        <AlbumCard key={al.id} album={al} fromTab="public" />
+                      ))}
+                    </div>
+                  ) : (
+                    <EmptyState icon={AlbumIcon} title="暂时没有公共相册" description="公共图库更新后会显示在这里。" />
+                  )}
+                </section>
+              ) : null}
+            </>
           )}
         </div>
       ) : (
@@ -1896,6 +1985,103 @@ export default function GalleryPage() {
         document.body,
       )
         : null}
+
+      <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="图库" size="sm">
+        <div className="-mx-1 flex flex-col gap-0.5 pb-1">
+          <ActionSheetRow
+            icon={Upload}
+            label="上传照片"
+            onClick={() => {
+              setMoreOpen(false)
+              openUpload()
+            }}
+          />
+          {view === 'library' ? (
+            <>
+              <ActionSheetRow
+                icon={StickyNote}
+                label="制作便签卡"
+                onClick={() => {
+                  setMoreOpen(false)
+                  setEditorTarget({ asset: null, mode: 'note' })
+                }}
+              />
+              <ActionSheetRow
+                icon={ListChecks}
+                label="选择照片"
+                description="长按照片也可以开始多选"
+                disabled={!items.length}
+                onClick={() => {
+                  setMoreOpen(false)
+                  setSelected(new Set())
+                  setSelectMode(true)
+                }}
+              />
+            </>
+          ) : null}
+          <ActionSheetRow
+            icon={Trash2}
+            label="回收站"
+            onClick={() => {
+              setMoreOpen(false)
+              switchView('trash')
+            }}
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        title="筛选照片"
+        description="只影响当前照片列表。"
+        size="sm"
+      >
+        <div className="flex flex-col gap-5 pb-1">
+          <div>
+            <p className="mb-2 text-[13px] font-medium text-ink">内容类型</p>
+            <Tabs<TypeFilter>
+              ariaLabel="媒体类型"
+              stretch
+              items={[
+                { id: 'image', label: '照片' },
+                { id: 'audio', label: '语音' },
+                { id: 'all', label: '全部' },
+              ]}
+              value={type}
+              onChange={switchType}
+            />
+          </div>
+          <ToggleRow
+            label="只看收藏"
+            description="只显示已加心标的照片"
+            checked={favOnly}
+            onChange={(next) => {
+              setFavOnly(next)
+              setSelected(new Set())
+              setSelectMode(false)
+            }}
+          />
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              className="flex-1"
+              disabled={type === 'image' && !favOnly}
+              onClick={() => {
+                switchType('image')
+                setFavOnly(false)
+                setSelected(new Set())
+                setSelectMode(false)
+              }}
+            >
+              重置
+            </Button>
+            <Button variant="primary" className="flex-1" onClick={() => setFilterOpen(false)}>
+              完成
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {uploadOpen ? (
         <UploadModal

@@ -14,8 +14,10 @@ import {
   Heart,
   LayoutDashboard,
   ListMusic,
+  LoaderCircle,
   Lock,
   LockOpen,
+  MoreHorizontal,
   Palette,
   Pencil,
   Play,
@@ -46,6 +48,7 @@ import {
   Textarea,
 } from '../components/ui'
 import { Thumb } from '../components/Thumb'
+import { ActionSheetRow } from '../components/ActionSheet'
 import { DeviceAirdropModal } from '../components/device/DeviceAirdropModal'
 import { DeviceGuideModal } from '../components/device/DeviceGuideModal'
 import {
@@ -62,7 +65,7 @@ import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
 import { api, appUrl, errorMessage } from '../lib/api'
 import { cx, fmtDateTime, fromLocalInput, toLocalInput } from '../lib/format'
-import { useAsync, useDocumentTitle } from '../lib/hooks'
+import { useAsync, useDocumentTitle, useIsMobile } from '../lib/hooks'
 import type {
   ActionMessage,
   Announcement,
@@ -109,12 +112,14 @@ function LaunchRow({
   value,
   onClick,
   to,
+  className = '',
 }: {
   icon: typeof Palette
   label: string
   value: string
   onClick?: () => void
   to?: string
+  className?: string
 }) {
   const inner = (
     <>
@@ -126,7 +131,7 @@ function LaunchRow({
       <ChevronRight className="size-4 shrink-0 text-icon" aria-hidden="true" />
     </>
   )
-  const cls = 'flex w-full items-center gap-3 rounded-[16px] squircle px-3 py-3 text-left transition-colors hover:bg-canvas'
+  const cls = `flex w-full items-center gap-3 rounded-[16px] squircle px-3 py-3 text-left transition-colors hover:bg-canvas ${className}`.trim()
   if (to) {
     return (
       <Link to={to} className={cls}>
@@ -141,6 +146,44 @@ function LaunchRow({
   )
 }
 
+function FrameAction({
+  label,
+  onClick,
+  children,
+  disabled = false,
+  loading = false,
+  active = false,
+  pressed,
+  ariaLabel,
+}: {
+  label: string
+  onClick: () => void
+  children: React.ReactNode
+  disabled?: boolean
+  loading?: boolean
+  active?: boolean
+  pressed?: boolean
+  ariaLabel?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      aria-pressed={pressed}
+      aria-label={ariaLabel}
+      className={cx(
+        'flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[14px] px-1 py-1.5 text-[10.5px] leading-3.5 transition-colors disabled:opacity-40',
+        active ? 'bg-primary/60 text-black' : 'text-ink active:bg-surface hover:bg-surface',
+      )}
+    >
+      {loading ? <LoaderCircle className="size-[18px] animate-spin" aria-hidden="true" /> : children}
+      <span className="max-w-full truncate">{label}</span>
+    </button>
+  )
+}
+
 export default function DeviceDetailPage() {
   const { id } = useParams<{ id: string }>()
   const deviceId = id || ''
@@ -148,6 +191,7 @@ export default function DeviceDetailPage() {
   const location = useLocation()
   const toast = useToast()
   const confirm = useConfirm()
+  const isMobile = useIsMobile()
   const [searchParams, setSearchParams] = useSearchParams()
   const groupParam = searchParams.get('group')
   const devicesHref = groupParam && groupParam !== 'all' ? `/devices?group=${encodeURIComponent(groupParam)}` : '/devices'
@@ -180,6 +224,7 @@ export default function DeviceDetailPage() {
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null)
   const [guideOpen, setGuideOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [airdropOpen, setAirdropOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [editName, setEditName] = useState('')
@@ -551,68 +596,185 @@ export default function DeviceDetailPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <Link replace={!cameFromDevices} to={devicesHref} onClick={goBackToDevices} className="inline-flex w-fit items-center gap-1.5 text-[13px] text-muted hover:text-ink">
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        设备
-      </Link>
-
-      <PageHeader
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            <span>{detail.name}</span>
-            {canManage ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditName(detail.name)
-                  setEditGroupId(detail.group_id || '')
-                  setEditError(null)
-                  setEditOpen(true)
-                }}
-                aria-label="重命名"
-                className="flex size-8 items-center justify-center rounded-full bg-chip text-muted hover:bg-chip-strong hover:text-ink"
-              >
-                <Pencil className="size-3.5" aria-hidden="true" />
-              </button>
-            ) : null}
-          </span>
-        }
-        actions={
-          <>
+      {/* Phone: one compact, iOS-style title bar. Everything secondary lives in the ••• sheet. */}
+      <div className="-mt-1 flex items-center gap-1 md:hidden">
+        <Link
+          replace={!cameFromDevices}
+          to={devicesHref}
+          onClick={goBackToDevices}
+          aria-label="返回设备"
+          className="-ml-2 flex size-10 shrink-0 items-center justify-center rounded-full text-ink transition-colors active:bg-chip"
+        >
+          <ArrowLeft className="size-5" strokeWidth={2} aria-hidden="true" />
+        </Link>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-[25px] leading-8 font-[500] tracking-[-0.025em] text-ink">{detail.name}</h1>
+          <p className="mt-0.5 flex items-center gap-1.5 text-[12px] leading-4 text-quiet">
             <span
-              className={cx(
-                'inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium',
-                online ? 'bg-success-soft text-success' : recentlySynced ? 'bg-warn-soft text-warn' : 'bg-chip text-muted',
-              )}
-            >
-              {online ? <Wifi className="size-3.5" aria-hidden="true" /> : <WifiOff className="size-3.5" aria-hidden="true" />}
-              {presenceLabel}
-            </span>
+              className={cx('size-1.5 shrink-0 rounded-full', online ? 'bg-success' : recentlySynced ? 'bg-warn' : 'bg-quiet')}
+              aria-hidden="true"
+            />
+            <span>{presenceLabel}</span>
             {battery !== null && battery !== undefined ? (
-              <span className="tabular inline-flex h-9 items-center gap-1 rounded-full bg-surface px-3 text-[12px] text-muted shadow-soft">
-                <BatteryCharging className={cx('size-3.5', charging ? 'text-success' : 'text-icon')} aria-hidden="true" />
-                {battery}%
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular">{battery}%</span>
+              </>
+            ) : null}
+            {charging ? <span className="text-success">充电中</span> : null}
+          </p>
+        </div>
+        {canSend ? (
+          <button
+            type="button"
+            onClick={() => setAirdropOpen(true)}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-primary px-3.5 text-[13px] font-medium text-black transition-colors active:bg-primary-deep"
+          >
+            <SendHorizontal className="size-4" aria-hidden="true" />
+            投送
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => setMoreOpen(true)}
+          aria-label="更多操作"
+          aria-haspopup="dialog"
+          className="flex size-10 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:bg-chip active:bg-chip"
+        >
+          <MoreHorizontal className="size-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="hidden flex-col gap-5 md:flex">
+        <Link replace={!cameFromDevices} to={devicesHref} onClick={goBackToDevices} className="inline-flex w-fit items-center gap-1.5 text-[13px] text-muted hover:text-ink">
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          设备
+        </Link>
+
+        <PageHeader
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{detail.name}</span>
+              {canManage ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditName(detail.name)
+                    setEditGroupId(detail.group_id || '')
+                    setEditError(null)
+                    setEditOpen(true)
+                  }}
+                  aria-label="重命名"
+                  className="flex size-8 items-center justify-center rounded-full bg-chip text-muted hover:bg-chip-strong hover:text-ink"
+                >
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
+            </span>
+          }
+          actions={
+            <>
+              <span
+                className={cx(
+                  'inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium',
+                  online ? 'bg-success-soft text-success' : recentlySynced ? 'bg-warn-soft text-warn' : 'bg-chip text-muted',
+                )}
+              >
+                {online ? <Wifi className="size-3.5" aria-hidden="true" /> : <WifiOff className="size-3.5" aria-hidden="true" />}
+                {presenceLabel}
               </span>
-            ) : null}
-            <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)} aria-haspopup="dialog">
-              <BookOpen className="size-3.5" aria-hidden="true" />
-              操作说明
-            </Button>
-            {canSend ? (
-              <Button variant="secondary" size="sm" onClick={() => void syncNow()} loading={syncing}>
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                同步
+              {battery !== null && battery !== undefined ? (
+                <span className="tabular inline-flex h-9 items-center gap-1 rounded-full bg-surface px-3 text-[12px] text-muted shadow-soft">
+                  <BatteryCharging className={cx('size-3.5', charging ? 'text-success' : 'text-icon')} aria-hidden="true" />
+                  {battery}%
+                </span>
+              ) : null}
+              <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)} aria-haspopup="dialog">
+                <BookOpen className="size-3.5" aria-hidden="true" />
+                操作说明
               </Button>
-            ) : null}
-            {canSend ? (
-              <Button variant="primary" size="sm" onClick={() => setAirdropOpen(true)}>
-                <SendHorizontal className="size-3.5" aria-hidden="true" />
-                投送
-              </Button>
-            ) : null}
-          </>
-        }
-      />
+              {canSend ? (
+                <Button variant="secondary" size="sm" onClick={() => void syncNow()} loading={syncing}>
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  同步
+                </Button>
+              ) : null}
+              {canSend ? (
+                <Button variant="primary" size="sm" onClick={() => setAirdropOpen(true)}>
+                  <SendHorizontal className="size-3.5" aria-hidden="true" />
+                  投送
+                </Button>
+              ) : null}
+            </>
+          }
+        />
+      </div>
+
+      <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="设备操作" size="sm">
+        <div className="-mx-1 flex flex-col gap-0.5 pb-1">
+          {canSend ? (
+            <ActionSheetRow
+              icon={RefreshCw}
+              label="立即同步"
+              description={syncing ? '正在通知相框…' : '让相框马上检查新内容'}
+              loading={syncing}
+              onClick={() => {
+                setMoreOpen(false)
+                void syncNow()
+              }}
+            />
+          ) : null}
+          {canManage ? (
+            <ActionSheetRow
+              icon={Pencil}
+              label="重命名设备"
+              onClick={() => {
+                setMoreOpen(false)
+                setEditName(detail.name)
+                setEditGroupId(detail.group_id || '')
+                setEditError(null)
+                setEditOpen(true)
+              }}
+            />
+          ) : null}
+          <ActionSheetRow
+            icon={ListMusic}
+            label="播放内容"
+            description={playbackSummary || '选择照片与播放方式'}
+            onClick={() => {
+              setMoreOpen(false)
+              setActiveModal('playback')
+            }}
+          />
+          <ActionSheetRow
+            icon={Clock3}
+            label="切图间隔"
+            description={scheduleSummary}
+            onClick={() => {
+              setMoreOpen(false)
+              setActiveModal('schedule')
+            }}
+          />
+          <ActionSheetRow
+            icon={audioOn ? Volume2 : VolumeX}
+            label="语音与音量"
+            description={audioOn ? `开 · ${volume}%` : '关闭'}
+            onClick={() => {
+              setMoreOpen(false)
+              setActiveModal('audio')
+            }}
+          />
+          <ActionSheetRow
+            icon={BookOpen}
+            label="操作说明"
+            description="配网、配对与实体按键"
+            onClick={() => {
+              setMoreOpen(false)
+              setGuideOpen(true)
+            }}
+          />
+        </div>
+      </Modal>
 
       {state?.config_apply_error ? (
         <InlineNotice tone="danger" title="配置应用失败">
@@ -623,7 +785,6 @@ export default function DeviceDetailPage() {
         <DeliveryProgress
           deviceId={deviceId || ''}
           planId={activeDeliveryPlanId}
-          deviceName={detail?.name}
           onSettled={(phase) => {
             setRecentDeliveryPlanId(activeDeliveryPlanId)
             if (phase === 'applied' || phase === 'failed') refreshAll()
@@ -635,10 +796,11 @@ export default function DeviceDetailPage() {
         ariaLabel="设备视图"
         value={tab}
         onChange={setTab}
+        stretch
         items={[
           { id: 'overview', label: '总览', icon: LayoutDashboard },
-          { id: 'data', label: '数据图表', icon: Activity, count: detail.open_alerts > 0 ? detail.open_alerts : undefined },
-          { id: 'share', label: '共享与相册', icon: Users },
+          { id: 'data', label: '数据', icon: Activity, count: detail.open_alerts > 0 ? detail.open_alerts : undefined },
+          { id: 'share', label: '共享', icon: Users },
         ]}
       />
 
@@ -647,8 +809,8 @@ export default function DeviceDetailPage() {
           {/* Left: Current Frame + Controls + Playback Queue */}
           <div className="flex min-w-0 flex-col gap-5">
             {/* Hero Current Frame */}
-            <section className="rounded-[26px] squircle bg-surface p-3 shadow-soft md:p-4">
-              <div className="relative aspect-[5/3] overflow-hidden rounded-[18px] squircle bg-[#e5e0d8]">
+            <section className="rounded-[30px] squircle bg-surface p-2 shadow-soft md:rounded-[26px] md:p-4">
+              <div className="relative aspect-[5/3] overflow-hidden rounded-[24px] squircle bg-[#e5e0d8] md:rounded-[18px]">
                 {currentAsset?.preview_url ? (
                   <img src={appUrl(currentAsset.preview_url)} alt={currentAsset.title || '当前画面'} className="h-full w-full object-cover" />
                 ) : (
@@ -657,103 +819,110 @@ export default function DeviceDetailPage() {
                     <span className="text-[13px]">等待画面</span>
                   </div>
                 )}
-                {currentAsset?.title ? (
-                  <span className="absolute top-3 left-3 max-w-[70%] truncate rounded-full bg-black/48 px-3 py-1 text-[12px] text-white backdrop-blur-md">
-                    {currentAsset.title}
-                  </span>
-                ) : null}
+              </div>
+
+              <div className="mt-3 flex items-center justify-between gap-2 px-1.5 md:px-1">
+                <p className="min-w-0 flex-1 truncate text-[13px] leading-5 text-muted">{currentAsset?.title || '等待画面'}</p>
                 {lockedAsset ? (
-                  <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md">
-                    <Lock className="size-3" aria-hidden="true" />
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-warn">
+                    <Lock className="size-3.5" aria-hidden="true" />
                     已锁定
                   </span>
                 ) : null}
               </div>
 
-              {/* Clean tactile control bar */}
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1">
-                <div className="flex flex-wrap items-center gap-1.5">
+              {canSend || canManage ? (
+                <div className="mt-2 flex items-stretch gap-0.5 rounded-[18px] bg-canvas p-1 md:mt-3 md:gap-1" role="group" aria-label="画面控制">
                   {canSend ? (
                     <>
-                      <Button variant="secondary" size="sm" onClick={() => void playback('previous')} loading={playBusy === 'previous'} disabled={playBusy !== null}>
-                        <SkipBack className="size-3.5" aria-hidden="true" />
-                        上一张
-                      </Button>
-                      <Button variant="secondary" size="sm" onClick={() => void playback('next')} loading={playBusy === 'next'} disabled={playBusy !== null}>
-                        <SkipForward className="size-3.5" aria-hidden="true" />
-                        下一张
-                      </Button>
-                      <IconButton
-                        label="收藏当前照片"
-                        size="sm"
-                        variant="secondary"
+                      <FrameAction
+                        label="上一张"
+                        onClick={() => void playback('previous')}
+                        loading={playBusy === 'previous'}
+                        disabled={playBusy !== null}
+                      >
+                        <SkipBack className="size-[19px]" strokeWidth={1.9} aria-hidden="true" />
+                      </FrameAction>
+                      <FrameAction
+                        label="下一张"
+                        onClick={() => void playback('next')}
+                        loading={playBusy === 'next'}
+                        disabled={playBusy !== null}
+                      >
+                        <SkipForward className="size-[19px]" strokeWidth={1.9} aria-hidden="true" />
+                      </FrameAction>
+                      <FrameAction
+                        label="收藏"
                         onClick={() => void favoriteCurrent()}
                         disabled={!currentAsset || playBusy !== null}
-                        className="h-9 w-9"
+                        ariaLabel="收藏当前照片"
                       >
-                        <Heart className="size-4" aria-hidden="true" />
-                      </IconButton>
+                        <Heart className="size-[19px]" strokeWidth={1.9} aria-hidden="true" />
+                      </FrameAction>
                       {lockedAsset ? (
-                        <Button variant="secondary" size="sm" onClick={() => void unlockCurrent()} loading={unlocking}>
-                          <LockOpen className="size-3.5" aria-hidden="true" />
-                          解锁
-                        </Button>
+                        <FrameAction
+                          label="解锁"
+                          onClick={() => void unlockCurrent()}
+                          loading={unlocking}
+                          active
+                        >
+                          <LockOpen className="size-[19px]" strokeWidth={1.9} aria-hidden="true" />
+                        </FrameAction>
                       ) : (
-                        <IconButton
-                          label="锁定当前画面"
-                          size="sm"
-                          variant="secondary"
+                        <FrameAction
+                          label="锁定"
                           onClick={() => setLockOpen(true)}
                           disabled={!currentAsset}
-                          className="h-9 w-9"
+                          ariaLabel="锁定当前画面"
                         >
-                          <Lock className="size-4" aria-hidden="true" />
-                        </IconButton>
+                          <Lock className="size-[19px]" strokeWidth={1.9} aria-hidden="true" />
+                        </FrameAction>
                       )}
                     </>
                   ) : null}
+                  {canManage ? (
+                    <FrameAction
+                      label={audioOn ? '语音开' : '语音关'}
+                      onClick={() => void toggleVoiceQuick()}
+                      disabled={voiceBusy}
+                      pressed={audioOn}
+                      active={audioOn}
+                      ariaLabel={audioOn ? `语音已开启，音量 ${volume}%。点击关闭` : '语音已关闭。点击开启'}
+                    >
+                      {audioOn ? <Volume2 className="size-[19px]" strokeWidth={1.9} aria-hidden="true" /> : <VolumeX className="size-[19px]" strokeWidth={1.9} aria-hidden="true" />}
+                    </FrameAction>
+                  ) : null}
                 </div>
-
-                {canManage ? (
-                  <button
-                    type="button"
-                    onClick={() => void toggleVoiceQuick()}
-                    disabled={voiceBusy}
-                    aria-pressed={audioOn}
-                    className={cx(
-                      'inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition-colors disabled:opacity-50',
-                      audioOn ? 'bg-primary/70 text-black hover:bg-primary' : 'bg-chip text-quiet hover:bg-chip-strong',
-                    )}
-                  >
-                    {audioOn ? <Volume2 className="size-4" aria-hidden="true" /> : <VolumeX className="size-4" aria-hidden="true" />}
-                    {audioOn ? `语音开 · ${volume}%` : '语音关'}
-                  </button>
-                ) : null}
-              </div>
+              ) : null}
             </section>
 
             {/* What the frame will play next */}
             <section className="rounded-[24px] squircle bg-surface p-4 shadow-soft md:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
                   <h2 className="text-[16px] font-medium text-ink">接下来播放</h2>
-                  {queue ? <span className="tabular text-[12px] text-quiet">{queue.total_eligible} 张</span> : null}
-                  {playbackSummary ? <span className="text-[12px] text-quiet">· {playbackSummary}</span> : null}
+                  {queue || playbackSummary ? (
+                    <p className="mt-0.5 truncate text-[12px] leading-4 text-quiet">
+                      {[queue ? `${queue.total_eligible} 张` : null, playbackSummary || null].filter(Boolean).join(' · ')}
+                    </p>
+                  ) : null}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1">
                   {canManage ? (
                     <button
                       type="button"
                       onClick={() => setActiveModal('playback')}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-[12px] font-medium text-black transition-colors hover:bg-primary-deep"
+                      className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-[13px] font-medium text-link transition-colors hover:bg-canvas"
                     >
                       <ListMusic className="size-3.5" aria-hidden="true" />
                       播放设置
                     </button>
                   ) : null}
-                  <IconButton label="刷新队列" size="sm" onClick={queueQ.reload} className="h-8 w-8">
-                    <RefreshCw className={cx('size-3.5', queueQ.loading && 'animate-spin')} aria-hidden="true" />
-                  </IconButton>
+                  {!isMobile ? (
+                    <IconButton label="刷新队列" size="sm" onClick={queueQ.reload} className="h-8 w-8">
+                      <RefreshCw className={cx('size-3.5', queueQ.loading && 'animate-spin')} aria-hidden="true" />
+                    </IconButton>
+                  ) : null}
                 </div>
               </div>
 
@@ -819,7 +988,7 @@ export default function DeviceDetailPage() {
               ) : queue && queue.total_eligible === 0 && canManage ? (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[16px] squircle bg-canvas px-4 py-3 text-left">
                   <p className="text-[12px] leading-5 text-quiet">
-                    还没有可轮播的照片：点「播放设置」选相册、多张照片，或单独固定一张照片。
+                    还没有可轮播的照片。点「播放设置」选择内容就能开始。
                   </p>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
@@ -839,7 +1008,7 @@ export default function DeviceDetailPage() {
                 </div>
               ) : (
                 <div className="mt-3 rounded-[16px] squircle bg-canvas px-4 py-5 text-center text-[13px] text-quiet">
-                  暂无可轮播照片
+                  {queue && queue.total_eligible > 0 ? '只有当前画面，暂无下一张' : '暂无可轮播照片'}
                 </div>
               )}
             </section>
@@ -856,18 +1025,21 @@ export default function DeviceDetailPage() {
               />
               <LaunchRow
                 icon={ListMusic}
-                label="播放内容与顺序"
+                className="hidden md:flex"
+                label="播放内容"
                 value={playbackSummary || '选择照片与播放方式'}
                 onClick={() => setActiveModal('playback')}
               />
               <LaunchRow
                 icon={Clock3}
-                label="切图间隔与高级规则"
+                className="hidden md:flex"
+                label="切图间隔"
                 value={scheduleSummary}
                 onClick={() => setActiveModal('schedule')}
               />
               <LaunchRow
                 icon={audioOn ? Volume2 : VolumeX}
+                className="hidden md:flex"
                 label="语音与音量"
                 value={audioOn ? `开 · ${volume}%` : '关闭'}
                 onClick={() => setActiveModal('audio')}

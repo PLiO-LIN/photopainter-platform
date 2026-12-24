@@ -6,6 +6,7 @@ import {
   Check,
   FolderPlus,
   ImagePlus,
+  MoreHorizontal,
   Pencil,
   Plus,
   Smartphone,
@@ -26,6 +27,7 @@ import {
   Textarea,
 } from '../components/ui'
 import { MediaDetailModal } from './GalleryPage'
+import { ActionSheetRow } from '../components/ActionSheet'
 import { AlbumMasonry } from '../components/gallery/AlbumMasonry'
 import { AlbumPlaybackModal } from '../components/gallery/AlbumPlaybackModal'
 import { LibraryPhotoPicker } from '../components/gallery/LibraryPhotoPicker'
@@ -175,6 +177,7 @@ export default function AlbumDetailPage() {
   const toast = useToast()
   const confirm = useConfirm()
   const [editOpen, setEditOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [editorAsset, setEditorAsset] = useState<MediaAsset | null>(null)
@@ -366,6 +369,83 @@ export default function AlbumDetailPage() {
   return (
     <div className="flex flex-col gap-4 md:gap-8">
       <div className="flex flex-col gap-3 md:gap-4">
+        {/* Phone: large title, one primary action, everything else in the ••• sheet. */}
+        <div className="flex flex-col gap-3 md:hidden">
+          <div className="-mt-1 flex items-start gap-1">
+            <Link
+              replace={!cameFromAlbums}
+              to={albumsHref}
+              onClick={goBack}
+              aria-label={backLabel}
+              className="-ml-2 mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full text-ink transition-colors active:bg-chip"
+            >
+              <ArrowLeft className="size-5" strokeWidth={2} aria-hidden="true" />
+            </Link>
+            <div className="min-w-0 flex-1 pt-1">
+              <h1 className="line-clamp-2 text-[25px] leading-8 font-[500] tracking-[-0.025em] text-ink">{album.name}</h1>
+              <p className="mt-0.5 text-[12px] leading-4 text-quiet">
+                {album.is_system ? '公共相册 · ' : ''}
+                {album.item_count} 张照片 · 更新于 {timeAgo(album.updated_at)}
+              </p>
+            </div>
+            {!selecting && items.length === 0 && (canEdit || album.is_system) ? (
+              <IconButton label="更多相册操作" aria-haspopup="dialog" onClick={() => setMoreOpen(true)} className="shrink-0">
+                <MoreHorizontal className="size-5" aria-hidden="true" />
+              </IconButton>
+            ) : null}
+          </div>
+          {album.description ? (
+            <p className="line-clamp-2 px-1 text-[13px] leading-5 text-muted">{album.description}</p>
+          ) : null}
+          {!selecting && items.length > 0 ? (
+            <div className="flex items-center gap-2">
+              {canEdit ? (
+                <>
+                  <Button variant="primary" className="min-w-0 flex-1" onClick={() => setPickerOpen(true)}>
+                    <ImagePlus className="size-4" aria-hidden="true" />
+                    添加照片
+                  </Button>
+                  <Button variant="secondary" onClick={() => setPlaybackOpen(true)}>
+                    <Smartphone className="size-4" aria-hidden="true" />
+                    用于轮播
+                  </Button>
+                </>
+              ) : album.is_system ? (
+                <>
+                  <Button
+                    variant="primary"
+                    className="min-w-0 flex-1"
+                    onClick={() => setSaveTarget({ items, defaultAlbumName: album.name.slice(0, 120) })}
+                  >
+                    <FolderPlus className="size-4" aria-hidden="true" />
+                    保存到我的相册
+                  </Button>
+                  <Button variant="secondary" onClick={() => setPlaybackOpen(true)}>
+                    <Smartphone className="size-4" aria-hidden="true" />
+                    用于轮播
+                  </Button>
+                </>
+              ) : (
+                <Button variant="secondary" onClick={() => setPlaybackOpen(true)}>
+                  <Smartphone className="size-4" aria-hidden="true" />
+                  用于轮播
+                </Button>
+              )}
+              {canEdit || album.is_system ? (
+                <IconButton
+                  label="更多相册操作"
+                  aria-haspopup="dialog"
+                  onClick={() => setMoreOpen(true)}
+                  className="shrink-0"
+                >
+                  <MoreHorizontal className="size-5" aria-hidden="true" />
+                </IconButton>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="hidden md:flex md:flex-col md:gap-4">
         <Link replace={!cameFromAlbums} to={albumsHref} onClick={goBack} className="inline-flex w-fit items-center gap-1.5 rounded-full px-2 py-1 text-[13px] text-muted transition-colors hover:text-ink">
           <ArrowLeft className="size-4" aria-hidden="true" />
           {backLabel}
@@ -395,45 +475,28 @@ export default function AlbumDetailPage() {
             ) : (
               <>
                 {canEdit ? (
-                  <>
-                    <Button variant="secondary" onClick={() => setEditOpen(true)}>
-                      <Pencil className="size-4" aria-hidden="true" />
-                      编辑相册
-                    </Button>
-                    <Button variant="primary" onClick={() => setPickerOpen(true)}>
-                      <ImagePlus className="size-4" aria-hidden="true" />
-                      添加照片
-                    </Button>
-                    <Button variant="secondary" onClick={() => startSelecting()} disabled={items.length === 0}>
-                      <Check className="size-4" aria-hidden="true" />
-                      选择
-                    </Button>
-                    <IconButton label="删除相册" onClick={() => void deleteAlbum()} disabled={deleting} className="text-danger hover:bg-danger-soft">
-                      <Trash2 className="size-[18px]" aria-hidden="true" />
-                    </IconButton>
-                  </>
-                ) : (
-                  <Badge tone="neutral">只读 · 管理员维护</Badge>
-                )}
-                {album.is_system ? (
-                  <Button variant="secondary" onClick={() => startSelecting()} disabled={items.length === 0}>
-                    <Check className="size-4" aria-hidden="true" />
-                    勾选照片
+                  <Button variant="primary" onClick={() => setPickerOpen(true)}>
+                    <ImagePlus className="size-4" aria-hidden="true" />
+                    添加照片
                   </Button>
-                ) : null}
-                <Button variant="secondary" onClick={() => setPlaybackOpen(true)} disabled={items.length === 0}>
-                  <Smartphone className="size-4" aria-hidden="true" />
-                  用于相框轮播
-                </Button>
-                {album.is_system ? (
+                ) : album.is_system ? (
                   <Button
-                    variant={canEdit ? 'secondary' : 'primary'}
+                    variant="primary"
                     onClick={() => setSaveTarget({ items, defaultAlbumName: album.name.slice(0, 120) })}
                     disabled={items.length === 0}
                   >
                     <FolderPlus className="size-4" aria-hidden="true" />
                     保存到我的相册
                   </Button>
+                ) : null}
+                <Button variant="secondary" onClick={() => setPlaybackOpen(true)} disabled={items.length === 0}>
+                  <Smartphone className="size-4" aria-hidden="true" />
+                  用于相框轮播
+                </Button>
+                {canEdit || album.is_system ? (
+                  <IconButton label="更多相册操作" aria-haspopup="dialog" onClick={() => setMoreOpen(true)}>
+                    <MoreHorizontal className="size-5" aria-hidden="true" />
+                  </IconButton>
                 ) : null}
               </>
             )
@@ -453,6 +516,7 @@ export default function AlbumDetailPage() {
               已设置封面
             </span>
           ) : null}
+        </div>
         </div>
       </div>
 
@@ -529,6 +593,53 @@ export default function AlbumDetailPage() {
           onAdd={!selecting && canEdit ? () => setPickerOpen(true) : undefined}
         />
       )}
+
+      <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="相册操作" size="sm">
+        <div className="-mx-1 flex flex-col gap-0.5 pb-1">
+          {canEdit ? (
+            <ActionSheetRow
+              icon={Pencil}
+              label="编辑相册"
+              onClick={() => {
+                setMoreOpen(false)
+                setEditOpen(true)
+              }}
+            />
+          ) : null}
+          {canEdit || album.is_system ? (
+            <ActionSheetRow
+              icon={Check}
+              label={canEdit ? '选择照片' : '勾选照片'}
+              disabled={items.length === 0}
+              onClick={() => {
+                setMoreOpen(false)
+                startSelecting()
+              }}
+            />
+          ) : null}
+          {album.is_system && canEdit && items.length > 0 ? (
+            <ActionSheetRow
+              icon={FolderPlus}
+              label="保存到我的相册"
+              onClick={() => {
+                setMoreOpen(false)
+                setSaveTarget({ items, defaultAlbumName: album.name.slice(0, 120) })
+              }}
+            />
+          ) : null}
+          {canEdit ? (
+            <ActionSheetRow
+              icon={Trash2}
+              label="删除相册"
+              tone="danger"
+              onClick={() => {
+                setMoreOpen(false)
+                void deleteAlbum()
+              }}
+            />
+          ) : null}
+        </div>
+      </Modal>
 
       {editOpen ? (
         <EditAlbumModal
