@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Album as AlbumIcon,
@@ -42,6 +43,7 @@ import {
   ToggleRow,
 } from '../components/ui'
 import { Thumb } from '../components/Thumb'
+import { MobilePhotoGrid } from '../components/gallery/MobilePhotoGrid'
 import { PhotoEditorModal } from '../components/gallery/PhotoEditorModal'
 import { AlbumCard, CreateAlbumModal } from './AlbumsPage'
 import { useConfirm } from '../context/ConfirmContext'
@@ -56,7 +58,7 @@ import {
   parseTags,
   toLocalInput,
 } from '../lib/format'
-import { useAsync, useDebounced, useDocumentTitle } from '../lib/hooks'
+import { useAsync, useDebounced, useDocumentTitle, useIsMobile } from '../lib/hooks'
 import type { Album, MediaAsset, MediaDetail, VoiceClip } from '../lib/types'
 
 type StatusTab = 'active' | 'trashed'
@@ -97,7 +99,9 @@ function UploadModal({
   onUploaded: () => void
 }) {
   const toast = useToast()
+  const isMobile = useIsMobile()
   const inputRef = useRef<HTMLInputElement>(null)
+  const audioInputRef = useRef<HTMLInputElement>(null)
   const [files, setFiles] = useState<File[]>([])
   const [dragging, setDragging] = useState(false)
   const [title, setTitle] = useState('')
@@ -222,34 +226,77 @@ function UploadModal({
         ) : null}
         {notice ? <InlineNotice tone="warn">{notice}</InlineNotice> : null}
 
-        <div
-          onDragOver={(e) => {
-            e.preventDefault()
-            if (!uploading) setDragging(true)
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-          className={cx(
-            'relative flex flex-col items-center justify-center gap-2 rounded-card px-5 py-8 text-center transition-colors',
-            dragging ? 'bg-[#eaf4fd] shadow-float' : 'bg-canvas hover:bg-chip/70',
-            uploading && 'pointer-events-none opacity-70',
-          )}
-        >
-          <span className="flex size-12 items-center justify-center rounded-full bg-surface text-ink shadow-soft">
-            <CloudUpload className="size-6" aria-hidden="true" />
-          </span>
-          <p className="text-[15px] font-medium text-ink">把照片拖到这里，或</p>
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-surface px-4 text-[13px] font-medium text-ink shadow-soft transition-shadow hover:shadow-float"
+        {isMobile ? (
+          <div className="flex flex-col items-center gap-3 rounded-[22px] bg-canvas px-4 py-5 text-center">
+            <span className="flex size-12 items-center justify-center rounded-full bg-surface text-ink shadow-soft">
+              <Images className="size-6" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-[15px] font-medium text-ink">从手机相册选择照片</p>
+              <p className="mt-1 text-[12px] leading-4 text-quiet">一次最多选择 12 张，支持直接多选</p>
+            </div>
+            <Button type="button" variant="primary" onClick={() => inputRef.current?.click()} disabled={uploading} className="w-full">
+              <Images className="size-4" aria-hidden="true" />
+              从相册选择
+            </Button>
+            <button
+              type="button"
+              onClick={() => audioInputRef.current?.click()}
+              disabled={uploading}
+              className="text-[12px] text-link hover:underline disabled:opacity-40"
+            >
+              也可以选择语音文件
+            </button>
+          </div>
+        ) : (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault()
+              if (!uploading) setDragging(true)
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onDrop}
+            className={cx(
+              'relative flex flex-col items-center justify-center gap-2 rounded-card px-5 py-8 text-center transition-colors',
+              dragging ? 'bg-[#eaf4fd] shadow-float' : 'bg-canvas hover:bg-chip/70',
+              uploading && 'pointer-events-none opacity-70',
+            )}
           >
-            <Plus className="size-4" aria-hidden="true" />
-            从设备选择文件
-          </button>
-          <p className="text-[12px] text-quiet">可一次选择多个文件（最多 12 个）· 支持图片与音频</p>
-          <input ref={inputRef} type="file" multiple accept="image/*,audio/*" onChange={onPick} className="sr-only" aria-label="选择要上传的照片或音频" />
-        </div>
+            <span className="flex size-12 items-center justify-center rounded-full bg-surface text-ink shadow-soft">
+              <CloudUpload className="size-6" aria-hidden="true" />
+            </span>
+            <p className="text-[15px] font-medium text-ink">把照片拖到这里，或</p>
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-surface px-4 text-[13px] font-medium text-ink shadow-soft transition-shadow hover:shadow-float"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              从设备选择文件
+            </button>
+            <p className="text-[12px] text-quiet">可一次选择多个文件（最多 12 个）· 支持图片与音频</p>
+          </div>
+        )}
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          accept={isMobile ? 'image/*' : 'image/*,audio/*'}
+          onChange={onPick}
+          className="sr-only"
+          aria-label={isMobile ? '从手机相册选择照片' : '选择要上传的照片或音频'}
+        />
+        {isMobile ? (
+          <input
+            ref={audioInputRef}
+            type="file"
+            multiple
+            accept="audio/*"
+            onChange={onPick}
+            className="sr-only"
+            aria-label="选择要上传的语音文件"
+          />
+        ) : null}
 
         {files.length > 0 ? (
           <div>
@@ -953,6 +1000,7 @@ export function MediaDetailModal({
 export default function GalleryPage() {
   const toast = useToast()
   const confirm = useConfirm()
+  const isMobile = useIsMobile()
   const [searchParams, setSearchParams] = useSearchParams()
   const rawStatus = searchParams.get('status')
   const rawView = searchParams.get('view')
@@ -978,12 +1026,22 @@ export default function GalleryPage() {
   const [editorTarget, setEditorTarget] = useState<{ asset: MediaAsset | null; mode: 'photo' | 'note' } | null>(null)
   const [manualUpload, setManualUpload] = useState(false)
   const [createAlbumOpen, setCreateAlbumOpen] = useState(false)
+  const [albumSelectMode, setAlbumSelectMode] = useState(false)
+  const [selectedAlbumIds, setSelectedAlbumIds] = useState<Set<string>>(new Set())
+  const [albumBulkBusy, setAlbumBulkBusy] = useState(false)
   const [favBusy, setFavBusy] = useState<string | null>(null)
   const [rowBusy, setRowBusy] = useState<string | null>(null)
   const [bulkBusy, setBulkBusy] = useState<'album' | 'trash' | null>(null)
   const [pageState, setPageState] = useState<{ key: string; cursors: Array<string | null> }>({ key: '', cursors: [null] })
 
   const uploadOpen = manualUpload || searchParams.get('upload') === '1'
+
+  useEffect(() => {
+    if (view !== 'albums') {
+      setAlbumSelectMode(false)
+      setSelectedAlbumIds(new Set())
+    }
+  }, [view])
 
   const filterKey = `${status}|${type}|${favOnly ? 'fav' : 'all'}|${debounced}`
   const activeCursors = pageState.key === filterKey ? pageState.cursors : [null]
@@ -1081,6 +1139,8 @@ export default function GalleryPage() {
     setSearchParams(params, { replace: true })
     setSelected(new Set())
     setSelectMode(false)
+    setAlbumSelectMode(false)
+    setSelectedAlbumIds(new Set())
     setPageState({ key: '', cursors: [null] })
   }
 
@@ -1151,6 +1211,72 @@ export default function GalleryPage() {
 
   function selectAll() {
     setSelected(new Set(items.map((i) => i.id)))
+  }
+
+  function startSelectingWith(id: string) {
+    setSelected(new Set([id]))
+    setSelectMode(true)
+  }
+
+  function exitSelection() {
+    setSelectMode(false)
+    setSelected(new Set())
+  }
+
+  function startAlbumSelecting(album: Album) {
+    if (!album.can_edit) return
+    setAlbumSelectMode(true)
+    setSelectedAlbumIds(new Set([album.id]))
+  }
+
+  function exitAlbumSelection() {
+    setAlbumSelectMode(false)
+    setSelectedAlbumIds(new Set())
+  }
+
+  function toggleAlbumSelect(album: Album) {
+    if (!album.can_edit) return
+    setSelectedAlbumIds((previous) => {
+      const next = new Set(previous)
+      if (next.has(album.id)) next.delete(album.id)
+      else next.add(album.id)
+      return next
+    })
+  }
+
+  function toggleAllAlbums() {
+    const selectable = ownAlbums.filter((album) => album.can_edit)
+    const allSelected = selectable.length > 0 && selectable.every((album) => selectedAlbumIds.has(album.id))
+    setSelectedAlbumIds(allSelected ? new Set() : new Set(selectable.map((album) => album.id)))
+  }
+
+  async function deleteSelectedAlbums() {
+    if (albumBulkBusy || selectedAlbumIds.size === 0) return
+    const chosen = ownAlbums.filter((album) => album.can_edit && selectedAlbumIds.has(album.id))
+    if (chosen.length === 0) return
+    const ok = await confirm({
+      title: `删除选中的 ${chosen.length} 个相册？`,
+      message: '相册里的照片仍会保留在图库中；已绑定这些相册的设备轮播来源会被移除。此操作不可撤销。',
+      confirmLabel: `删除 ${chosen.length} 个相册`,
+      tone: 'danger',
+    })
+    if (!ok) return
+    setAlbumBulkBusy(true)
+    let removed = 0
+    let firstError = ''
+    for (const album of chosen) {
+      try {
+        await api.delete(`/albums/${album.id}`)
+        removed += 1
+      } catch (err) {
+        if (!firstError) firstError = errorMessage(err)
+      }
+    }
+    setAlbumBulkBusy(false)
+    exitAlbumSelection()
+    albumsQ.reload()
+    if (removed > 0) toast.success(`已删除 ${removed} 个相册`, '相册里的照片仍保留在图库中。')
+    if (firstError) toast.error('部分相册没有删除成功', firstError)
   }
 
   function loadMore() {
@@ -1254,7 +1380,7 @@ export default function GalleryPage() {
   }
 
   return (
-    <div className={cx('flex flex-col gap-5 md:gap-7', selectMode && 'pb-44 md:pb-24')}>
+    <div className={cx('flex flex-col gap-5 md:gap-7', (selectMode || albumSelectMode) && 'pb-44 md:pb-24')}>
       <PageHeader
         title="图库"
         actions={
@@ -1279,13 +1405,18 @@ export default function GalleryPage() {
                 </Button>
               </>
             ) : null}
-            {view === 'albums' ? (
+            {view === 'albums' && !albumSelectMode ? (
               <Button variant="secondary" size="sm" onClick={() => setCreateAlbumOpen(true)}>
                 <Plus className="size-4" aria-hidden="true" />
                 新建相册
               </Button>
             ) : null}
-            {view !== 'public' ? (
+            {view === 'albums' && albumSelectMode ? (
+              <Button variant="secondary" size="sm" onClick={exitAlbumSelection}>
+                完成
+              </Button>
+            ) : null}
+            {view !== 'public' && !albumSelectMode ? (
               <Button variant="primary" size="sm" onClick={openUpload}>
                 <Upload className="size-4" aria-hidden="true" />
                 上传
@@ -1383,7 +1514,7 @@ export default function GalleryPage() {
         <div className="flex flex-col gap-4">
           <p className="max-w-3xl text-[13px] leading-5 text-muted">
             {view === 'albums'
-              ? '相册是图库里的分组，不会把照片从图库移走。上传时可以直接选择一本相册，也可以先放到默认图库，再在这里整理。'
+              ? `相册是图库里的分组，不会把照片从图库移走。上传时可以直接选择一本相册，也可以先放到默认图库，再在这里整理。${isMobile ? '长按相册卡片可多选并删除。' : ''}`
               : '全站公共图库，由管理员按类目整理。所有已登录用户都可以只读浏览、勾选照片或整本保存到我的相册，之后在设备的「播放设置」里选择轮播。'}
           </p>
           {albumsQ.error && allAlbums.length > 0 ? (
@@ -1408,7 +1539,15 @@ export default function GalleryPage() {
             ownAlbums.length > 0 ? (
               <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
                 {ownAlbums.map((al) => (
-                  <AlbumCard key={al.id} album={al} fromTab="mine" />
+                  <AlbumCard
+                    key={al.id}
+                    album={al}
+                    fromTab="mine"
+                    selectionMode={albumSelectMode && al.can_edit}
+                    selected={selectedAlbumIds.has(al.id)}
+                    onToggleSelect={() => toggleAlbumSelect(al)}
+                    onLongPressSelect={isMobile && al.can_edit ? () => startAlbumSelecting(al) : undefined}
+                  />
                 ))}
               </div>
             ) : (
@@ -1446,17 +1585,25 @@ export default function GalleryPage() {
       ) : (
         <>
       {loadingFirst ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="rounded-[26px] bg-surface p-2 shadow-soft">
-              <div className="skeleton aspect-[4/3] rounded-[20px]" />
-              <div className="px-2 pt-3 pb-2">
-                <div className="skeleton h-4 w-2/3 rounded-full" />
-                <div className="skeleton mt-2 h-3 w-1/2 rounded-full" />
+        isMobile ? (
+          <div className="-mx-4 grid grid-cols-3 gap-[2px]">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} className="skeleton aspect-square" />
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="rounded-[26px] bg-surface p-2 shadow-soft">
+                <div className="skeleton aspect-[4/3] rounded-[20px]" />
+                <div className="px-2 pt-3 pb-2">
+                  <div className="skeleton h-4 w-2/3 rounded-full" />
+                  <div className="skeleton mt-2 h-3 w-1/2 rounded-full" />
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )
       ) : listQ.error && items.length === 0 ? (
         <ErrorState error={listQ.error} onRetry={listQ.reload} title="图库没有加载出来" />
       ) : items.length === 0 ? (
@@ -1509,6 +1656,17 @@ export default function GalleryPage() {
         )
       ) : (
         <>
+          {isMobile ? (
+            <MobilePhotoGrid
+              items={items}
+              selectedIds={selected}
+              selectionMode={selectMode && status === 'active'}
+              onOpen={(asset) => openAsset(asset.id)}
+              onToggleSelect={(asset) => toggleSelect(asset.id)}
+              onLongPressSelect={status === 'active' ? (asset) => startSelectingWith(asset.id) : undefined}
+              showTrash={status === 'trashed'}
+            />
+          ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
             {items.map((a) => {
               const isAudio = a.media_type === 'audio'
@@ -1628,6 +1786,7 @@ export default function GalleryPage() {
               )
             })}
           </div>
+          )}
 
           <div className="flex flex-col items-center gap-2 py-2">
             {nextCursor ? (
@@ -1643,10 +1802,19 @@ export default function GalleryPage() {
         </>
       )}
 
-      {selectMode && status === 'active' ? (
-        <div className="fixed bottom-[88px] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-[820px] -translate-x-1/2 md:bottom-6">
+      {selectMode && status === 'active'
+        ? createPortal(
+        <div className="fixed bottom-[88px] left-1/2 z-50 w-[calc(100%-1.5rem)] max-w-[820px] -translate-x-1/2 md:bottom-6">
           <div className="flex flex-wrap items-center gap-2 rounded-[28px] bg-surface/95 p-2.5 shadow-lift backdrop-blur-xl">
             <span className="tabular px-2.5 text-[13px] font-medium text-ink">已选 {selected.size} 张</span>
+            <button
+              type="button"
+              onClick={exitSelection}
+              disabled={bulkBusy !== null}
+              className="text-[12px] text-link hover:underline disabled:opacity-40"
+            >
+              取消
+            </button>
             <Button variant="ghost" size="sm" onClick={selectAll} disabled={items.length === 0 || bulkBusy !== null}>
               全选本页
             </Button>
@@ -1690,8 +1858,44 @@ export default function GalleryPage() {
               </Button>
             </div>
           </div>
-        </div>
-      ) : null}
+        </div>,
+        document.body,
+      )
+        : null}
+
+      {view === 'albums' && albumSelectMode
+        ? createPortal(
+        <div className="fixed bottom-[88px] left-1/2 z-50 w-[calc(100%-1.5rem)] max-w-[820px] -translate-x-1/2 md:bottom-6">
+          <div className="flex flex-wrap items-center gap-2 rounded-[28px] bg-surface/95 p-2.5 shadow-lift backdrop-blur-xl">
+            <span className="tabular px-2.5 text-[13px] font-medium text-ink">已选 {selectedAlbumIds.size} 个相册</span>
+            <button
+              type="button"
+              onClick={exitAlbumSelection}
+              disabled={albumBulkBusy}
+              className="text-[12px] text-link hover:underline disabled:opacity-40"
+            >
+              取消
+            </button>
+            <Button variant="ghost" size="sm" onClick={toggleAllAlbums} disabled={albumBulkBusy}>
+              全选相册
+            </Button>
+            <div className="ml-auto flex min-w-0 flex-1 items-center justify-end">
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => void deleteSelectedAlbums()}
+                loading={albumBulkBusy}
+                disabled={selectedAlbumIds.size === 0 || albumBulkBusy}
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+                删除相册
+              </Button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )
+        : null}
 
       {uploadOpen ? (
         <UploadModal

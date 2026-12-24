@@ -1,11 +1,13 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Album as AlbumIcon, ArrowRight, Plus } from 'lucide-react'
+import { Album as AlbumIcon, ArrowRight, Check, Plus } from 'lucide-react'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Textarea } from '../components/ui'
 import { Thumb } from '../components/Thumb'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
+import { cx } from '../lib/format'
 import { useAsync, useDocumentTitle } from '../lib/hooks'
+import { useLongPress } from '../lib/useLongPress'
 import type { Album } from '../lib/types'
 
 export function CreateAlbumModal({ onClose, onCreated }: { onClose: () => void; onCreated: (album: Album) => void }) {
@@ -202,12 +204,50 @@ export default function AlbumsPage() {
   )
 }
 
-export function AlbumCard({ album: al, fromTab }: { album: Album; fromTab: 'mine' | 'public' }) {
+export function AlbumCard({
+  album: al,
+  fromTab,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
+  onLongPressSelect,
+}: {
+  album: Album
+  fromTab: 'mine' | 'public'
+  selectionMode?: boolean
+  selected?: boolean
+  onToggleSelect?: () => void
+  onLongPressSelect?: () => void
+}) {
+  const longPress = useLongPress({
+    onLongPress: onLongPressSelect,
+    enabled: !selectionMode && !!onLongPressSelect,
+  })
+
+  function handleClick(event: ReactMouseEvent<HTMLAnchorElement>) {
+    if (longPress.consumeClick()) {
+      event.preventDefault()
+      return
+    }
+    if (selectionMode) {
+      event.preventDefault()
+      onToggleSelect?.()
+      return
+    }
+  }
+
   return (
     <Link
       to={`/albums/${al.id}`}
       state={{ fromAlbumsTab: fromTab }}
-      className="group flex flex-col rounded-[24px] squircle bg-surface p-3 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float"
+      {...longPress.bind}
+      onClick={handleClick}
+      aria-current={selected ? 'true' : undefined}
+      className={cx(
+        'group flex flex-col rounded-[24px] squircle bg-surface p-3 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float',
+        selectionMode && 'select-none',
+        selected && 'ring-2 ring-[#0b57d0] ring-offset-2 ring-offset-canvas',
+      )}
     >
       <div className="relative aspect-[4/3] overflow-hidden rounded-[16px] squircle bg-chip">
         {al.cover_url ? (
@@ -221,6 +261,17 @@ export function AlbumCard({ album: al, fromTab }: { album: Album; fromTab: 'mine
           {al.item_count} 张
         </span>
         {al.is_system ? <Badge tone="sky" className="absolute top-2.5 right-2.5">公共相册</Badge> : null}
+        {selectionMode ? (
+          <span
+            aria-hidden="true"
+            className={cx(
+              'absolute top-2.5 right-2.5 flex size-7 items-center justify-center rounded-full border-2 border-white shadow-soft transition-colors',
+              selected ? 'bg-primary text-black' : 'bg-black/25 text-transparent',
+            )}
+          >
+            <Check className="size-4" strokeWidth={3} />
+          </span>
+        ) : null}
       </div>
       <div className="flex items-start justify-between gap-2 px-1.5 pt-3 pb-1">
         <div className="min-w-0">

@@ -2,9 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { Check, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Star, X } from 'lucide-react'
 import { Thumb } from '../Thumb'
 import { cx, fmtBytes } from '../../lib/format'
+import { useIsMobile } from '../../lib/hooks'
 import type { MediaAsset } from '../../lib/types'
+import { MobilePhotoGrid } from './MobilePhotoGrid'
 
 type BusyAction = { id: string; action: 'cover' | 'remove' } | null
+const EMPTY_SELECTION: ReadonlySet<string> = new Set()
 
 interface AlbumMasonryProps {
   items: MediaAsset[]
@@ -14,6 +17,7 @@ interface AlbumMasonryProps {
   selectionMode?: boolean
   selectedIds?: ReadonlySet<string>
   onToggleSelect?: (asset: MediaAsset) => void
+  onLongPressSelect?: (asset: MediaAsset) => void
   onOpen: (asset: MediaAsset) => void
   onSetCover: (asset: MediaAsset) => void
   onRemove: (asset: MediaAsset) => void
@@ -50,11 +54,13 @@ export function AlbumMasonry({
   selectionMode = false,
   selectedIds,
   onToggleSelect,
+  onLongPressSelect,
   onOpen,
   onSetCover,
   onRemove,
   onAdd,
 }: AlbumMasonryProps) {
+  const isMobile = useIsMobile()
   const gridRef = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<{ width: number; gap: number } | null>(null)
 
@@ -73,7 +79,23 @@ export function AlbumMasonry({
     const observer = new ResizeObserver(measure)
     observer.observe(grid)
     return () => observer.disconnect()
-  }, [])
+  }, [isMobile])
+
+  if (isMobile) {
+    return (
+      <section aria-label="相册照片">
+        <MobilePhotoGrid
+          items={items}
+          selectedIds={selectedIds ?? EMPTY_SELECTION}
+          selectionMode={selectionMode}
+          onOpen={onOpen}
+          onToggleSelect={(asset) => onToggleSelect?.(asset)}
+          onLongPressSelect={onLongPressSelect}
+          coverId={coverId}
+        />
+      </section>
+    )
+  }
 
   const columns = layout ? columnCount(layout.width) : 0
   const columnWidth = layout ? Math.max(1, (layout.width - (columns - 1) * layout.gap) / columns) : 0

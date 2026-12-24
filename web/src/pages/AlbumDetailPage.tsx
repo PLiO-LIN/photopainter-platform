@@ -183,6 +183,7 @@ export default function AlbumDetailPage() {
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState<{ id: string; action: 'cover' | 'remove' } | null>(null)
+  const [bulkRemoving, setBulkRemoving] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
   const albumQ = useAsync((signal) => api.get<AlbumWithItems>(`/albums/${albumId}`, { signal }), `album-detail:${albumId}`)
@@ -211,14 +212,15 @@ export default function AlbumDetailPage() {
   useEffect(() => {
     setSelecting(false)
     setSelectedIds(new Set())
+    setBulkRemoving(false)
     setPlaybackOpen(false)
     setSaveTarget(null)
   }, [albumId])
 
-  function startSelecting() {
+  function startSelecting(initial?: MediaAsset) {
     setDetailId(null)
     setSelecting(true)
-    setSelectedIds(new Set())
+    setSelectedIds(initial ? new Set([initial.id]) : new Set())
   }
 
   function stopSelecting() {
@@ -237,6 +239,39 @@ export default function AlbumDetailPage() {
 
   function toggleAllSelected() {
     setSelectedIds(allSelected ? new Set() : new Set(items.map((item) => item.id)))
+  }
+
+  async function removeSelectedFromAlbum() {
+    if (!album || bulkRemoving || selectedItems.length === 0) return
+    const chosen = selectedItems
+    const ok = await confirm({
+      title: `从相册移出 ${chosen.length} 张照片？`,
+      message: '照片仍会保留在你的图库中，只是不再属于这个相册；使用该相册的设备轮播会随之更新。',
+      confirmLabel: '移出相册',
+      tone: 'danger',
+    })
+    if (!ok) return
+    setBulkRemoving(true)
+    let removed = 0
+    let firstError = ''
+    for (const asset of chosen) {
+      try {
+        const updated = await api.delete<AlbumWithItems>(`/albums/${album.id}/items/${asset.id}`)
+        albumQ.setData(updated)
+        removed += 1
+      } catch (err) {
+        if (!firstError) firstError = errorMessage(err)
+      }
+    }
+    setBulkRemoving(false)
+    if (removed > 0) {
+      setSelectedIds(new Set())
+      setSelecting(false)
+      toast.success(`已从相册移出 ${removed} 张照片`, '照片仍保留在图库中。')
+    } else {
+      albumQ.reload()
+    }
+    if (firstError) toast.error('部分照片没有移出成功', firstError)
   }
 
   function saveSelectedPhotos() {
@@ -329,8 +364,8 @@ export default function AlbumDetailPage() {
   if (!album) return null
 
   return (
-    <div className="flex flex-col gap-6 md:gap-8">
-      <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 md:gap-8">
+      <div className="flex flex-col gap-3 md:gap-4">
         <Link replace={!cameFromAlbums} to={albumsHref} onClick={goBack} className="inline-flex w-fit items-center gap-1.5 rounded-full px-2 py-1 text-[13px] text-muted transition-colors hover:text-ink">
           <ArrowLeft className="size-4" aria-hidden="true" />
           {backLabel}
@@ -369,6 +404,10 @@ export default function AlbumDetailPage() {
                       <ImagePlus className="size-4" aria-hidden="true" />
                       添加照片
                     </Button>
+                    <Button variant="secondary" onClick={() => startSelecting()} disabled={items.length === 0}>
+                      <Check className="size-4" aria-hidden="true" />
+                      选择
+                    </Button>
                     <IconButton label="删除相册" onClick={() => void deleteAlbum()} disabled={deleting} className="text-danger hover:bg-danger-soft">
                       <Trash2 className="size-[18px]" aria-hidden="true" />
                     </IconButton>
@@ -377,7 +416,7 @@ export default function AlbumDetailPage() {
                   <Badge tone="neutral">只读 · 管理员维护</Badge>
                 )}
                 {album.is_system ? (
-                  <Button variant="secondary" onClick={startSelecting} disabled={items.length === 0}>
+                  <Button variant="secondary" onClick={() => startSelecting()} disabled={items.length === 0}>
                     <Check className="size-4" aria-hidden="true" />
                     勾选照片
                   </Button>
@@ -400,15 +439,16 @@ export default function AlbumDetailPage() {
             )
           }
         />
-        <div className="flex flex-wrap items-center gap-2 text-[12px] text-quiet">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 shadow-soft">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-quiet">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-[11px] shadow-soft md:px-3 md:py-1.5 md:text-[12px]">
             <AlbumIcon className="size-3.5" aria-hidden="true" />
             {album.item_count} 张照片
           </span>
-          <span className="rounded-full bg-surface px-3 py-1.5 shadow-soft">更新于 {fmtDateTime(album.updated_at)} · {timeAgo(album.updated_at)}</span>
-          <span className="rounded-full bg-surface px-3 py-1.5 shadow-soft">创建于 {fmtDateTime(album.created_at)}</span>
+          <span className="hidden rounded-full bg-surface px-3 py-1.5 shadow-soft md:inline-flex">更新于 {fmtDateTime(album.updated_at)} · {timeAgo(album.updated_at)}</span>
+          <span className="hidden rounded-full bg-surface px-3 py-1.5 shadow-soft md:inline-flex">创建于 {fmtDateTime(album.created_at)}</span>
+          <span className="inline-flex items-center text-[11px] leading-4 md:hidden">更新于 {timeAgo(album.updated_at)}</span>
           {album.cover_url ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 shadow-soft">
+            <span className="hidden items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 shadow-soft md:inline-flex">
               <Star className="size-3.5 fill-[#e8c53a] text-[#b8961f]" aria-hidden="true" />
               已设置封面
             </span>
@@ -430,10 +470,23 @@ export default function AlbumDetailPage() {
             <Button variant="ghost" size="sm" onClick={stopSelecting}>
               取消
             </Button>
-            <Button variant="primary" size="sm" onClick={saveSelectedPhotos} disabled={selectedItems.length === 0}>
-              <FolderPlus className="size-4" aria-hidden="true" />
-              加入我的相册{selectedItems.length > 0 ? `（${selectedItems.length}）` : ''}
-            </Button>
+            {canEdit ? (
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => void removeSelectedFromAlbum()}
+                loading={bulkRemoving}
+                disabled={selectedItems.length === 0 || bulkRemoving}
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+                移出相册{selectedItems.length > 0 ? `（${selectedItems.length}）` : ''}
+              </Button>
+            ) : (
+              <Button variant="primary" size="sm" onClick={saveSelectedPhotos} disabled={selectedItems.length === 0}>
+                <FolderPlus className="size-4" aria-hidden="true" />
+                加入我的相册{selectedItems.length > 0 ? `（${selectedItems.length}）` : ''}
+              </Button>
+            )}
           </div>
         </div>
       ) : null}
@@ -469,6 +522,7 @@ export default function AlbumDetailPage() {
           selectionMode={selecting}
           selectedIds={selectedIds}
           onToggleSelect={toggleSelect}
+          onLongPressSelect={(asset) => startSelecting(asset)}
           onOpen={(asset) => setDetailId(asset.id)}
           onSetCover={(asset) => void setCover(asset)}
           onRemove={(asset) => void removeItem(asset)}
