@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowRight,
   BatteryCharging,
+  BookOpen,
   Check,
   Frame as FrameIcon,
   FolderPlus,
@@ -30,6 +31,7 @@ import {
   PageHeader,
 } from '../components/ui'
 import { Thumb } from '../components/Thumb'
+import { DeviceGuideModal } from '../components/device/DeviceGuideModal'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
@@ -226,6 +228,7 @@ export default function DevicesPage() {
   const toast = useToast()
   const [searchParams, setSearchParams] = useSearchParams()
   const [groupsOpen, setGroupsOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [syncingId, setSyncingId] = useState<string | null>(null)
   const [voiceBusyId, setVoiceBusyId] = useState<string | null>(null)
 
@@ -288,6 +291,10 @@ export default function DevicesPage() {
         title="设备"
         actions={
           <>
+            <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)} aria-haspopup="dialog">
+              <BookOpen className="size-4" aria-hidden="true" />
+              操作说明
+            </Button>
             <Button variant="secondary" size="sm" onClick={() => setGroupsOpen(true)}>
               <FolderPlus className="size-4" aria-hidden="true" />
               分组
@@ -484,6 +491,8 @@ export default function DevicesPage() {
           }}
         />
       ) : null}
+
+      <DeviceGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   )
 }

@@ -282,7 +282,7 @@ export default function PairPage() {
                 {expired ? (
                   <div className="mt-4">
                     <InlineNotice tone="warn" title="这个配对码已经过期">
-                      请在相框上重新生成配对码（通常是长按按键进入配网/配对模式），然后用新的 6 位码再试一次。
+                      相框会自动刷新新的配对码；请等屏幕更新后，用新的 6 位码再试一次。若屏幕一直没有变化，请确认相框仍然联网并保持屏幕点亮。
                     </InlineNotice>
                   </div>
                 ) : null}
@@ -366,7 +366,7 @@ export default function PairPage() {
             <h2 className="text-[15px] leading-6 font-[450] text-ink">配对前请准备</h2>
             <ol className="mt-3 flex flex-col gap-3.5">
               {[
-                { icon: Wifi, title: '让相框连上 Wi-Fi', text: '首次开机或长按按键进入配网模式，按屏幕提示连接家里的 2.4 GHz Wi-Fi。' },
+                { icon: Wifi, title: '让相框连上 Wi-Fi', text: '首次开机会进入配网引导；也可以用正面 KEY 长按约 1 秒、20 秒内再长按一次进入配网。按屏幕提示连接家里的 2.4 GHz Wi-Fi。' },
                 { icon: Smartphone, title: '打开配对码或扫码', text: '屏幕会显示 6 位数字配对码和二维码；用手机相机扫码会直接打开本页并自动识别。' },
                 { icon: ShieldCheck, title: '确认并命名', text: '核对型号与硬件 ID，确认认领。一台相框只能属于一个账号，若提示已绑定，请先在原账号解绑。' },
                 { icon: Link2, title: '等待首次同步', text: '认领后相框会在下一次唤醒同步时完成绑定。睡眠中的设备不会立即联网，这是正常的省电行为。' },
@@ -390,7 +390,7 @@ export default function PairPage() {
               <QrCode className="size-4 text-icon" aria-hidden="true" />
               已经绑定过了？
             </h2>
-            <p className="mt-1.5 text-[12px] leading-5 text-muted">如果相框之前属于其他账号，需要原账号所有者在设备详情页底部点击「解绑这台设备」，之后才能重新配对。解绑会清空分享链接与设备级令牌。</p>
+            <p className="mt-1.5 text-[12px] leading-5 text-muted">如果相框之前属于其他账号，需要原账号所有者在「设备详情 → 硬件与维护 → 维护命令」里点击「解绑此相框」，之后才能重新配对。解绑会清空分享链接与设备级令牌。</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Link to="/devices" className="inline-flex h-9 items-center gap-1 rounded-full bg-surface px-3.5 text-[12px] font-medium text-ink shadow-soft transition-colors hover:bg-chip">
                 查看我的设备

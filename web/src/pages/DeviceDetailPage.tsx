@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   BatteryCharging,
   Bell,
+  BookOpen,
   Bot,
   ChevronRight,
   Clock3,
@@ -46,6 +47,7 @@ import {
 } from '../components/ui'
 import { Thumb } from '../components/Thumb'
 import { DeviceAirdropModal } from '../components/device/DeviceAirdropModal'
+import { DeviceGuideModal } from '../components/device/DeviceGuideModal'
 import {
   DeviceAudioModal,
   DeviceDisplayModal,
@@ -177,6 +179,7 @@ export default function DeviceDetailPage() {
   const canSend = canManage || role === 'sender'
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [airdropOpen, setAirdropOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [editName, setEditName] = useState('')
@@ -591,6 +594,10 @@ export default function DeviceDetailPage() {
                 {battery}%
               </span>
             ) : null}
+            <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)} aria-haspopup="dialog">
+              <BookOpen className="size-3.5" aria-hidden="true" />
+              操作说明
+            </Button>
             {canSend ? (
               <Button variant="secondary" size="sm" onClick={() => void syncNow()} loading={syncing}>
                 <RefreshCw className="size-3.5" aria-hidden="true" />
@@ -1085,6 +1092,7 @@ export default function DeviceDetailPage() {
         onClose={() => setAirdropOpen(false)}
         onSent={refreshAll}
       />
+      <DeviceGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   )
 }
