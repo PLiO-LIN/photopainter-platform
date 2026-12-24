@@ -1013,3 +1013,16 @@ def test_public_photo_saved_to_personal_album_is_a_reference_and_is_playable(wor
     assert all(item["id"] != w.p5.id for item in after_unpublish["items"])
     assert after_unpublish["cover_asset_id"] == w.p1.id
     assert set(eligible_ids(w, w.device)) == {w.p1.id, w.p2.id, w.p3.id}
+
+    # Deleting an album also removes its playback source from every linked device,
+    # otherwise the next config save would fail validation on a dangling album id.
+    version_before_delete = cfg_of(w, w.device).version
+    deleted = albums_router.delete_album(w.a1.id, request, owner_actor, db)
+    assert deleted == {"ok": True}
+    assert db.get(Album, w.a1.id) is None
+    assert db.get(DeviceAlbum, (w.device.id, w.a1.id)) is None
+    cfg_after_delete = cfg_of(w, w.device)
+    assert cfg_after_delete.version == version_before_delete + 1
+    assert all(s.get("album_id") != w.a1.id for s in cfg_after_delete.settings["playback"]["sources"])
+    assert validate_device_settings(db, cfg_after_delete.settings, w.device.id)["playback"]["sources"] == []
+    assert w.p5.id not in eligible_ids(w, w.device)

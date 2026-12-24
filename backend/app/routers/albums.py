@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from copy import deepcopy
+
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -9,8 +11,9 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import Actor, client_ip, get_current_actor, iso
 from ..errors import APIError, not_found
-from ..models import Album, AlbumItem, DeviceAlbum, MediaAsset
+from ..models import Album, AlbumItem, DeviceAlbum, DeviceConfig, DeviceConfigRevision, MediaAsset, utcnow
 from ..services.public_albums import asset_can_be_referenced_in_album, asset_in_system_album
+from ..services.settings import validate_device_settings
 from .media import asset_summary
 
 router = APIRouter(prefix="/api/v1/albums", tags=["albums"])
@@ -141,11 +144,42 @@ def delete_album(album_id: str, request: Request, actor: Actor = Depends(get_cur
     album = _owned_album(db, actor, album_id)
     for it in list(db.scalars(select(AlbumItem).where(AlbumItem.album_id == album.id))):
         db.delete(it)
-    for link in list(db.scalars(select(DeviceAlbum).where(DeviceAlbum.album_id == album.id))):
+    links = list(db.scalars(select(DeviceAlbum).where(DeviceAlbum.album_id == album.id)))
+    device_ids = [link.device_id for link in links]
+    for link in links:
         db.delete(link)
     # The models intentionally have no ORM relationship/cascade; flush child DELETEs before
     # deleting the album row, otherwise PostgreSQL's album_items FK rejects the parent delete.
     db.flush()
+    # Linked devices must also forget the removed album's playback source.  Leaving a
+    # dangling source would make every later config save fail validation.
+    for device_id in device_ids:
+        cfg = db.scalar(select(DeviceConfig).where(DeviceConfig.device_id == device_id).with_for_update())
+        if cfg is None:
+            continue
+        settings = deepcopy(cfg.settings or {})
+        playback = settings.setdefault("playback", {})
+        sources = list(playback.get("sources") or [])
+        filtered = [s for s in sources if not (isinstance(s, dict) and s.get("album_id") == album.id)]
+        if filtered == sources:
+            continue
+        playback["sources"] = filtered
+        try:
+            validated = validate_device_settings(db, settings, device_id)
+        except APIError:
+            # Never block deletion because some other pre-existing part of the
+            # device config was invalid.  Healthy configs get a clean revision.
+            continue
+        cfg.settings = validated
+        cfg.version += 1
+        cfg.updated_by_user_id = actor.user.id
+        cfg.updated_at = utcnow()
+        db.add(DeviceConfigRevision(
+            device_id=device_id,
+            version=cfg.version,
+            settings=validated,
+            updated_by_user_id=actor.user.id,
+        ))
     audit(db, action="album.delete", resource_type="album", resource_id=album.id, user_id=actor.user.id, ip=client_ip(request))
     db.delete(album)
     db.commit()
