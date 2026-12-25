@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -489,6 +490,63 @@ class DeviceSyncCache(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     __table_args__ = (UniqueConstraint("device_id", "request_id", name="uq_device_sync_request"),)
+
+
+class DeviceCardState(TimestampMixin, Base):
+    """Last validated storage-card report for a device.
+
+    This is deliberately a separate table rather than new columns on ``devices``:
+    the project has no migration runner and ``metadata.create_all`` only creates
+    new tables.  A missing row means the device has never reported storage
+    (notably old firmware).
+    """
+
+    __tablename__ = "device_card_states"
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), primary_key=True)
+    supported: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mounted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    total_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    free_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    card_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    card_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sectors: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    sector_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    library_limit: Mapped[int] = mapped_column(Integer, default=128, nullable=False)
+    managed_bytes: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    reported_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DeviceCardFile(TimestampMixin, Base):
+    """A single E6R1 frame that the platform manages in the card's durable library.
+
+    ``frame_id`` is intentionally not a foreign key: a card may already contain
+    files from a previous server database.  Trusted local associations are made
+    by the storage reconciliation code only when the frame belongs to the same
+    device's visible library.
+    """
+
+    __tablename__ = "device_card_files"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), nullable=False, index=True)
+    frame_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    asset_id: Mapped[str | None] = mapped_column(ForeignKey("media_assets.id"), nullable=True, index=True)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, default=192032, nullable=False)
+    filename: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued", nullable=False, index=True)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    offered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    command_id: Mapped[str | None] = mapped_column(ForeignKey("device_commands.id"), nullable=True)
+    __table_args__ = (
+        UniqueConstraint("device_id", "frame_id", name="uq_device_card_file_frame"),
+        Index("ix_device_card_file_device_status", "device_id", "status"),
+    )
 
 
 class TakeoverEvent(TimestampMixin, Base):

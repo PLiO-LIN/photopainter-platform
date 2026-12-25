@@ -6,6 +6,8 @@ import calendar as pycalendar
 import copy
 import io
 import logging
+import threading
+from functools import wraps
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -28,6 +30,7 @@ from .e6 import (
     decode_e6,
     encode_codes,
     preview_png_from_codes,
+    preview_webp_from_codes,
     rotate_codes_for_hardware,
     rotate_rgb_for_orientation,
 )
@@ -38,6 +41,36 @@ from .templates import TEMPLATE_MAP, compose_template, compose_to_codes, compose
 from .weather import get_weather
 
 logger = logging.getLogger("photopainter.render")
+
+# Rendering is CPU/NumPy-memory heavy.  A process-wide slot prevents concurrent
+# editor previews from each materialising full-size float buffers and decoded
+# sources at the same time.  Requests waiting here have not allocated the large
+# temporary arrays yet.
+_RENDER_SLOTS = threading.BoundedSemaphore(max(1, int(settings.render_max_concurrency)))
+
+
+def _bounded_render(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        with _RENDER_SLOTS:
+            return fn(*args, **kwargs)
+
+    return wrapped
+
+
+def _original_preview_webp(image: Image.Image) -> bytes | None:
+    """Small high-quality WebP for the side-by-side original reference.
+
+    This is display-only and never replaces source masters or exported PNGs.
+    PNG remains the canonical lossless original preview in the internal cache.
+    """
+    buf = io.BytesIO()
+    try:
+        image.save(buf, format="WEBP", lossless=False, quality=90, method=4)
+    except (KeyError, OSError):
+        return None
+    data = buf.getvalue()
+    return data if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
 
 WEEKDAYS = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 LUNAR_MONTHS = ["正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"]
@@ -207,10 +240,14 @@ def _edited_source_image(db: Session, obj: StorageObject, recipe: dict) -> Image
     return image
 
 
-def _original_png_from_comp(comp, palette_id: str) -> bytes:
+def _png_bytes(image: Image.Image) -> bytes:
     buf = io.BytesIO()
-    compose_to_rgb(comp, palette_id=palette_id).save(buf, format="PNG", optimize=False)
+    image.save(buf, format="PNG", optimize=False)
     return buf.getvalue()
+
+
+def _original_png_from_comp(comp, palette_id: str) -> bytes:
+    return _png_bytes(compose_to_rgb(comp, palette_id=palette_id))
 
 
 def _extra_images(db: Session, extra_sources: list) -> tuple[list[Image.Image], bool]:
@@ -423,6 +460,7 @@ def context_from_db(db: Session, owner_user_id: str, config: dict, now_utc: date
     return build_context(db, None, owner_user_id=owner_user_id, config=config, now_utc=now_utc, fetch_weather=False)
 
 
+@_bounded_render
 def render_composition(
     db: Session,
     *,
@@ -563,7 +601,8 @@ def render_composition(
     if cached is not None:
         cached_base = cached["base"]
         cached_original = cached.get("original_png")
-        if include_original and cached_original is None:
+        cached_original_webp = cached.get("original_webp")
+        if include_original and (cached_original is None or cached_original_webp is None):
             # Base was previously rendered without the original preview.  Only
             # the undithered RGB composition + PNG encode are missing; source
             # decode, edits and quantisation all stay cached upstream.
@@ -571,12 +610,15 @@ def render_composition(
             cached_extras, cached_extras_ok = _extra_images(db, extra_sources)
             if cached_extras_ok:
                 cached_comp = compose_template(tpl_id, cached_edited, ctx, tpl_params, cached_extras, size=canvas_size)
-                cached_original = _original_png_from_comp(cached_comp, pal_id)
-                render_cache.result_cache.attach_original(cache_key, cached_original)
+                cached_orig_img = compose_to_rgb(cached_comp, palette_id=pal_id)
+                cached_original = _png_bytes(cached_orig_img)
+                cached_original_webp = _original_preview_webp(cached_orig_img)
+                render_cache.result_cache.attach_original(cache_key, cached_original, cached_original_webp)
         if not include_original or cached_original is not None:
             out = copy.deepcopy(cached_base)
             if include_original:
                 out["original_png"] = cached_original
+                out["original_webp"] = cached_original_webp
             return out
 
     edited = _edited_source_image(db, asset_obj, recipe) if asset_obj is not None else None
@@ -587,11 +629,16 @@ def render_composition(
     frame = encode_codes(hw_codes)
     assert len(frame) == FRAME_LEN
     preview = preview_png_from_codes(upright_codes, palette_id=pal_id)
+    try:
+        preview_webp = preview_webp_from_codes(upright_codes, palette_id=pal_id)
+    except RuntimeError:
+        preview_webp = None
     original_png = None
+    original_webp = None
     if include_original:
-        orig_buf = io.BytesIO()
-        compose_to_rgb(comp, palette_id=pal_id).save(orig_buf, format="PNG", optimize=False)
-        original_png = orig_buf.getvalue()
+        original_img = compose_to_rgb(comp, palette_id=pal_id)
+        original_png = _png_bytes(original_img)
+        original_webp = _original_preview_webp(original_img)
     edit_out = {k: recipe.get(k) for k in ("crop", "rotate", "flip_h", "flip_v", "brightness", "contrast", "saturation", "sharpness", "orientation_deg") if k in recipe}
     edit_out["palette_id"] = pal_id
     edit_out["auto_enhance"] = auto_enh
@@ -600,7 +647,9 @@ def render_composition(
     base_result = {
         "frame_bytes": frame,
         "preview_png": preview,
+        "preview_webp": preview_webp,
         "original_png": None,
+        "original_webp": None,
         "template": tpl_id,
         "template_params": tpl_params,
         "dither": dither_algo,
@@ -623,17 +672,30 @@ def render_composition(
         },
         "frame": decode_e6(frame),
     }
-    entry = {"base": base_result, "original_png": original_png}
+    entry = {"base": base_result, "original_png": original_png, "original_webp": original_webp}
     if extras_ok:
         render_cache.result_cache.put(cache_key, entry, render_cache.result_entry_size(entry))
     out = copy.deepcopy(base_result)
     if include_original:
         out["original_png"] = original_png
+        out["original_webp"] = original_webp
     return out
 
 
 def data_url(png_bytes: bytes) -> str:
-    return "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+    mime = "image/webp" if png_bytes[:4] == b"RIFF" and png_bytes[8:12] == b"WEBP" else "image/png"
+    return f"data:{mime};base64," + base64.b64encode(png_bytes).decode("ascii")
+
+
+def preview_data_url(result: dict) -> str:
+    """Preferred transfer representation for a rendered result (WebP when available)."""
+    return data_url(result.get("preview_webp") or result["preview_png"])
+
+
+def original_preview_data_url(result: dict) -> str | None:
+    """Compact visual reference for comparison; exports still use the lossless PNG."""
+    data = result.get("original_webp") or result.get("original_png")
+    return data_url(data) if data else None
 
 
 def palette_info() -> list[dict]:

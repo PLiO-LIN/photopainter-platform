@@ -4,14 +4,21 @@ Wire format is frozen by docs/architecture/02-device-protocol-v1.md.
 E6R1 = 32 byte little-endian header + 192000 byte packed 4bpp payload (800x480).
 
 Upgraded colour pipeline:
-- Dynamic-range gamut mapping into the physical Spectra-6 ink hull (eliminates
-  unbounded white/black error snowballs and coloured edge halos).
-- Linear-RGB optical error diffusion with clamped residuals and subtle blue-noise
-  threshold perturbation to prevent directional worm/banding artefacts.
+- White-point-normalised quantisation palette (the simulated paper colour stays
+  separate from the colours used to calculate ink mixes).
+- OKLCH chroma-compressed gamut mapping into the true tetrahedral fan of the six
+  inks, cached as a 33^3 linear-RGB lookup table. This preserves neutral greys
+  and hue instead of clipping warm paper white into yellow/green highlights.
+- Linear-RGB optical error diffusion with direction-preserving L2 residual limits
+  and a small deterministic threshold perturbation to reduce directional artefacts.
 - High-resolution 64^3 OKLab perceptual nearest-colour LUT indexed in sqrt(linear)
-  space for uniform dark-to-light precision.
+  space for uniform dark-to-light precision, with chroma-first distance weights.
+- `spectral_fan`: tetrahedral fan decomposition with rank-uniform ordered band
+  selection, independent of error diffusion. Its Bayer+IGN threshold tile is a
+  deterministic blue-noise-like construction, not a spectrally verified mask.
+  Existing kernels remain available for comparison and saved recipes.
 - Wavefront-vectorised NumPy kernels for Stucki, Floyd-Steinberg, Atkinson, Burkes,
-  plus ultra-fast ordered Blue-Noise dithering.
+  plus an ordered two-colour threshold kernel (historic id: ``blue_noise``).
 - Layered rendering helpers so template text, rules, mats and QR codes stay 100%
   crisp hardware codes without dither confetti.
 """
@@ -35,7 +42,7 @@ FRAME_LEN = HEADER_LEN + PAYLOAD_LEN
 MAGIC = b"E6R1"
 VERSION = 1
 FLAGS_BAKED = 0x0001
-RENDERER_VERSION = 2
+RENDERER_VERSION = 3
 
 # nibble -> hardware colour name. 4 and 7..15 are reserved and never emitted.
 ALLOWED_CODES = (0, 1, 2, 3, 5, 6)
@@ -88,8 +95,11 @@ PALETTE_PROFILES: dict[str, dict] = {
     },
 }
 
-SUPPORTED_DITHERS = ("stucki", "floyd_steinberg", "atkinson", "burkes", "blue_noise")
-DEFAULT_DITHER = "stucki"
+SUPPORTED_DITHERS = ("stucki", "floyd_steinberg", "atkinson", "burkes", "blue_noise", "spectral_fan")
+# The newest, hue-stable pipeline is the default for new renders.  Explicit
+# dither ids (including every saved recipe's dither) continue to select the
+# same kernel they named before; they all share the corrected colour front-end.
+DEFAULT_DITHER = "spectral_fan"
 
 PALETTE_RGB = np.array([CALIBRATED_RGB[c] for c in ALLOWED_CODES], dtype=np.float32)
 _HEX = {c: "#%02x%02x%02x" % CALIBRATED_RGB[c] for c in ALLOWED_CODES}
@@ -133,6 +143,16 @@ _KERNELS: dict[str, tuple[int, tuple[tuple[int, int, float], ...]]] = {
 _LUT_CACHE: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 _WAVEFRONT_CACHE: dict[tuple[int, int, int], list[tuple[np.ndarray, np.ndarray]]] = {}
 _BLUE_NOISE_TILE: np.ndarray | None = None
+_GAMUT_CACHE: dict[bytes, np.ndarray] = {}
+GAMUT_LUT_SIZE = 33
+# Palette positions in ALLOWED_CODES order: black, white, yellow, red, blue, green.
+# Every tetrahedron contains the black-white axis and two adjacent chromatic inks
+# (blue-red-yellow-green in hue order).  Their union is exactly the six-ink hull
+# for all three built-in calibrated palettes (checked by tests).
+GAMUT_TETRAHEDRA = ((0, 1, 4, 3), (0, 1, 3, 2), (0, 1, 2, 5), (0, 1, 5, 4))
+OKLAB_LIGHTNESS_WEIGHT = 0.65
+OKLAB_CHROMA_WEIGHT = 1.65
+ERROR_LIMIT_L2 = 0.42
 
 
 @dataclass
@@ -183,14 +203,25 @@ def _oklab_to_linear(lab: np.ndarray) -> np.ndarray:
 
 
 def _palette_table(palette_id: str = "e6_default") -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return (lut_64_cubed_uint8, palette_linear_6x3, palette_srgb_uint8_6x3)."""
+    """Return (lut_64_cubed_uint8, quantisation_palette_linear, palette_srgb_u8).
+
+    The *simulation* palette in ``PALETTE_PROFILES`` keeps the warm measured
+    paper reflection for previews.  Error calculation must not treat that warm
+    white as the definition of neutral: doing so biases neutral greys toward
+    yellow/green.  We divide the linear palette by the linear white vertex so
+    the quantisation palette has white=(1,1,1), black near zero and the same
+    chromatic ratios as the measured inks.  ``rgb_from_codes`` deliberately
+    keeps using the measured simulation palette.
+    """
     pid = palette_id if palette_id in PALETTE_PROFILES else "e6_default"
     cached = _LUT_CACHE.get(pid)
     if cached is not None:
         return cached
     rgb_map = PALETTE_PROFILES[pid]["rgb"]
-    pal_u8 = np.array([rgb_map[c] for c in ALLOWED_CODES], dtype=np.uint8)
-    pal_lin = _srgb_to_linear(pal_u8.astype(np.float32) / 255.0).astype(np.float32)
+    sim_u8 = np.array([rgb_map[c] for c in ALLOWED_CODES], dtype=np.uint8)
+    sim_lin = _srgb_to_linear(sim_u8.astype(np.float32) / 255.0).astype(np.float32)
+    pal_lin = np.clip(sim_lin / sim_lin[1], 0.0, 1.0).astype(np.float32)
+    pal_u8 = np.rint(_linear_to_srgb(pal_lin) * 255.0).astype(np.uint8)
     pal_ok = _linear_to_oklab(pal_lin)
 
     # 64^3 lookup table indexed in sqrt(linear) space (uniform dark-to-light precision).
@@ -199,9 +230,15 @@ def _palette_table(palette_id: str = "e6_default") -> tuple[np.ndarray, np.ndarr
     rr, gg, bb = np.meshgrid(q_lin, q_lin, q_lin, indexing="ij")
     grid_ok = _linear_to_oklab(np.stack([rr, gg, bb], axis=-1)).reshape(-1, 3)
 
-    # OKLab perceptual distance with gentle lightness priority to keep fine edges crisp.
+    # Chroma-first perceptual distance.  Lightness matters, but the old 1.12x
+    # weight made a yellow vertex win over a much closer neutral mix at some
+    # greys, producing the observed grey/yellow speckle.  Keep lightness in the
+    # metric, at a lower weight than chroma.
     diff = grid_ok[:, None, :] - pal_ok[None, :, :]
-    dist = (diff[..., 0] ** 2) * 1.12 + (diff[..., 1] ** 2) + (diff[..., 2] ** 2)
+    dist = (
+        (diff[..., 0] ** 2) * OKLAB_LIGHTNESS_WEIGHT
+        + ((diff[..., 1] ** 2) + (diff[..., 2] ** 2)) * OKLAB_CHROMA_WEIGHT
+    )
     lut = np.argmin(dist, axis=1).astype(np.uint8)
     _LUT_CACHE[pid] = (lut, pal_lin, pal_u8)
     return lut, pal_lin, pal_u8
@@ -267,12 +304,126 @@ def _wavefronts(h: int, w: int, stride: int) -> list[tuple[np.ndarray, np.ndarra
     return steps
 
 
-def _gamut_map_linear(rgb_u8: np.ndarray, pal_lin: np.ndarray, *, auto_enhance: bool = False) -> np.ndarray:
-    """Convert sRGB uint8 to linear RGB mapped cleanly into the physical E6 ink range.
+def _tetra_weights(x: np.ndarray, vertices: np.ndarray) -> np.ndarray:
+    """Affine barycentric weights (n, 4) for points x (n, 3) and four vertices."""
+    edges = (vertices[1:] - vertices[0]).T.astype(np.float64)
+    inv = np.linalg.inv(edges).astype(np.float32)
+    w3 = (x - vertices[0]) @ inv.T
+    return np.column_stack([1.0 - w3.sum(axis=1), w3]).astype(np.float32)
 
-    Crucially maps pure black (0,0,0) -> calibrated ink black and pure white (255,255,255)
-    -> calibrated paper white, preventing positive/negative residual accumulation waves
-    across bright margins or dark letterbox borders.
+
+def _in_gamut_mask(x: np.ndarray, pal_lin: np.ndarray, *, tol: float = 1e-5) -> np.ndarray:
+    """True where a linear-RGB colour lies in the six-ink tetrahedral fan."""
+    pts = np.asarray(x, dtype=np.float32).reshape(-1, 3)
+    inside = np.zeros(len(pts), dtype=bool)
+    for tetra in GAMUT_TETRAHEDRA:
+        w = _tetra_weights(pts, pal_lin[list(tetra)])
+        inside |= (w.min(axis=1) >= -tol)
+    return inside
+
+
+def _gamut_lut(pal_lin: np.ndarray) -> np.ndarray:
+    """Return a cached 33^3 map from linear sRGB to the nearest hue-preserved ink mix.
+
+    Colours already in the hull pass through.  For out-of-gamut colours we keep
+    OKLCH hue and lightness, then find the maximum chroma on the ray from the
+    neutral point that stays inside the six-ink hull (binary search).  A 33^3
+  cache makes preview-time work a vectorised trilinear lookup instead of a
+  per-pixel search.  The cached array is built lazily and keyed by the exact
+    white-normalised palette, so changing a hardware calibration cannot reuse a
+    stale mapping.
+    """
+    key = np.ascontiguousarray(pal_lin, dtype=np.float32).tobytes()
+    cached = _GAMUT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    n = GAMUT_LUT_SIZE
+    axis = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    rr, gg, bb = np.meshgrid(axis, axis, axis, indexing="ij")
+    pts = np.stack([rr, gg, bb], axis=-1).reshape(-1, 3).astype(np.float32)
+    lab = _linear_to_oklab(pts)
+    inside = _in_gamut_mask(pts, pal_lin)
+    out = pts.copy()
+    active = np.flatnonzero(~inside)
+    if len(active):
+        pal_lab = _linear_to_oklab(pal_lin)
+        black_l = float(pal_lab[0, 0])
+        target = lab[active]
+        chroma = np.hypot(target[:, 1], target[:, 2])
+        hue = np.arctan2(target[:, 2], target[:, 1])
+        cos_h, sin_h = np.cos(hue), np.sin(hue)
+        best_cost = np.full(len(active), np.inf, dtype=np.float32)
+        best_rgb = np.zeros((len(active), 3), dtype=np.float32)
+        # Constant-lightness chroma clipping is too aggressive for bright warm
+        # colours: sRGB yellow would be desaturated instead of using the yellow
+        # ink at a slightly higher lightness.  Try small lightness shifts and
+        # pick the best hue-preserving feasible point under the same chroma-first
+        # OKLab metric used by the nearest-colour LUT.
+        for offset in (-0.09, -0.06, -0.03, 0.0, 0.03, 0.06, 0.09):
+            lightness = np.clip(target[:, 0] + offset, black_l, 1.0).astype(np.float32)
+            neutral = _oklab_to_linear(
+                np.stack([lightness, np.zeros_like(lightness), np.zeros_like(lightness)], axis=-1)
+            ).astype(np.float32)
+            neutral_ok = _in_gamut_mask(neutral, pal_lin)
+            lo = np.zeros(len(active), dtype=np.float32)
+            hi = np.ones(len(active), dtype=np.float32)
+            for _ in range(12):
+                mid = (lo + hi) * 0.5
+                cand = _oklab_to_linear(
+                    np.stack([lightness, mid * chroma * cos_h, mid * chroma * sin_h], axis=-1)
+                ).astype(np.float32)
+                ok = _in_gamut_mask(cand, pal_lin)
+                ok &= neutral_ok
+                lo = np.where(ok, mid, lo)
+                hi = np.where(ok, hi, mid)
+            candidate = _oklab_to_linear(
+                np.stack([lightness, lo * chroma * cos_h, lo * chroma * sin_h], axis=-1)
+            ).astype(np.float32)
+            candidate[~neutral_ok] = pal_lin[0]
+            cand_lab = _linear_to_oklab(candidate)
+            dl = cand_lab[:, 0] - target[:, 0]
+            da = cand_lab[:, 1] - target[:, 1]
+            db = cand_lab[:, 2] - target[:, 2]
+            cost = OKLAB_LIGHTNESS_WEIGHT * dl * dl + OKLAB_CHROMA_WEIGHT * (da * da + db * db)
+            better = cost < best_cost
+            best_cost[better] = cost[better]
+            best_rgb[better] = candidate[better]
+        out[active] = best_rgb
+    lut = out.reshape(n, n, n, 3).astype(np.float32)
+    _GAMUT_CACHE[key] = lut
+    return lut
+
+
+def _sample_gamut_lut(lut: np.ndarray, lin: np.ndarray) -> np.ndarray:
+    """Trilinearly sample a linear-RGB gamut LUT at lin (H, W, 3) in [0, 1]."""
+    shape = lin.shape
+    pts = np.clip(lin.reshape(-1, 3), 0.0, 1.0).astype(np.float32)
+    n = lut.shape[0]
+    coord = pts * (n - 1)
+    low = np.minimum(np.floor(coord).astype(np.int32), n - 2)
+    frac = (coord - low).astype(np.float32)
+    out = np.zeros_like(pts)
+    for dx in (0, 1):
+        wx = frac[:, 0] if dx else (1.0 - frac[:, 0])
+        ix = low[:, 0] + dx
+        for dy in (0, 1):
+            wy = frac[:, 1] if dy else (1.0 - frac[:, 1])
+            iy = low[:, 1] + dy
+            for dz in (0, 1):
+                wz = frac[:, 2] if dz else (1.0 - frac[:, 2])
+                iz = low[:, 2] + dz
+                out += lut[ix, iy, iz] * (wx * wy * wz)[:, None]
+    return out.reshape(shape).astype(np.float32)
+
+
+def _gamut_map_linear(rgb_u8: np.ndarray, pal_lin: np.ndarray, *, auto_enhance: bool = False) -> np.ndarray:
+    """Convert sRGB uint8 to linear RGB, mapped into the true six-ink hull.
+
+    Pure white maps to the hull's white vertex and pure black to ink black, so
+    margins cannot build runaway error.  Unlike the previous per-channel affine
+    stretch, saturated out-of-gamut colours are chroma-compressed at constant
+    OKLCH hue/lightness instead of clipping channels (which shifts blue toward
+    yellow/green).  ``pal_lin`` is the white-normalised quantisation palette.
     """
     lin = _srgb_to_linear(rgb_u8.astype(np.float32) / 255.0)
     if auto_enhance:
@@ -288,12 +439,51 @@ def _gamut_map_linear(rgb_u8: np.ndarray, pal_lin: np.ndarray, *, auto_enhance: 
         chroma_boost = 1.04 + 0.14 * (1.0 - skin_mask)
         lab_enh = np.stack([L_enh, a * chroma_boost, b * chroma_boost], axis=-1)
         lin = _oklab_to_linear(lab_enh)
+    return _sample_gamut_lut(_gamut_lut(pal_lin), lin)
 
-    black_lin = pal_lin[0]  # code 0: black
-    white_lin = pal_lin[1]  # code 1: white
-    span = np.maximum(white_lin - black_lin, 1e-4)
-    # Channel-wise linear range match: 0 -> ink black, 1 -> paper white.
-    return np.clip(black_lin + lin * span, 0.0, 1.0).astype(np.float32)
+
+def _fan_mix_weights(lin: np.ndarray, pal_lin: np.ndarray) -> np.ndarray:
+    """Express each in-hull linear colour as six non-negative palette weights."""
+    pts = lin.reshape(-1, 3).astype(np.float32)
+    count = len(pts)
+    weights = np.zeros((count, len(ALLOWED_CODES)), dtype=np.float32)
+    done = np.zeros(count, dtype=bool)
+    for tetra in GAMUT_TETRAHEDRA:
+        ids = np.asarray(tetra, dtype=np.intp)
+        w = _tetra_weights(pts, pal_lin[ids])
+        valid = (~done) & (w.min(axis=1) >= -2e-5)
+        if bool(valid.any()):
+            rows = np.flatnonzero(valid)
+            local = np.clip(w[rows], 0.0, None)
+            local /= np.maximum(local.sum(axis=1, keepdims=True), 1e-9)
+            weights[np.ix_(rows, ids)] = local
+            done[rows] = True
+    if not bool(done.all()):
+        # Trilinear interpolation of projected points is mathematically in the
+        # convex hull.  A tiny numerical overshoot is re-projected by choosing
+        # the fan member with the most permissive barycentric slack.
+        rows = np.flatnonzero(~done)
+        best_slack = np.full(len(rows), -np.inf, dtype=np.float32)
+        best_full = np.zeros((len(rows), len(ALLOWED_CODES)), dtype=np.float32)
+        for tetra in GAMUT_TETRAHEDRA:
+            ids = np.asarray(tetra, dtype=np.intp)
+            w = _tetra_weights(pts[rows], pal_lin[ids])
+            slack = w.min(axis=1)
+            take = slack > best_slack
+            candidate = np.zeros_like(best_full)
+            candidate[:, ids] = w
+            best_full = np.where(take[:, None], candidate, best_full)
+            best_slack = np.where(take, slack, best_slack)
+        best_full = np.clip(best_full, 0.0, None)
+        best_full /= np.maximum(best_full.sum(axis=1, keepdims=True), 1e-9)
+        weights[rows] = best_full
+    return weights.reshape(*lin.shape[:2], len(ALLOWED_CODES))
+
+
+def _limit_error_vector(err: np.ndarray) -> np.ndarray:
+    """Scale an RGB error vector to the L2 budget without rotating its hue."""
+    norm = np.sqrt((err * err).sum(axis=1, keepdims=True))
+    return err * np.minimum(1.0, ERROR_LIMIT_L2 / np.maximum(norm, 1e-8))
 
 
 def _dither_codes(
@@ -312,6 +502,34 @@ def _dither_codes(
     strength = max(0.0, min(2.0, float(strength)))
     lut, pal_lin, _ = _palette_table(palette_id)
     lin = _gamut_map_linear(rgb, pal_lin, auto_enhance=auto_enhance)
+
+    if dither == "spectral_fan":
+        # Decompose every in-hull colour into the four-vertex fan around the
+        # black-white axis, then sample one of its six inks using one shared
+        # rank-uniform ordered threshold mask (blue-noise-like, not spectral).
+        # Unlike two-colour segment dithering,
+        # the local expected linear RGB equals the hue-preserved projection.
+        # Each pixel is independent, so there is no directional error diffusion
+        # grain; the whole image is a handful of vectorised array operations.
+        noise = _tiled_noise(h, w) + 0.5
+        weights = _fan_mix_weights(lin, pal_lin)
+        if strength <= 0.0:
+            chosen = np.argmax(weights, axis=-1).astype(np.intp)
+        else:
+            # strength<1 sharpens toward a single ink; strength>1 softens the
+            # distribution toward uniform coverage of the local tetrahedron.
+            gamma = 1.0 / max(strength, 0.05)
+            probs = np.power(np.maximum(weights, 0.0), gamma)
+            probs /= np.maximum(probs.sum(axis=-1, keepdims=True), 1e-9)
+            # Ascending OKLab lightness means a threshold step crosses only
+            # from a darker ink to the next lighter ink, never a random reorder.
+            order = np.argsort(_linear_to_oklab(pal_lin)[:, 0])
+            ordered = np.take(probs, order, axis=-1)
+            cumulative = np.cumsum(ordered, axis=-1)
+            cumulative[..., -1] = 1.0
+            chosen = np.clip((noise[..., None] >= cumulative).sum(axis=-1), 0, len(order) - 1)
+            chosen = order[chosen]
+        return ALLOWED_CODES_ARR[chosen]
 
     if dither == "blue_noise":
         # Ordered two-colour blue-noise mixing in linear RGB. For each pixel we
@@ -366,8 +584,9 @@ def _dither_codes(
         buf[:h, pad_x:pad_x + w] = lin
 
     out_idx = np.empty((h, w), dtype=np.uint8)
-    # Clamp propagated error per linear channel so saturated out-of-gamut regions never snowball.
-    err_limit = 0.34
+    # Limit the error vector by L2 norm, keeping its RGB direction.  The old
+    # per-channel clip changed the direction at saturated edges and could turn
+    # blue/green residuals yellow.  Scaling the vector preserves chroma hue.
     eff_taps = [(dx, dy, float(weight * strength)) for dx, dy, weight in taps]
     steps = _wavefronts(h, w, stride)
 
@@ -383,7 +602,8 @@ def _dither_codes(
         idx = lut[(ir << 12) | (ig << 6) | ib]
         out_idx[ys, xs] = idx
         if strength > 0.0:
-            err = np.clip(pix - pal_lin[idx], -err_limit, err_limit)
+            err = pix - pal_lin[idx]
+            err = _limit_error_vector(err)
             for dx, dy, wgt in eff_taps:
                 buf[ys + dy, bx + dx] += err * wgt
 
@@ -442,7 +662,7 @@ def quantize_region(
 
 def quantize(
     rgb: Image.Image | np.ndarray,
-    dither: str = "floyd_steinberg",
+    dither: str = DEFAULT_DITHER,
     strength: float = 1.0,
     *,
     palette_id: str = "e6_default",
@@ -504,7 +724,7 @@ def encode_codes(codes: np.ndarray) -> bytes:
 def encode_e6(
     image: Image.Image | np.ndarray,
     *,
-    dither: str = "floyd_steinberg",
+    dither: str = DEFAULT_DITHER,
     strength: float = 1.0,
     palette_id: str = "e6_default",
     auto_enhance: bool = False,
@@ -572,6 +792,25 @@ def preview_png_from_codes(codes: np.ndarray, palette_id: str = "e6_default") ->
 
 def preview_png_from_frame(frame: bytes, palette_id: str = "e6_default") -> bytes:
     return preview_png_from_codes(decode_e6(frame).codes, palette_id=palette_id)
+
+
+def preview_webp_from_codes(codes: np.ndarray, palette_id: str = "e6_default") -> bytes:
+    """Lossless WebP for the six-colour preview (typically much smaller than RGB PNG).
+
+    The PNG route stays available for export and clients that explicitly need
+    PNG.  Raise ``RuntimeError`` if this Pillow build has no WebP encoder so
+    callers can fall back instead of returning corrupt image bytes.
+    """
+    img = Image.fromarray(rgb_from_codes(codes, palette_id=palette_id))
+    buf = io.BytesIO()
+    try:
+        img.save(buf, format="WEBP", lossless=True, quality=100, method=4)
+    except (KeyError, OSError) as exc:  # Pillow built without libwebp
+        raise RuntimeError("WebP preview encoding is unavailable") from exc
+    data = buf.getvalue()
+    if not (data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+        raise RuntimeError("WebP preview encoder returned invalid data")
+    return data
 
 
 def color_histogram_from_codes(codes: np.ndarray) -> dict[str, int]:

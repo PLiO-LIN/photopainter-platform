@@ -175,6 +175,17 @@ def test_non_owner_cannot_write_public_photo_preset():
     assert exc.value.code in ("FORBIDDEN", "NOT_FOUND")
 
 
+def test_preset_read_exposes_edit_capability_without_granting_it(monkeypatch):
+    monkeypatch.setattr(router, "get_owned_asset", lambda *_args, **_kwargs: ASSET)
+    db = RegistryDB(_preset())
+    owner = router.get_photo_preset(ASSET_ID, _actor("owner-1"), db)
+    assert owner["preset"]["name"] == "测试预设" and owner["editable"] is True
+    reader = router.get_photo_preset(ASSET_ID, _actor("reader-1"), db)
+    assert reader["preset"]["version"] == 3 and reader["editable"] is False
+    admin = router.get_photo_preset(ASSET_ID, _actor("admin-1", "super_admin"), db)
+    assert admin["editable"] is True
+
+
 @pytest.mark.parametrize("mutate", [
     lambda r: r.update(orientation_deg=45),
     lambda r: r.update(dither="bogus"),

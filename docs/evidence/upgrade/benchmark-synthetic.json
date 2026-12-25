@@ -1,0 +1,265 @@
+{
+  "scope": "本机 800x480 合成图；一次开发机微基准，不代表相框硬件、生产吞吐或所有图片。",
+  "environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.13.11",
+    "numpy": "2.5.5",
+    "pillow": "11.3.0"
+  },
+  "cold_defaults": {
+    "old_default_stucki": {
+      "first_call_ms": 565.04,
+      "frame_bytes": 192032
+    },
+    "new_default_spectral_fan": {
+      "first_call_ms": 1179.23,
+      "frame_bytes": 192032
+    }
+  },
+  "warm_defaults": {
+    "old_default_stucki": {
+      "median_ms": 522.88,
+      "runs_ms": [
+        522.88,
+        462.92,
+        571.59
+      ]
+    },
+    "new_default_spectral_fan": {
+      "median_ms": 345.71,
+      "runs_ms": [
+        345.71,
+        337.24,
+        348.81
+      ]
+    }
+  },
+  "previews": {
+    "old_default_stucki": {
+      "png_bytes": 157510,
+      "png": {
+        "median_ms": 44.47,
+        "runs_ms": [
+          71.12,
+          44.47,
+          43.67
+        ]
+      },
+      "lossless_webp_bytes": 72008,
+      "lossless_webp": {
+        "median_ms": 159.3,
+        "runs_ms": [
+          198.98,
+          159.3,
+          144.97
+        ]
+      }
+    },
+    "new_default_spectral_fan": {
+      "png_bytes": 86291,
+      "png": {
+        "median_ms": 36.24,
+        "runs_ms": [
+          38.92,
+          36.24,
+          29.78
+        ]
+      },
+      "lossless_webp_bytes": 34622,
+      "lossless_webp": {
+        "median_ms": 103.12,
+        "runs_ms": [
+          106.63,
+          103.12,
+          84.84
+        ]
+      }
+    },
+    "new_stucki": {
+      "quantize": {
+        "median_ms": 650.8,
+        "runs_ms": [
+          666.33,
+          635.28
+        ]
+      },
+      "png_bytes": 162333,
+      "png": {
+        "median_ms": 46.09,
+        "runs_ms": [
+          46.33,
+          44.36,
+          46.09
+        ]
+      },
+      "lossless_webp_bytes": 69778,
+      "lossless_webp": {
+        "median_ms": 132.7,
+        "runs_ms": [
+          144.63,
+          132.7,
+          131.55
+        ]
+      }
+    },
+    "new_floyd_steinberg": {
+      "quantize": {
+        "median_ms": 468.43,
+        "runs_ms": [
+          489.64,
+          447.21
+        ]
+      },
+      "png_bytes": 154853,
+      "png": {
+        "median_ms": 41.49,
+        "runs_ms": [
+          41.49,
+          41.76,
+          40.61
+        ]
+      },
+      "lossless_webp_bytes": 68942,
+      "lossless_webp": {
+        "median_ms": 133.66,
+        "runs_ms": [
+          142.49,
+          129.99,
+          133.66
+        ]
+      }
+    },
+    "new_atkinson": {
+      "quantize": {
+        "median_ms": 438.93,
+        "runs_ms": [
+          464.68,
+          413.18
+        ]
+      },
+      "png_bytes": 127442,
+      "png": {
+        "median_ms": 34.09,
+        "runs_ms": [
+          40.96,
+          34.09,
+          33.69
+        ]
+      },
+      "lossless_webp_bytes": 55336,
+      "lossless_webp": {
+        "median_ms": 138.15,
+        "runs_ms": [
+          134.98,
+          154.95,
+          138.15
+        ]
+      }
+    },
+    "new_burkes": {
+      "quantize": {
+        "median_ms": 487.96,
+        "runs_ms": [
+          502.05,
+          473.87
+        ]
+      },
+      "png_bytes": 146269,
+      "png": {
+        "median_ms": 37.66,
+        "runs_ms": [
+          34.53,
+          37.66,
+          38.25
+        ]
+      },
+      "lossless_webp_bytes": 70532,
+      "lossless_webp": {
+        "median_ms": 138.94,
+        "runs_ms": [
+          138.94,
+          137.06,
+          145.16
+        ]
+      }
+    },
+    "new_blue_noise": {
+      "quantize": {
+        "median_ms": 610.48,
+        "runs_ms": [
+          621.04,
+          599.91
+        ]
+      },
+      "png_bytes": 76839,
+      "png": {
+        "median_ms": 36.55,
+        "runs_ms": [
+          36.55,
+          34.2,
+          37.75
+        ]
+      },
+      "lossless_webp_bytes": 32840,
+      "lossless_webp": {
+        "median_ms": 120.02,
+        "runs_ms": [
+          129.31,
+          120.02,
+          115.56
+        ]
+      }
+    }
+  },
+  "original_reference_encoding": {
+    "png_optimize_false": {
+      "median_ms": 29.1,
+      "runs_ms": [
+        29.3,
+        27.47,
+        29.1
+      ],
+      "bytes": 489765,
+      "mean_abs_rgb": 0.0,
+      "max_abs_rgb": 0,
+      "pixel_exact": true
+    },
+    "lossless_webp_method4": {
+      "median_ms": 1474.93,
+      "runs_ms": [
+        1474.93,
+        1466.03,
+        1493.18
+      ],
+      "bytes": 313558,
+      "mean_abs_rgb": 0.0,
+      "max_abs_rgb": 0,
+      "pixel_exact": true
+    },
+    "display_lossy_webp_quality90_method4": {
+      "median_ms": 75.73,
+      "runs_ms": [
+        77.51,
+        75.73,
+        70.97
+      ],
+      "bytes": 59376,
+      "mean_abs_rgb": 1.764,
+      "max_abs_rgb": 13,
+      "pixel_exact": false
+    },
+    "jpeg_quality86_optimize_true": {
+      "median_ms": 3.41,
+      "runs_ms": [
+        3.97,
+        3.41,
+        2.81
+      ],
+      "bytes": 43480,
+      "mean_abs_rgb": 2.229,
+      "max_abs_rgb": 14,
+      "pixel_exact": false
+    }
+  },
+  "old_ref": "3804677"
+}

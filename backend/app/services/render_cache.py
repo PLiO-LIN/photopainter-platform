@@ -35,7 +35,7 @@ from typing import Any, Callable
 
 from ..config import settings
 
-RESULT_CACHE_SCHEMA = 2
+RESULT_CACHE_SCHEMA = 3
 MISSING = object()
 
 
@@ -268,18 +268,23 @@ class ResultLRU(ByteLRU):
         value = self.get(key)
         return None if value is MISSING else value
 
-    def attach_original(self, key: Any, original_png: bytes | None) -> None:
-        if original_png is None:
+    def attach_original(self, key: Any, original_png: bytes | None, original_webp: bytes | None = None) -> None:
+        if original_png is None and original_webp is None:
             return
         with self._lock:
             entry = self._data.get(key)
             if entry is None:
                 return
             size, value = entry
-            if value.get("original_png") is not None:
+            extra = 0
+            if original_png is not None and value.get("original_png") is None:
+                value["original_png"] = original_png
+                extra += len(original_png)
+            if original_webp is not None and value.get("original_webp") is None:
+                value["original_webp"] = original_webp
+                extra += len(original_webp)
+            if not extra:
                 return
-            value["original_png"] = original_png
-            extra = len(original_png)
             self._data[key] = (size + extra, value)
             self._bytes += extra
             self._data.move_to_end(key)
@@ -291,7 +296,9 @@ def result_entry_size(entry: dict) -> int:
     base = entry.get("base") or {}
     size += len(base.get("frame_bytes") or b"")
     size += len(base.get("preview_png") or b"")
+    size += len(base.get("preview_webp") or b"")
     size += len(entry.get("original_png") or base.get("original_png") or b"")
+    size += len(entry.get("original_webp") or base.get("original_webp") or b"")
     frame = base.get("frame")
     codes = getattr(frame, "codes", None)
     if codes is not None:

@@ -304,6 +304,7 @@ export function Tabs<T extends string>({
   ariaLabel,
   className,
   stretch = false,
+  hideIconOnMobile = false,
 }: {
   items: Array<TabItem<T>>
   value: T
@@ -312,6 +313,8 @@ export function Tabs<T extends string>({
   className?: string
   /** Let every segment share the row (used for the few primary segmented controls). */
   stretch?: boolean
+  /** Keep the labels but drop the icons below md so four-way tab rows still fit narrow phones. */
+  hideIconOnMobile?: boolean
 }) {
   return (
     <div
@@ -339,7 +342,7 @@ export function Tabs<T extends string>({
               active ? 'bg-surface font-medium text-ink shadow-[0_1px_4px_rgba(23,42,58,0.12)]' : 'text-muted hover:text-ink',
             )}
           >
-            {Icon ? <Icon className="size-4" aria-hidden="true" /> : null}
+            {Icon ? <Icon className={cx('size-4', hideIconOnMobile && 'max-md:hidden')} aria-hidden="true" /> : null}
             {item.label}
             {typeof item.count === 'number' ? (
               <span className={cx('tabular text-[12px]', active ? 'text-muted' : 'text-quiet')}>{item.count}</span>

@@ -1,0 +1,23 @@
+{
+  "device_id": "e5dbfb98-02e4-43bc-b16c-6e34a4a5355b",
+  "storage": {
+    "supported": true,
+    "mounted": true,
+    "total_bytes": 15625879552,
+    "free_bytes": 15596191744,
+    "used_bytes": 29687808,
+    "managed_bytes": 0,
+    "library_limit": 128,
+    "card_name": "SD",
+    "card_type": "SDHC",
+    "error_code": null,
+    "reported_at": "2026-12-24T19:34:23.535121Z",
+    "state": "ready",
+    "pending_uploads": 0,
+    "pending_deletions": 0
+  },
+  "capabilities": {
+    "manage": true
+  },
+  "items": []
+}

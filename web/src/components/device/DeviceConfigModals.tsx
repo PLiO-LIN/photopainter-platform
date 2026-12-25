@@ -27,6 +27,7 @@ import { TemplateMiniPreview } from '../studio/TemplateMiniPreview'
 import { useToast } from '../../context/ToastContext'
 import { api, ApiError, errorMessage } from '../../lib/api'
 import { cx, fmtBytes, fmtDateTime } from '../../lib/format'
+import { DEFAULT_DITHER, ditherLabel } from '../../lib/dither'
 import { useAsync } from '../../lib/hooks'
 import type {
   ConfigPreviewResult,
@@ -43,14 +44,6 @@ import type {
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
 const WEEKDAY_SHORT = ['一', '二', '三', '四', '五', '六', '日']
-
-const DITHER_LABEL: Record<string, string> = {
-  stucki: 'Stucki · 柔和',
-  floyd_steinberg: 'Floyd–Steinberg',
-  atkinson: 'Atkinson · 清透',
-  burkes: 'Burkes · 锐利',
-  blue_noise: '蓝噪有序',
-}
 
 // Keep these labels and hints in sync with PhotoEditorModal.tsx.
 const FIT_OPTIONS = [
@@ -486,7 +479,7 @@ export function DeviceDisplayModal({
                   <Select id="dev-dither" value={draft.display.dither} onChange={(e) => patchDisplay({ dither: e.target.value })}>
                     {config.options.dithers.map((d) => (
                       <option key={d} value={d}>
-                        {DITHER_LABEL[d] || d}
+                        {ditherLabel(d)}
                       </option>
                     ))}
                   </Select>
@@ -534,7 +527,7 @@ export function DeviceDisplayModal({
                     contrast: 0,
                     saturation: 0,
                     sharpness: 0,
-                    dither: 'stucki',
+                    dither: DEFAULT_DITHER,
                     dither_params: { strength: 1 },
                     palette_id: 'e6_default',
                     auto_enhance: false,
@@ -1290,6 +1283,9 @@ export function DeviceHardwareModal({
                   />
                 </Field>
               </div>
+              <p className="mt-2 text-[11px] leading-4 text-quiet">
+                离线缓存只用于断网轮播，不等同于「储存卡」照片库的持久存档，两者分开管理。
+              </p>
             </div>
           </fieldset>
         ) : null}

@@ -20,7 +20,7 @@ from ..models import (
     DeviceTelemetryHourly, DisplayPlan, FirmwareRelease, FirmwareRollout, FirmwareRolloutDevice, Frame,
     MediaAsset, ScheduledAnnouncement, StorageObject, TakeoverEvent, VoiceClip, utcnow,
 )
-from . import render as render_service
+from . import device_storage, render as render_service
 from .ota import HARDWARE_MODEL, compare_versions, is_downgrade
 from .public_albums import (
     asset_ids_in_device_linked_public_albums,
@@ -267,11 +267,21 @@ def handle_acks(db: Session, device: Device, state: DeviceState, acks: list, now
                     if ev is not None and ev.status in ("queued", "delivering"):
                         ev.status = "displayed" if st == "played" else "failed"
                         ev.updated_at = now
+        elif kind == "card":
+            if device_storage.apply_card_ack(db, device, ack, now):
+                audit(
+                    db, action="device.card_ack", resource_type="device_card_file",
+                    resource_id=str(ack.get("frame_id") or "")[:64], actor_type="device", actor_id=device.id,
+                    details={"status": ack.get("status"), "error_code": ack.get("error_code")},
+                )
         elif kind == "command":
             cmd = db.get(DeviceCommand, ack.get("command_id")) if ack.get("command_id") else None
             if cmd is None or cmd.device_id != device.id:
                 continue
             if cmd.status in ("done", "failed", "expired"):
+                continue
+            if cmd.type in ("storage.delete", "storage.clear"):
+                device_storage.apply_storage_command_ack(db, device, cmd, ack, now)
                 continue
             st = ack.get("status")
             if st == "ok":
@@ -882,6 +892,14 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
 
     acks = payload.get("acks") or []
     handle_acks(db, device, state, acks, now)
+    # The current sync's report is the delivery gate.  A missing storage field
+    # (old firmware) leaves the prior inventory intact but never offers card
+    # frames in this response.
+    card_prefetch_enabled = device_storage.reconcile_storage_report(db, device, payload, now)
+    # Storage commands have a 24h TTL.  Surface expiry on their card rows so
+    # the user gets an explicit, retryable error instead of a row that looks
+    # in-flight forever.  Legacy command types keep their existing semantics.
+    device_storage.expire_card_commands(db, device, now)
 
     # Telemetry snapshot + optional batch samples.
     if payload.get("power") or payload.get("environment") or payload.get("network"):
@@ -1072,6 +1090,12 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
         commands_out.append({"id": cmd.id, "type": cmd.type, "payload": cmd.payload or {}, "expires_at": iso(cmd.expires_at), "idempotency_key": cmd.idempotency_key})
         cmd.status = "delivered"; cmd.delivered_at = now
 
+    # 5b) Explicit user-managed card library uploads.  This is separate from
+    # the legacy rolling offline cache and is gated by this sync's mounted card.
+    card_frames = device_storage.build_card_prefetch(
+        db, device, now=now, enabled=card_prefetch_enabled, descriptor_factory=_frame_descriptor
+    )
+
     # 6) OTA.
     ota = _build_ota_object(db, device, state, now)
 
@@ -1084,12 +1108,16 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
     pending_audio = db.scalar(select(func.count()).select_from(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.status.in_(("queued", "delivered")))) or 0
     pending_takeover = db.scalar(select(func.count()).select_from(TakeoverEvent).where(TakeoverEvent.device_id == device.id, TakeoverEvent.status.in_(("queued", "delivering")))) or 0
     pending_cmd = db.scalar(select(func.count()).select_from(DeviceCommand).where(DeviceCommand.device_id == device.id, DeviceCommand.status == "queued")) or 0
+    if card_prefetch_enabled:
+        pending_card_uploads, pending_card_deletions = device_storage.pending_counts(db, device.id)
+    else:
+        pending_card_uploads, pending_card_deletions = 0, 0
     pending_plan_now = bool(display.get("plan_id")) and display.get("action") == "show"
     reminders = [a.run_at for a in db.scalars(select(ScheduledAnnouncement).where(ScheduledAnnouncement.device_id == device.id, ScheduledAnnouncement.enabled == True, ScheduledAnnouncement.status == "pending"))] if (cfg.get("delivery") or {}).get("wake_for_reminders") else []  # noqa: E712
     min_refresh = int(get_setting(db, "min_refresh_minutes") or 15)
     next_at, next_reason = compute_next_sync(
         now, cfg, power_source=power_source,
-        pending_action=bool(pending_plan_now or pending_audio or pending_takeover or pending_cmd),
+        pending_action=bool(pending_plan_now or pending_audio or pending_takeover or pending_cmd or pending_card_uploads or pending_card_deletions),
         reminders=reminders, min_refresh_minutes=min_refresh,
     )
     state.next_sync_at = next_at; state.next_sync_reason = next_reason
@@ -1098,7 +1126,10 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
         "protocol": 1, "request_id": payload.get("request_id") or "srv-" + now.strftime("%Y%m%d%H%M%S"),
         "server_time": iso(now), "next_sync_at": iso(next_at), "next_sync_reason": next_reason,
         "config": config_out, "display": display, "audio_clips": audio_clips, "commands": commands_out,
-        "prefetch": {"cache_count": int((cfg.get("offline") or {}).get("cache_count") or 8), "frames": []},
+        "prefetch": {
+            "cache_count": int((cfg.get("offline") or {}).get("cache_count") or 8),
+            "frames": card_frames,
+        },
         "ota": ota, "notices": notices,
     }
     # 9) Audit, sync log and idempotency cache.

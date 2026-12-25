@@ -1,0 +1,110 @@
+{
+  "environment": "独立的本地 SQLite 预览 API + Vite build 预览；不是生产环境；样张为合成图",
+  "steps": [
+    "登录图库，打开金色湖畔；首次响应为 WebP 预览",
+    "调色页：六张风格卡，专家选项默认折叠",
+    "点击暖光纸感并等待新渲染；展开六种抖动与专家选项",
+    "按住看原图时展示原图与徽标；松开即返回六色模拟",
+    "保存专属风格；PUT 200，配方为 Floyd–Steinberg + e6_paper",
+    "导出图片下载结果为真实 PNG，非把 WebP 改后缀",
+    "关闭、刷新、重开：专属风格名称与暖光纸感自动恢复",
+    "390×844 手机视口：从详情进入编辑器，调色页与专家选项无横向溢出"
+  ],
+  "errors": [],
+  "renders": [
+    {
+      "label": "initial",
+      "previewPrefix": "data:image/webp;base64,UklGRvx",
+      "previewChars": 43379,
+      "originalPrefix": "data:image/webp;base64,UklGRkA",
+      "originalChars": 18211,
+      "dither": "spectral_fan",
+      "palette": "e6_default",
+      "histogram": {
+        "black": 182914,
+        "white": 40507,
+        "yellow": 6525,
+        "red": 4470,
+        "blue": 93923,
+        "green": 55661
+      }
+    },
+    {
+      "label": "warm style",
+      "previewPrefix": "data:image/webp;base64,UklGRro",
+      "previewChars": 88347,
+      "originalPrefix": "data:image/webp;base64,UklGRk4",
+      "originalChars": 20619,
+      "dither": "floyd_steinberg",
+      "palette": "e6_paper",
+      "histogram": {
+        "black": 45608,
+        "white": 24023,
+        "yellow": 8088,
+        "red": 27093,
+        "blue": 127086,
+        "green": 152102
+      }
+    },
+    {
+      "label": "mobile portrait",
+      "previewPrefix": "data:image/webp;base64,UklGRsg",
+      "previewChars": 17367,
+      "originalPrefix": "data:image/webp;base64,UklGRhw",
+      "originalChars": 10311,
+      "dither": "spectral_fan",
+      "palette": "e6_default",
+      "histogram": {
+        "black": 134167,
+        "white": 63899,
+        "yellow": 58621,
+        "red": 48818,
+        "blue": 18582,
+        "green": 59913
+      }
+    }
+  ],
+  "checks": {
+    "initialDefaultDither": "spectral_fan",
+    "initialUsesWebp": true,
+    "styleHeading": true,
+    "stylePresetCount": 6,
+    "activeDefaultPreset": "原片直出\n不额外增强，保留原始明暗与构图。",
+    "advancedClosed": true,
+    "activeWarmPreset": true,
+    "warmDither": "floyd_steinberg",
+    "ditherOptions": [
+      "spectral_fan",
+      "floyd_steinberg",
+      "stucki",
+      "atkinson",
+      "burkes",
+      "blue_noise"
+    ],
+    "ditherOptionLabels": [
+      "六色保彩 · 细粒",
+      "Floyd–Steinberg",
+      "Stucki",
+      "Atkinson",
+      "Burkes",
+      "双色有序"
+    ],
+    "holdPressed": true,
+    "holdShowsBadge": true,
+    "holdReleased": true,
+    "savePresetStatus": 200,
+    "savedVersion": 1,
+    "savedRecipeDither": "floyd_steinberg",
+    "savedRecipePalette": "e6_paper",
+    "savedBannerVisible": true,
+    "exportFilename": "photopainter-9aef2225.png",
+    "exportPngMagic": true,
+    "exportIsNotWebp": true,
+    "exportBytes": 151334,
+    "reopenNameVisible": true,
+    "reopenWarmActive": true,
+    "reopenDither": "floyd_steinberg",
+    "mobileDialogNoHorizontalOverflow": true
+  },
+  "bootEventsIgnored": 4
+}

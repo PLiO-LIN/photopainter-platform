@@ -92,12 +92,12 @@ def palettes(actor: Actor = Depends(get_current_actor)):
 @router.get("/studio/presets")
 def studio_presets(actor: Actor = Depends(get_current_actor)):
     return {"items": [
-        {"id": "gallery", "name": "画廊标准", "edit": {"contrast": 4, "sharpness": 6}, "dither": "stucki", "strength": 1.0, "palette_id": "e6_default", "auto_enhance": True},
-        {"id": "original", "name": "原片直出", "edit": {}, "dither": "stucki", "strength": 1.0, "palette_id": "e6_default", "auto_enhance": False},
-        {"id": "film", "name": "清透胶片", "edit": {"contrast": 10, "saturation": -4, "sharpness": 8}, "dither": "atkinson", "strength": 1.0, "palette_id": "e6_paper", "auto_enhance": False},
-        {"id": "vivid", "name": "鲜明展厅", "edit": {"contrast": 8, "saturation": 14, "sharpness": 10}, "dither": "stucki", "strength": 1.05, "palette_id": "e6_vivid", "auto_enhance": True},
-        {"id": "warm", "name": "暖光纸感", "edit": {"brightness": 5, "contrast": 4, "saturation": 10, "sharpness": 6}, "dither": "burkes", "strength": 1.0, "palette_id": "e6_paper", "auto_enhance": False},
-        {"id": "fast_art", "name": "蓝噪版画", "edit": {"contrast": 6, "saturation": 8}, "dither": "blue_noise", "strength": 0.95, "palette_id": "e6_default", "auto_enhance": True},
+        {"id": "gallery", "name": "画廊标准", "description": "六色扇面保色相，有序细粒；适合旅行、风景与日常。", "recommended": True, "edit": {"contrast": 4, "sharpness": 6}, "dither": "spectral_fan", "strength": 1.0, "palette_id": "e6_default", "auto_enhance": True},
+        {"id": "original", "name": "原片直出", "description": "不额外增强，保留原始明暗与构图。", "edit": {}, "dither": "spectral_fan", "strength": 1.0, "palette_id": "e6_default", "auto_enhance": False},
+        {"id": "film", "name": "清透胶片", "description": "暖纸白配柔和反差，适合人像与街拍。", "edit": {"contrast": 10, "saturation": -4, "sharpness": 8}, "dither": "spectral_fan", "strength": 1.0, "palette_id": "e6_paper", "auto_enhance": False},
+        {"id": "vivid", "name": "鲜明展厅", "description": "更鲜明的六色墨，适合建筑、静物与蓝绿主色。", "edit": {"contrast": 8, "saturation": 14, "sharpness": 10}, "dither": "spectral_fan", "strength": 1.15, "palette_id": "e6_vivid", "auto_enhance": True},
+        {"id": "warm", "name": "暖光纸感", "description": "柔和反差配纸感白，适合肤色与浅色场景。", "edit": {"brightness": 5, "contrast": 4, "saturation": 10, "sharpness": 6}, "dither": "floyd_steinberg", "strength": 1.0, "palette_id": "e6_paper", "auto_enhance": False},
+        {"id": "fast_art", "name": "有序版画", "description": "双色有序阈值抖动，保留版画式的硬边与留白。", "edit": {"contrast": 6, "saturation": 8}, "dither": "blue_noise", "strength": 0.95, "palette_id": "e6_default", "auto_enhance": True},
     ]}
 
 
@@ -221,8 +221,8 @@ def studio_render(payload: RenderIn, request: Request, actor: Actor = Depends(ge
         "preview_width": result["preview_width"], "preview_height": result["preview_height"],
         "bpp": 4, "format": "E6R1", "byte_size": len(result["frame_bytes"]),
         "sha256": frame.sha256 if frame else __import__("hashlib").sha256(result["frame_bytes"]).hexdigest(),
-        "preview_data_url": render_service.data_url(result["preview_png"]),
-        "original_preview_data_url": render_service.data_url(result["original_png"]) if result.get("original_png") else None,
+        "preview_data_url": render_service.preview_data_url(result),
+        "original_preview_data_url": render_service.original_preview_data_url(result),
         "color_histogram": result["color_histogram"],
         "resolved_texts": result["resolved_texts"],
         "ctx_summary": result["ctx_summary"],

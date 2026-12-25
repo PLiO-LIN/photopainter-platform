@@ -6,6 +6,7 @@ idf_component_register(
         "cloud_http.cpp"
         "cloud_ota.cpp"
         "cloud_display.cpp"
+        "cloud_storage.cpp"
         "cloud_ui_draw.cpp"
         "cloud_ui_font.cpp"
         "cloud_ui_screens.cpp"
@@ -42,4 +43,6 @@ idf_component_register(
         mbedtls
         fatfs
         driver
+        esp_driver_sdspi
+        esp_driver_spi
 )

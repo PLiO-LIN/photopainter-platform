@@ -46,11 +46,14 @@ def test_e6_encode_decode_roundtrip(dither):
     decoded = e6.decode_e6(frame)
     assert decoded.header["width"] == 800 and decoded.header["height"] == 480
     assert set(np.unique(decoded.codes).tolist()) <= set(e6.ALLOWED_CODES)
-    # Calibrated quadrants overwhelmingly choose the expected six-colour codes.
+    # Each calibrated quadrant is still dominated by its named ink.  The v3
+    # gamut mapping is intentionally allowed to mix black/neighbouring inks to
+    # represent dark blue and saturated yellow faithfully (the old affine map
+    # forced those silhouettes to a brighter, wrong-luminance solid ink).
     assert float((decoded.codes[10:220, 10:380] == 0).mean()) >= 0.90
-    assert float((decoded.codes[10:220, 420:790] == 2).mean()) >= 0.85
+    assert float((decoded.codes[10:220, 420:790] == 2).mean()) >= 0.70
     assert float((decoded.codes[260:470, 10:380] == 3).mean()) >= 0.85
-    assert float((decoded.codes[260:470, 420:790] == 5).mean()) >= 0.85
+    assert float((decoded.codes[260:470, 420:790] == 5).mean()) >= 0.70
     png = e6.preview_png_from_frame(frame)
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
 

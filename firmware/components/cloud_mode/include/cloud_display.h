@@ -50,9 +50,11 @@ bool cloud_display_cached_show(const char *frame_id, const char *sha256, uint32_
 /* Restore the frame still held in staging (if sha256 matches) after an overlay. */
 bool cloud_display_reapply_stage(const char *frame_id, const char *sha256, uint32_t *refresh_ms,
                                  char *error_code, size_t error_size);
-/* Download/verify one prefetch frame into the SD cache without touching the panel. */
-bool cloud_display_prefetch(const cloud_frame_t *frame, uint32_t max_count, char *error_code,
-                            size_t error_size);
+/* Download/verify one server-requested photo into the durable, user-managed SD
+ * library without touching the panel. Never auto-evicts library files. */
+bool cloud_display_library_upload(const cloud_frame_t *frame, char *error_code, size_t error_size);
+bool cloud_display_prefetch_cache(const cloud_frame_t *frame, uint32_t max_count,
+                                  char *error_code, size_t error_size);
 /* Offline physical button cycle. direction +1 next, -1 previous. */
 bool cloud_display_cycle_cache(int direction, cloud_display_state_t *state, uint32_t *refresh_ms,
                                char *error_code, size_t error_size);
@@ -62,6 +64,16 @@ bool cloud_cache_store_current(const char *frame_id, const char *asset_id, const
 void cloud_cache_clear(void);
 /* Apply offline.cache_count (0 disables storing new frames); trims oldest entries. */
 void cloud_display_set_cache_limit(uint32_t max_count);
+
+/* Managed library operations. Only frame IDs in the private library index and
+ * their <frame_id>.e6r1 files can be removed; other card files are untouched. */
+bool cloud_display_library_delete(const char *frame_id, const char *expected_sha256,
+                                  char *error_code, size_t error_size);
+/* Returns number of managed files removed; -1 when the card could not be mounted. */
+int cloud_display_library_clear(char *error_code, size_t error_size);
+/* Build the storage report embedded in the next sync. Ownership passes to the
+ * caller (cJSON_Delete). Reports actual files, not merely desired uploads. */
+void *cloud_display_storage_report_json(void);
 
 /* Exposed for host-independent unit checks / diagnostics. */
 bool cloud_display_sd_ready(void);

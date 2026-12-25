@@ -1,0 +1,37 @@
+{
+  "device_id": "e5dbfb98-02e4-43bc-b16c-6e34a4a5355b",
+  "storage": {
+    "supported": true,
+    "mounted": true,
+    "total_bytes": 15625879552,
+    "free_bytes": 15595962368,
+    "used_bytes": 29917184,
+    "managed_bytes": 192032,
+    "library_limit": 128,
+    "card_name": "SD",
+    "card_type": "SDHC",
+    "error_code": null,
+    "reported_at": "2026-12-24T19:33:18.720617Z",
+    "state": "ready",
+    "pending_uploads": 0,
+    "pending_deletions": 0
+  },
+  "capabilities": {
+    "manage": true
+  },
+  "items": [
+    {
+      "id": "20cb18f3-aae2-4e89-8068-f7abd5347564",
+      "frame_id": "022b5d6e-83d8-48e6-9eb6-49b19e5383c3",
+      "asset_id": "d1be6512-e7e1-4331-8de6-f70b0b21223d",
+      "title": "实机储存卡验收照片",
+      "status": "stored",
+      "size_bytes": 192032,
+      "sha256": "a787af38c8362ab4ebeeac1decf544889e46f79d1bc900fd1ddaee419016afbe",
+      "preview_url": "/api/v1/devices/e5dbfb98-02e4-43bc-b16c-6e34a4a5355b/storage/files/20cb18f3-aae2-4e89-8068-f7abd5347564/preview",
+      "created_at": "2026-12-24T19:32:23.515456Z",
+      "stored_at": "2026-12-24T19:33:15.341421Z",
+      "error_code": null
+    }
+  ]
+}

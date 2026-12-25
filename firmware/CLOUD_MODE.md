@@ -1,5 +1,7 @@
 # PhotoPainter Cloud mode — firmware notes and recovery
 
+> **2026-12-25 update:** The storage-card photo library is now implemented and exercised on the physical ESP32-S3 board through an isolated local HTTPS backend. See [储存卡照片库实施与实机验收](../docs/PhotoPainter-储存卡照片库实施与实机验收.md). In short: on-demand SD-over-SPI with RAII leases replaced the crashing four-bit high-speed path; the 16 KB main-task stack overflow risk from cache-entry arrays was removed; explicit `target:"library"` uploads use a separate 128-entry durable library; the device reports real card capacity and platform file facts; `card` acks and `storage.delete` / `storage.clear` are handled. Only the private `/sdcard/photo_cloud/library/` index/files are managed. The 2026-12-23 status/known-limitations text below is historical and its “SD caching disabled in cloud mode” statement is superseded for this working tree. Production is not deployed and long-term/power-loss/battery-delivery limits remain.
+
 ## Status and scope
 
 Cloud mode is integrated into the ESP-IDF 6.1 / ESP32-S3 PhotoPainter firmware as

@@ -24,6 +24,7 @@ import { Badge, Button, ErrorState, Field, InlineNotice, Input, Modal, Select, T
 import { useToast } from '../../context/ToastContext'
 import { api, ApiError, errorMessage } from '../../lib/api'
 import { cx, fmtBytes, fmtDateTime } from '../../lib/format'
+import { ditherLabel } from '../../lib/dither'
 import { useAsync } from '../../lib/hooks'
 import type {
   Album,
@@ -58,13 +59,6 @@ const BUTTON_ACTION_LABEL: Record<string, string> = {
   show_battery: '显示电量',
   start_provisioning: '进入配网',
   nothing: '无动作',
-}
-const DITHER_LABEL: Record<string, string> = {
-  stucki: 'Stucki · 柔和画廊（推荐）',
-  floyd_steinberg: 'Floyd–Steinberg · 均衡细腻',
-  atkinson: 'Atkinson · 清透高对比',
-  burkes: 'Burkes · 锐利层次',
-  blue_noise: '蓝噪有序 · 极速均匀',
 }
 const PALETTE_LABEL: Record<string, string> = {
   e6_default: 'Spectra 6 · 反射标准',
@@ -495,7 +489,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
                 <Select id="cfg-dither" value={draft.display.dither} onChange={(e) => update('display', { ...draft.display, dither: e.target.value })}>
                   {loaded.options.dithers.map((d) => (
                     <option key={d} value={d}>
-                      {DITHER_LABEL[d] || d}
+                      {ditherLabel(d)}
                     </option>
                   ))}
                 </Select>
@@ -1033,6 +1027,9 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
                     />
                   </Field>
                 </div>
+                <p className="mt-2 text-[11px] leading-4 text-quiet">
+                  这里只控制离线轮播缓存；设备「储存卡」里的平台照片库是另一份持久存档，不计入缓存张数。
+                </p>
               </div>
             </div>
           </ConfigSection>
@@ -1086,7 +1083,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
                     <span className="inline-flex h-7 min-w-[44px] items-center justify-center rounded-full bg-surface px-2.5 text-[12px] font-medium text-ink shadow-soft">v{rev.version}</span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[12px] text-muted">
-                        {rev.settings?.display?.template || '未知模板'} · {DITHER_LABEL[rev.settings?.display?.dither || ''] || rev.settings?.display?.dither || '—'}
+                        {rev.settings?.display?.template || '未知模板'} · {rev.settings?.display?.dither ? ditherLabel(rev.settings.display.dither) : '—'}
                         {isCurrent ? <span className="ml-1.5 rounded-full bg-primary/45 px-1.5 py-0.5 text-[10px] text-[#0c3c60]">当前</span> : null}
                       </p>
                       <p className="mt-0.5 text-[11px] text-quiet">
@@ -1159,7 +1156,7 @@ export function DeviceConfigPanel({ deviceId, role, onChanged }: { deviceId: str
             </div>
             <div className="grid gap-2 rounded-[20px] bg-canvas px-4 py-3 text-[12px] text-muted sm:grid-cols-2">
               <p>模板：<span className="text-ink">{templates.find((t) => t.id === preview.template)?.name || preview.template}</span></p>
-              <p>抖动：<span className="text-ink">{DITHER_LABEL[preview.dither] || preview.dither}</span></p>
+              <p>抖动：<span className="text-ink">{ditherLabel(preview.dither)}</span></p>
               <p>方向：<span className="tabular text-ink">{preview.orientation_deg}°</span></p>
               <p>帧大小：<span className="tabular text-ink">{fmtBytes(preview.byte_size)}</span></p>
               <p className="sm:col-span-2">SHA-256：<span className="font-mono text-[11px] break-all text-ink">{preview.sha256}</span></p>

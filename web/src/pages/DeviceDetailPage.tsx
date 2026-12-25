@@ -11,6 +11,7 @@ import {
   Clock3,
   Cpu,
   Frame as FrameIcon,
+  HardDrive,
   Heart,
   LayoutDashboard,
   ListMusic,
@@ -61,6 +62,7 @@ import { DeviceDataPanel } from '../components/device/DeviceDataPanel'
 import { DevicePlaybackModal } from '../components/device/DevicePlaybackModal'
 import { DeliveryProgress } from '../components/device/DeliveryProgress'
 import { DeviceSharePanel } from '../components/device/DeviceSharePanel'
+import { DeviceStoragePanel } from '../components/device/DeviceStoragePanel'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
 import { api, appUrl, errorMessage } from '../lib/api'
@@ -78,7 +80,7 @@ import type {
   VoiceClip,
 } from '../lib/types'
 
-type DevTab = 'overview' | 'data' | 'share'
+type DevTab = 'overview' | 'storage' | 'data' | 'share'
 type ActiveModal = null | 'display' | 'playback' | 'schedule' | 'audio' | 'announcements' | 'hardware'
 
 const PLAY_ORDER_LABEL: Record<string, string> = {
@@ -258,7 +260,7 @@ export default function DeviceDetailPage() {
   const voiceClips = useMemo(() => (voiceQ.data?.items ?? []).filter((c) => c.status === 'ready'), [voiceQ.data])
 
   const rawTab = searchParams.get('tab')
-  const tab: DevTab = rawTab === 'data' || rawTab === 'share' ? rawTab : 'overview'
+  const tab: DevTab = rawTab === 'data' || rawTab === 'share' || rawTab === 'storage' ? rawTab : 'overview'
   const setTab = (next: DevTab) => {
     const params = new URLSearchParams(searchParams)
     if (next === 'overview') params.delete('tab')
@@ -747,6 +749,15 @@ export default function DeviceDetailPage() {
             }}
           />
           <ActionSheetRow
+            icon={HardDrive}
+            label="储存卡"
+            description="查看容量，上传与清理平台照片"
+            onClick={() => {
+              setMoreOpen(false)
+              setTab('storage')
+            }}
+          />
+          <ActionSheetRow
             icon={Clock3}
             label="切图间隔"
             description={scheduleSummary}
@@ -797,8 +808,10 @@ export default function DeviceDetailPage() {
         value={tab}
         onChange={setTab}
         stretch
+        hideIconOnMobile
         items={[
           { id: 'overview', label: '总览', icon: LayoutDashboard },
+          { id: 'storage', label: '储存卡', icon: HardDrive },
           { id: 'data', label: '数据', icon: Activity, count: detail.open_alerts > 0 ? detail.open_alerts : undefined },
           { id: 'share', label: '共享', icon: Users },
         ]}
@@ -1024,6 +1037,13 @@ export default function DeviceDetailPage() {
                 onClick={() => setActiveModal('display')}
               />
               <LaunchRow
+                icon={HardDrive}
+                className="hidden md:flex"
+                label="储存卡"
+                value="照片与容量"
+                onClick={() => setTab('storage')}
+              />
+              <LaunchRow
                 icon={ListMusic}
                 className="hidden md:flex"
                 label="播放内容"
@@ -1070,6 +1090,7 @@ export default function DeviceDetailPage() {
         </div>
       ) : null}
 
+      {tab === 'storage' ? <DeviceStoragePanel key={deviceId} deviceId={deviceId} /> : null}
       {tab === 'data' ? <DeviceDataPanel deviceId={deviceId} /> : null}
       {tab === 'share' ? <DeviceSharePanel deviceId={deviceId} role={role} isOwner={isOwner} onChanged={refreshAll} /> : null}
 

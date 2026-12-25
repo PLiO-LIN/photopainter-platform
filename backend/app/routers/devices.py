@@ -593,8 +593,8 @@ def config_preview(device_id: str, payload: ConfigPreviewIn, actor: Actor = Depe
         fetch_weather=True, include_original=payload.include_original, device_state=state,
     )
     return {
-        "preview_data_url": render_service.data_url(result["preview_png"]),
-        "original_preview_data_url": render_service.data_url(result["original_png"]) if result.get("original_png") else None,
+        "preview_data_url": render_service.preview_data_url(result),
+        "original_preview_data_url": render_service.original_preview_data_url(result),
         "color_histogram": result.get("color_histogram"),
         "resolved_texts": result.get("resolved_texts"),
         "asset_id": asset.id if asset else None,

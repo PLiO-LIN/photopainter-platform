@@ -9,8 +9,10 @@
 #include <unistd.h>
 
 #include "e6r1.h"
+#include "cJSON.h"
 #include "cloud_crypto.h"
 #include "cloud_http.h"
+#include "cloud_storage.h"
 #include "cloud_ui_screens.h"
 #include "display_bsp.h"
 #include "esp_heap_caps.h"
@@ -83,7 +85,7 @@ bool sha_matches_stage(const char *expected_hex) {
 
 bool cache_sd_ready() {
     struct stat st {};
-    if (SDPort == nullptr || SDPort->SDPort_GetSdcardInitOK() == 0) return false;
+    if (!cloud_storage_is_active()) return false;
     return stat("/sdcard", &st) == 0;
 }
 
@@ -405,6 +407,11 @@ bool cloud_display_cached_show(const char *frame_id, const char *sha256, uint32_
         if (error_code && error_size) snprintf(error_code, error_size, "DISPLAY_NOT_READY");
         return false;
     }
+    CloudStorageLease sd;
+    if (!sd.ok()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "CACHE_SD_UNAVAILABLE");
+        return false;
+    }
     if (!stage_from_file(frame_id, sha256, error_code, error_size)) return false;
     return apply_stage(refresh_ms, error_code, error_size);
 }
@@ -425,8 +432,240 @@ bool cloud_display_reapply_stage(const char *frame_id, const char *sha256, uint3
     return apply_stage(refresh_ms, error_code, error_size);
 }
 
-bool cloud_display_prefetch(const cloud_frame_t *frame, uint32_t max_count, char *error_code,
-                            size_t error_size) {
+namespace {
+/* User-managed "card photos" live apart from the offline display cache. They
+ * are never automatically evicted; the platform explicitly uploads/deletes
+ * them. Only this private directory and index are ever considered. */
+constexpr uint32_t kLibraryMaxFiles = 128;
+const char *kLibraryDir = "/sdcard/photo_cloud/library";
+const char *kLibraryIndexName = "/sdcard/photo_cloud/library/index.txt";
+const char *kLibraryIndexTmp = "/sdcard/photo_cloud/library/index.tmp";
+const char *kLibraryPrefix = "/sdcard/photo_cloud/library/";
+
+void library_frame_path(char *out, size_t cap, const char *frame_id) {
+    snprintf(out, cap, "%s%s.e6r1", kLibraryPrefix, frame_id);
+}
+
+bool ensure_library_dir() {
+    if (!cache_sd_ready()) return false;
+    if (mkdir("/sdcard/photo_cloud", 0777) != 0 && errno != EEXIST) return false;
+    if (mkdir(kLibraryDir, 0777) != 0 && errno != EEXIST) return false;
+    struct stat st {};
+    return stat(kLibraryDir, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+int library_index_read(CacheEntry *entries, int max_entries) {
+    FILE *f = fopen(kLibraryIndexName, "rb");
+    if (f == nullptr) return 0;
+    int count = 0;
+    char line[320];
+    while (fgets(line, sizeof(line), f) != nullptr && count < max_entries) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+        char *t1 = strchr(line, '\t');
+        if (t1 == nullptr) continue;
+        *t1++ = '\0';
+        char *t2 = strchr(t1, '\t');
+        if (t2 != nullptr) *t2++ = '\0';
+        if (t2 == nullptr || !cloud_frame_id_valid(line) || !cloud_sha256_hex_valid(t1)) continue;
+        CacheEntry &e = entries[count];
+        memset(&e, 0, sizeof(e));
+        memcpy(e.frame_id, line, strlen(line) + 1);
+        memcpy(e.sha256, t1, strlen(t1) + 1);
+        size_t n = 0;
+        for (const unsigned char *p = (const unsigned char *)t2; *p && n + 1 < sizeof(e.asset_id); ++p) {
+            if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') ||
+                *p == '_' || *p == '-' || *p == '.' || *p == ':') e.asset_id[n++] = (char)*p;
+        }
+        e.asset_id[n] = '\0';
+        bool duplicate = false;
+        for (int i = 0; i < count; ++i) {
+            if (strcmp(entries[i].frame_id, e.frame_id) == 0) { duplicate = true; break; }
+        }
+        if (!duplicate) ++count;
+    }
+    fclose(f);
+    return count;
+}
+
+bool library_index_write(const CacheEntry *entries, int count) {
+    FILE *f = fopen(kLibraryIndexTmp, "wb");
+    if (f == nullptr) return false;
+    bool ok = true;
+    for (int i = 0; i < count; ++i) {
+        if (fprintf(f, "%s\t%s\t%s\n", entries[i].frame_id, entries[i].sha256, entries[i].asset_id) < 0) {
+            ok = false;
+            break;
+        }
+    }
+    if (fflush(f) != 0 || fsync(fileno(f)) != 0) ok = false;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) {
+        remove(kLibraryIndexTmp);
+        return false;
+    }
+    return replace_file(kLibraryIndexTmp, kLibraryIndexName);
+}
+
+void copy_asset_id(char *out, size_t cap, const char *asset_id) {
+    size_t n = 0;
+    if (asset_id != nullptr) {
+        for (const unsigned char *p = (const unsigned char *)asset_id;
+             *p && n + 1 < cap; ++p) {
+            if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+                (*p >= '0' && *p <= '9') || *p == '_' || *p == '-' || *p == '.' || *p == ':') {
+                out[n++] = (char)*p;
+            }
+        }
+    }
+    out[n] = '\0';
+}
+
+bool library_store_current(const char *frame_id, const char *asset_id, const char *sha256,
+                           char *error_code, size_t error_size) {
+    if (g_frame == nullptr || !cloud_frame_id_valid(frame_id) || !cloud_sha256_hex_valid(sha256)) {
+        snprintf(error_code, error_size, "FRAME_DESC_INVALID");
+        return false;
+    }
+    if (!ensure_library_dir()) {
+        snprintf(error_code, error_size, "SD_UNAVAILABLE");
+        return false;
+    }
+    CacheEntry *entries = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * kLibraryMaxFiles, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (entries == nullptr) {
+        snprintf(error_code, error_size, "FRAME_OOM");
+        return false;
+    }
+    int count = library_index_read(entries, (int)kLibraryMaxFiles);
+    bool replacing = false;
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(entries[i].frame_id, frame_id) == 0) { replacing = true; break; }
+    }
+    if (!replacing && (uint32_t)count >= kLibraryMaxFiles) {
+        heap_caps_free(entries);
+        snprintf(error_code, error_size, "LIBRARY_FULL");
+        return false;
+    }
+    char path[220], tmp[230];
+    library_frame_path(path, sizeof(path), frame_id);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (f == nullptr) {
+        heap_caps_free(entries);
+        snprintf(error_code, error_size, "SD_FULL_OR_IO");
+        return false;
+    }
+    size_t written = fwrite(g_frame, 1, kFrameBytes, f);
+    bool ok = written == kFrameBytes && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (fclose(f) != 0) ok = false;
+    if (!ok || !replace_file(tmp, path)) {
+        remove(tmp);
+        heap_caps_free(entries);
+        snprintf(error_code, error_size, "SD_WRITE_FAILED");
+        return false;
+    }
+    CacheEntry *out = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * kLibraryMaxFiles, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (out == nullptr) {
+        heap_caps_free(entries);
+        snprintf(error_code, error_size, "FRAME_OOM");
+        return false;
+    }
+    int out_count = 0;
+    memset(&out[out_count], 0, sizeof(CacheEntry));
+    snprintf(out[out_count].frame_id, sizeof(out[out_count].frame_id), "%s", frame_id);
+    snprintf(out[out_count].sha256, sizeof(out[out_count].sha256), "%s", sha256);
+    copy_asset_id(out[out_count].asset_id, sizeof(out[out_count].asset_id), asset_id);
+    ++out_count;
+    for (int i = 0; i < count && out_count < (int)kLibraryMaxFiles; ++i) {
+        if (strcmp(entries[i].frame_id, frame_id) == 0) continue;
+        out[out_count++] = entries[i];
+    }
+    bool indexed = library_index_write(out, out_count);
+    heap_caps_free(out);
+    heap_caps_free(entries);
+    if (!indexed) {
+        /* The frame itself is on the card; a later successful write rebuilds the index.
+         * Do not claim success until both data and manifest are durable. */
+        snprintf(error_code, error_size, "SD_INDEX_WRITE_FAILED");
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool cloud_display_library_upload(const cloud_frame_t *frame, char *error_code, size_t error_size) {
+    if (error_code && error_size) error_code[0] = '\0';
+    if (!g_ready || frame == nullptr || !cloud_frame_id_valid(frame->frame_id) ||
+        !cloud_sha256_hex_valid(frame->sha256) || frame->byte_size != kFrameBytes ||
+        !cloud_https_url_valid(frame->url, true)) {
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_DESC_INVALID");
+        return false;
+    }
+    CloudStorageLease sd;
+    if (!sd.ok()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "SD_UNAVAILABLE");
+        return false;
+    }
+    if (!ensure_library_dir()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "SD_UNAVAILABLE");
+        return false;
+    }
+    CacheEntry *existing = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * kLibraryMaxFiles, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (existing == nullptr) {
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_OOM");
+        return false;
+    }
+    int count = library_index_read(existing, (int)kLibraryMaxFiles);
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(existing[i].frame_id, frame->frame_id) == 0 &&
+            strcmp(existing[i].sha256, frame->sha256) == 0) {
+            char path[220];
+            library_frame_path(path, sizeof(path), frame->frame_id);
+            struct stat st {};
+            bool intact = stat(path, &st) == 0 && st.st_size == (long)kFrameBytes;
+            if (intact) {
+                heap_caps_free(existing);
+                return true; /* already durable with matching hash and size */
+            }
+        }
+    }
+    heap_caps_free(existing);
+    StageSwap stage_swap;
+    if (!stage_swap.install()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_OOM");
+        return false;
+    }
+    DownloadCtx ctx{0};
+    size_t received = 0;
+    int status = 0;
+    esp_err_t rc = cloud_http_download(frame->url, kFrameBytes, download_sink, &ctx, &received,
+                                       &status, 20000);
+    if (rc != ESP_OK || status != 200 || received != kFrameBytes || ctx.offset != kFrameBytes) {
+        if (error_code && error_size) {
+            snprintf(error_code, error_size, "%s",
+                     status != 200 && status != 0 ? "FRAME_HTTP" : "FRAME_DOWNLOAD");
+        }
+        return false;
+    }
+    if (!sha_matches_stage(frame->sha256)) {
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_SHA256");
+        return false;
+    }
+    e6r1_error_t err = e6r1_validate(g_frame, kFrameBytes);
+    if (err != E6R1_OK) {
+        if (error_code && error_size) snprintf(error_code, error_size, "%s", e6r1_error_name(err));
+        return false;
+    }
+    return library_store_current(frame->frame_id, frame->asset_id, frame->sha256,
+                                 error_code, error_size);
+}
+
+bool cloud_display_prefetch_cache(const cloud_frame_t *frame, uint32_t max_count,
+                                  char *error_code, size_t error_size) {
     if (error_code && error_size) error_code[0] = '\0';
     if (max_count < 1) max_count = 1;
     if (max_count > 20) max_count = 20;
@@ -436,18 +675,32 @@ bool cloud_display_prefetch(const cloud_frame_t *frame, uint32_t max_count, char
         if (error_code && error_size) snprintf(error_code, error_size, "FRAME_DESC_INVALID");
         return false;
     }
+    /* Retain the legacy rolling offline-cache prefetch. It is distinct from
+     * explicit card-library uploads, which never evict one another. */
+    CloudStorageLease sd;
+    if (!sd.ok()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "CACHE_SD_UNAVAILABLE");
+        return false;
+    }
     if (!ensure_cache_dir()) {
         if (error_code && error_size) snprintf(error_code, error_size, "CACHE_SD_UNAVAILABLE");
         return false;
     }
-    CacheEntry existing[32];
+    CacheEntry *existing = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * 32, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (existing == nullptr) {
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_OOM");
+        return false;
+    }
     int count = cache_index_read(existing, 32);
     for (int i = 0; i < count; ++i) {
         if (strcmp(existing[i].frame_id, frame->frame_id) == 0 &&
             strcmp(existing[i].sha256, frame->sha256) == 0) {
-            return true; /* already cached and verified previously */
+            heap_caps_free(existing);
+            return true;
         }
     }
+    heap_caps_free(existing);
     StageSwap stage_swap;
     if (!stage_swap.install()) {
         if (error_code && error_size) snprintf(error_code, error_size, "FRAME_OOM");
@@ -484,9 +737,22 @@ bool cloud_display_prefetch(const cloud_frame_t *frame, uint32_t max_count, char
 bool cloud_display_cycle_cache(int direction, cloud_display_state_t *state, uint32_t *refresh_ms,
                                char *error_code, size_t error_size) {
     if (error_code && error_size) error_code[0] = '\0';
-    CacheEntry entries[32];
+    CloudStorageLease sd;
+    if (!sd.ok()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "CACHE_SD_UNAVAILABLE");
+        return false;
+    }
+    /* 32 CacheEntry values do not fit safely on the 16 KiB app_main stack.
+     * Keep every index array off the task stack (historical cloud panics). */
+    CacheEntry *entries = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * 32, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (entries == nullptr) {
+        if (error_code && error_size) snprintf(error_code, error_size, "CACHE_OOM");
+        return false;
+    }
     int count = cache_index_read(entries, 32);
     if (count <= 0 || state == nullptr) {
+        heap_caps_free(entries);
         if (error_code && error_size) snprintf(error_code, error_size, "CACHE_EMPTY");
         return false;
     }
@@ -501,6 +767,7 @@ bool cloud_display_cycle_cache(int direction, cloud_display_state_t *state, uint
     if (current >= 0) {
         idx = (current + (direction >= 0 ? 1 : -1) + count) % count;
         if (idx == current) {
+            heap_caps_free(entries);
             if (error_code && error_size) snprintf(error_code, error_size, "CACHE_SINGLE");
             return false;
         }
@@ -508,9 +775,13 @@ bool cloud_display_cycle_cache(int direction, cloud_display_state_t *state, uint
         idx = direction >= 0 ? 0 : count - 1;
     }
     if (!stage_from_file(entries[idx].frame_id, entries[idx].sha256, error_code, error_size)) {
+        heap_caps_free(entries);
         return false;
     }
-    if (!apply_stage(refresh_ms, error_code, error_size)) return false;
+    if (!apply_stage(refresh_ms, error_code, error_size)) {
+        heap_caps_free(entries);
+        return false;
+    }
     snprintf(state->frame_id, sizeof(state->frame_id), "%s", entries[idx].frame_id);
     snprintf(state->asset_id, sizeof(state->asset_id), "%s", entries[idx].asset_id);
     snprintf(state->plan_id, sizeof(state->plan_id), "%s", "");
@@ -519,6 +790,7 @@ bool cloud_display_cycle_cache(int direction, cloud_display_state_t *state, uint
     state->refresh_ms = refresh_ms ? *refresh_ms : 0;
     cloud_epoch_to_iso8601(state->last_refresh_epoch, state->last_refresh_at,
                            sizeof(state->last_refresh_at));
+    heap_caps_free(entries);
     cloud_display_state_save(state);
     return true;
 }
@@ -530,6 +802,8 @@ bool cloud_cache_store_current(const char *frame_id, const char *asset_id, const
     }
     if (max_count < 1) max_count = 1;
     if (max_count > 20) max_count = 20;
+    CloudStorageLease sd;
+    if (!sd.ok()) return false;
     if (!ensure_cache_dir()) return false;
     char path[220], tmp[230];
     frame_path(path, sizeof(path), frame_id);
@@ -545,7 +819,15 @@ bool cloud_cache_store_current(const char *frame_id, const char *asset_id, const
     }
     if (!replace_file(tmp, path)) return false;
 
-    CacheEntry entries[32];
+    CacheEntry *entries = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * 32, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    CacheEntry *out = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * 32, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (entries == nullptr || out == nullptr) {
+        if (entries) heap_caps_free(entries);
+        if (out) heap_caps_free(out);
+        return false;
+    }
     int count = cache_index_read(entries, 32);
     CacheEntry fresh{};
     snprintf(fresh.frame_id, sizeof(fresh.frame_id), "%s", frame_id);
@@ -562,7 +844,6 @@ bool cloud_cache_store_current(const char *frame_id, const char *asset_id, const
     }
     fresh.asset_id[n] = '\0';
     int out_count = 0;
-    CacheEntry out[32];
     out[out_count++] = fresh;
     for (int i = 0; i < count && out_count < 32; ++i) {
         if (strcmp(entries[i].frame_id, frame_id) == 0) continue;
@@ -574,11 +855,16 @@ bool cloud_cache_store_current(const char *frame_id, const char *asset_id, const
         }
         out[out_count++] = entries[i];
     }
-    if (!cache_index_write(out, out_count)) return false;
+    bool indexed = cache_index_write(out, out_count);
+    heap_caps_free(entries);
+    heap_caps_free(out);
+    if (!indexed) return false;
     return true;
 }
 
 void cloud_cache_clear(void) {
+    CloudStorageLease sd;
+    if (!sd.ok()) return;
     if (!ensure_cache_dir()) return;
     /* Remove only files inside our private cache directory. */
     const char *names[2] = {"index.txt", "data"};
@@ -626,11 +912,19 @@ void cloud_cache_clear(void) {
 void cloud_display_set_cache_limit(uint32_t max_count) {
     if (max_count > 20) max_count = 20;
     g_cache_limit = max_count;
+    /* May be invoked on config updates after network startup. The initial
+     * settings application is deferred until cloud_net_init() has completed. */
+    CloudStorageLease sd;
+    if (!sd.ok()) return;
     if (!ensure_cache_dir()) return;
-    CacheEntry entries[32];
+    CacheEntry *entries = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * 32, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (entries == nullptr) return;
     int count = cache_index_read(entries, 32);
-    if (count <= 0) return;
-    CacheEntry out[32];
+    if (count <= 0) {
+        heap_caps_free(entries);
+        return;
+    }
     int out_count = 0;
     for (int i = 0; i < count; ++i) {
         if ((uint32_t)out_count >= max_count) {
@@ -639,12 +933,198 @@ void cloud_display_set_cache_limit(uint32_t max_count) {
             remove(path);
             continue;
         }
-        out[out_count++] = entries[i];
+        entries[out_count++] = entries[i];
     }
     if (max_count == 0) {
         remove(kIndexName);
         remove(kIndexTmp);
     } else {
-        cache_index_write(out, out_count);
+        cache_index_write(entries, out_count);
     }
+    heap_caps_free(entries);
+}
+
+bool cloud_display_library_delete(const char *frame_id, const char *expected_sha256,
+                                  char *error_code, size_t error_size) {
+    if (error_code && error_size) error_code[0] = '\0';
+    if (!cloud_frame_id_valid(frame_id) || !cloud_sha256_hex_valid(expected_sha256)) {
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_DESC_INVALID");
+        return false;
+    }
+    CloudStorageLease sd;
+    if (!sd.ok()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "SD_UNAVAILABLE");
+        return false;
+    }
+    CacheEntry *entries = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * kLibraryMaxFiles, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (entries == nullptr) {
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_OOM");
+        return false;
+    }
+    int count = library_index_read(entries, (int)kLibraryMaxFiles);
+    int found = -1;
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(entries[i].frame_id, frame_id) == 0) { found = i; break; }
+    }
+    if (found < 0) {
+        /* Idempotent delete: a retried command may arrive after the file and
+         * its index row are already gone. Nothing else is touched. */
+        heap_caps_free(entries);
+        return true;
+    }
+    if (strcmp(entries[found].sha256, expected_sha256) != 0) {
+        heap_caps_free(entries);
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_SHA_MISMATCH");
+        return false;
+    }
+    char path[220];
+    library_frame_path(path, sizeof(path), frame_id);
+    if (remove(path) != 0 && errno != ENOENT) {
+        heap_caps_free(entries);
+        if (error_code && error_size) snprintf(error_code, error_size, "SD_DELETE_FAILED");
+        return false;
+    }
+    CacheEntry *out = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * kLibraryMaxFiles, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (out == nullptr) {
+        heap_caps_free(entries);
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_OOM");
+        return false;
+    }
+    int out_count = 0;
+    for (int i = 0; i < count; ++i) {
+        if (i != found) out[out_count++] = entries[i];
+    }
+    bool indexed = library_index_write(out, out_count);
+    heap_caps_free(out);
+    heap_caps_free(entries);
+    if (!indexed) {
+        if (error_code && error_size) snprintf(error_code, error_size, "SD_INDEX_WRITE_FAILED");
+        return false;
+    }
+    return true;
+}
+
+int cloud_display_library_clear(char *error_code, size_t error_size) {
+    if (error_code && error_size) error_code[0] = '\0';
+    CloudStorageLease sd;
+    if (!sd.ok()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "SD_UNAVAILABLE");
+        return -1;
+    }
+    if (!ensure_library_dir()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "SD_UNAVAILABLE");
+        return -1;
+    }
+    int removed = 0;
+    FILE *f = fopen(kLibraryIndexName, "rb");
+    if (f != nullptr) {
+        char line[320];
+        while (fgets(line, sizeof(line), f) != nullptr) {
+            char *tab = strchr(line, '\t');
+            if (tab != nullptr) *tab = '\0';
+            size_t len = strlen(line);
+            while (len && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+            if (cloud_frame_id_valid(line)) {
+                char path[220];
+                library_frame_path(path, sizeof(path), line);
+                if (remove(path) == 0) ++removed;
+            }
+        }
+        fclose(f);
+    }
+    /* Sweep only our private library directory. This catches interrupted temp
+     * writes and files that lost their index entry, never other card folders. */
+    DIR *dir = opendir(kLibraryDir);
+    if (dir != nullptr) {
+        struct dirent *de;
+        while ((de = readdir(dir)) != nullptr) {
+            size_t len = strlen(de->d_name);
+            if (len > 5 && strcmp(de->d_name + len - 5, ".e6r1") == 0) {
+                char path[220];
+                int n = snprintf(path, sizeof(path), "%s/%s", kLibraryDir, de->d_name);
+                if (n > 0 && (size_t)n < sizeof(path) && remove(path) == 0) ++removed;
+            } else if (len > 4 && strcmp(de->d_name + len - 4, ".tmp") == 0) {
+                char path[220];
+                int n = snprintf(path, sizeof(path), "%s/%s", kLibraryDir, de->d_name);
+                if (n > 0 && (size_t)n < sizeof(path)) remove(path);
+            }
+        }
+        closedir(dir);
+    }
+    remove(kLibraryIndexName);
+    remove(kLibraryIndexTmp);
+    return removed;
+}
+
+void *cloud_display_storage_report_json(void) {
+    cJSON *root = cJSON_CreateObject();
+    if (root == nullptr) return nullptr;
+    cJSON_AddBoolToObject(root, "supported", true);
+    cJSON_AddNumberToObject(root, "library_limit", (double)kLibraryMaxFiles);
+    cJSON *files = cJSON_CreateArray();
+    if (files == nullptr) { cJSON_Delete(root); return nullptr; }
+    CloudStorageLease sd;
+    cloud_storage_info_t info{};
+    bool mounted = sd.ok() && cloud_storage_info(&info);
+    cJSON_AddBoolToObject(root, "mounted", mounted);
+    if (mounted) {
+        cJSON_AddNumberToObject(root, "total_bytes", (double)info.total_bytes);
+        cJSON_AddNumberToObject(root, "free_bytes", (double)info.free_bytes);
+        cJSON_AddStringToObject(root, "card_name", info.card_name);
+        cJSON_AddStringToObject(root, "card_type", info.card_type);
+        cJSON_AddNumberToObject(root, "sectors", (double)info.sectors);
+        cJSON_AddNumberToObject(root, "sector_size", (double)info.sector_size);
+    } else {
+        cJSON_AddNullToObject(root, "total_bytes");
+        cJSON_AddNullToObject(root, "free_bytes");
+        cJSON_AddNullToObject(root, "card_name");
+        cJSON_AddNullToObject(root, "card_type");
+        cJSON_AddNumberToObject(root, "sectors", 0);
+        cJSON_AddNumberToObject(root, "sector_size", 0);
+        const char *err = info.error_code[0] ? info.error_code : "SD_UNAVAILABLE";
+        cJSON_AddStringToObject(root, "error_code", err);
+    }
+    int count = 0;
+    double managed_bytes = 0;
+    if (mounted) {
+        FILE *f = fopen(kLibraryIndexName, "rb");
+        if (f != nullptr) {
+            char line[320];
+            while (fgets(line, sizeof(line), f) != nullptr && count < (int)kLibraryMaxFiles) {
+                size_t len = strlen(line);
+                while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+                char *t1 = strchr(line, '\t');
+                if (t1 == nullptr) continue;
+                *t1++ = '\0';
+                char *t2 = strchr(t1, '\t');
+                if (t2 != nullptr) *t2++ = '\0';
+                if (t2 == nullptr || !cloud_frame_id_valid(line) || !cloud_sha256_hex_valid(t1)) continue;
+                char asset[CLOUD_ID_MAX];
+                copy_asset_id(asset, sizeof(asset), t2);
+                char path[220];
+                library_frame_path(path, sizeof(path), line);
+                struct stat st {};
+                if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != (long)kFrameBytes) continue;
+                cJSON *item = cJSON_CreateObject();
+                if (item == nullptr) continue;
+                cJSON_AddStringToObject(item, "frame_id", line);
+                cJSON_AddStringToObject(item, "asset_id", asset);
+                cJSON_AddStringToObject(item, "sha256", t1);
+                cJSON_AddNumberToObject(item, "size_bytes", (double)st.st_size);
+                char fname[80];
+                snprintf(fname, sizeof(fname), "%.64s.e6r1", line);
+                cJSON_AddStringToObject(item, "filename", fname);
+                cJSON_AddItemToArray(files, item);
+                ++count;
+                managed_bytes += (double)st.st_size;
+            }
+            fclose(f);
+        }
+    }
+    cJSON_AddNumberToObject(root, "count", count);
+    cJSON_AddNumberToObject(root, "managed_bytes", managed_bytes);
+    cJSON_AddItemToObject(root, "files", files);
+    return root;
 }

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+import numpy as np
 from PIL import Image
 
 from app.models import SystemSetting
@@ -354,3 +355,75 @@ def test_result_cache_attach_original_updates_existing_entry():
     entry = cache.get_entry("k")
     assert entry["original_png"] == b"original"
     assert cache.stats()["bytes"] == 108
+
+
+def test_render_results_carry_compact_webp_and_original_preview(db):
+    a = _render(db, include_original=True)
+    assert a["preview_png"][:8] == b"\x89PNG\r\n\x1a\n"
+    assert a["preview_webp"][:4] == b"RIFF" and a["preview_webp"][8:12] == b"WEBP"
+    assert a["original_png"][:8] == b"\x89PNG\r\n\x1a\n"
+    assert a["original_webp"][:4] == b"RIFF" and a["original_webp"][8:12] == b"WEBP"
+    # Dither preview and original-reference are both transport-compressed,
+    # while the internal PNGs (and the export path) remain lossless.
+    assert len(a["preview_webp"]) < len(a["preview_png"])
+    assert len(a["original_webp"]) < len(a["original_png"])
+    from PIL import ImageStat, ImageChops
+
+    png_img = Image.open(io.BytesIO(a["original_png"])).convert("RGB")
+    webp_img = Image.open(io.BytesIO(a["original_webp"])).convert("RGB")
+    assert png_img.size == webp_img.size == (e6.WIDTH, e6.HEIGHT)
+    # The reference shown beside the output is deliberately lossy WebP q90;
+    # bound its ordinary pixel error rather than asserting losslessness.
+    mean_error = sum(ImageStat.Stat(ImageChops.difference(png_img, webp_img)).mean) / 3
+    assert mean_error < 4.0
+    b = _render(db, include_original=True)
+    assert b["preview_webp"] == a["preview_webp"]
+    assert b["original_webp"] == a["original_webp"]
+    assert _results()["misses"] == 1
+    assert render.data_url(a["preview_webp"]).startswith("data:image/webp;base64,")
+    assert render.data_url(a["preview_png"]).startswith("data:image/png;base64,")
+    assert render.original_preview_data_url(a) == render.data_url(a["original_webp"])
+
+
+def test_render_slots_bound_concurrent_heavy_work_and_release_on_error(db, monkeypatch):
+    monkeypatch.setattr(render, "_RENDER_SLOTS", threading.BoundedSemaphore(1))
+    lock = threading.Lock()
+    state = {"active": 0, "peak": 0}
+    original = render.compose_to_codes
+
+    def slow(*args, **kwargs):
+        with lock:
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        try:
+            time.sleep(0.04)
+            return original(*args, **kwargs)
+        finally:
+            with lock:
+                state["active"] -= 1
+
+    monkeypatch.setattr(render, "compose_to_codes", slow)
+    errors = []
+
+    def worker(brightness):
+        try:
+            _render(db, edit={"brightness": brightness})
+        except Exception as exc:  # make thread failures visible to pytest
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(v,)) for v in (3, 7, 11)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+    assert not errors
+    assert state["peak"] == 1
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("simulated render failed")
+
+    monkeypatch.setattr(render, "compose_to_codes", boom)
+    with pytest.raises(RuntimeError, match="simulated render failed"):
+        _render(db, edit={"brightness": 21})
+    monkeypatch.setattr(render, "compose_to_codes", original)
+    assert _render(db, edit={"brightness": 23})["frame_bytes"]

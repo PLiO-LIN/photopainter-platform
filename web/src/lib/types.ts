@@ -186,6 +186,8 @@ export interface PaletteInfo {
 export interface StudioPreset {
   id: string
   name: string
+  description?: string
+  recommended?: boolean
   edit: { brightness?: number; contrast?: number; saturation?: number; sharpness?: number; [key: string]: unknown }
   dither: string
   strength: number
@@ -238,6 +240,7 @@ export interface PhotoPreset {
 /** GET /api/v1/media/{asset_id}/photo-preset */
 export interface PhotoPresetResponse {
   preset: PhotoPreset | null
+  editable?: boolean
 }
 
 export interface Frame {
@@ -838,4 +841,70 @@ export interface InvitationAcceptResult {
   device_id: string
   device_name: string
   role: DeviceRole
+}
+
+/* ------------------------------------------------------------ device storage */
+
+export type DeviceStorageState = 'unreported' | 'unmounted' | 'ready' | 'error'
+
+export type DeviceStorageFileStatus =
+  | 'queued'
+  | 'uploading'
+  | 'stored'
+  | 'failed'
+  | 'missing'
+  | 'deleting'
+
+export interface DeviceStorageInfo {
+  supported: boolean
+  mounted: boolean
+  total_bytes: number | null
+  free_bytes: number | null
+  used_bytes: number | null
+  /** Bytes actually occupied by files in the platform-managed directory. */
+  managed_bytes: number
+  /** Maximum number of files in the platform-managed directory. */
+  library_limit: number
+  card_name: string | null
+  card_type: string | null
+  error_code: string | null
+  reported_at: string | null
+  /** Distinct from the per-file status: a queue may be pending while the card is not mounted. */
+  state: DeviceStorageState
+  pending_uploads: number
+  pending_deletions: number
+}
+
+export interface DeviceStorageFile {
+  id: string
+  frame_id: string
+  /** Null when the backend cannot safely verify which library asset owns this on-card file. */
+  asset_id: string | null
+  title: string | null
+  status: DeviceStorageFileStatus | string
+  size_bytes: number | null
+  sha256: string | null
+  /** Six-colour finished-frame preview, not the original JPEG. */
+  preview_url: string | null
+  created_at: string
+  stored_at: string | null
+  error_code: string | null
+}
+
+export interface DeviceStorageCapabilities {
+  manage: boolean
+}
+
+export interface DeviceStorageResponse {
+  device_id: string
+  storage: DeviceStorageInfo
+  items: DeviceStorageFile[]
+  capabilities: DeviceStorageCapabilities
+}
+
+/** 202-style acknowledgement returned by delete / clear-all. */
+export interface StorageAcceptedResponse {
+  accepted: boolean
+  message?: string
+  [key: string]: unknown
 }

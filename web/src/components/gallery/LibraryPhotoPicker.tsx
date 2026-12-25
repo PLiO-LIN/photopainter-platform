@@ -20,14 +20,24 @@ export function LibraryPhotoPicker({
   onChange,
   excludedIds,
   single = false,
+  mineOnly = false,
+  maxSelected,
+  excludedEmptyHint,
 }: {
   selectedIds: ReadonlySet<string>
   onChange: (next: Set<string>, assets?: MediaAsset[]) => void
   excludedIds?: ReadonlySet<string>
   single?: boolean
+  /** Only show the signed-in user's own library (used where public references are not valid). */
+  mineOnly?: boolean
+  /** Optional cap on the number of selected photos; extra picks are disabled. */
+  maxSelected?: number
+  /** Detail shown when every library photo was filtered out via excludedIds. */
+  excludedEmptyHint?: string
 }) {
   const albumId = useId()
-  const [scope, setScope] = useState<Scope>('mine')
+  const [scopeState, setScopeState] = useState<Scope>('mine')
+  const scope: Scope = mineOnly ? 'mine' : scopeState
   const [publicAlbumId, setPublicAlbumId] = useState('')
   const [q, setQ] = useState('')
   const libraryQ = useAsync(
@@ -84,10 +94,26 @@ export function LibraryPhotoPicker({
   }, [libraryData, excludedIds, q])
   const allSelected = candidates.length > 0 && candidates.every((asset) => selectedSet.has(asset.id))
   const selectCount = candidates.length
+  const selectionLimit = single ? undefined : maxSelected
+  const atLimit = selectionLimit !== undefined && selectedSet.size >= selectionLimit
+  const remainingRoom = selectionLimit === undefined ? Number.POSITIVE_INFINITY : Math.max(0, selectionLimit - selectedSet.size)
+  const unselectedCount = candidates.filter((asset) => !selectedSet.has(asset.id)).length
+  const limitedSelect = !allSelected && selectionLimit !== undefined && remainingRoom < unselectedCount
+  const selectAllLabel = allSelected
+    ? '取消全选'
+    : limitedSelect
+      ? remainingRoom > 0
+        ? `再选 ${remainingRoom} 张至上限`
+        : `已选满 ${selectionLimit} 张`
+      : scope === 'public' && !q.trim()
+        ? `全选这本相册 ${selectCount} 张`
+        : `全选当前 ${selectCount} 张`
+  const showSelectAll = candidates.length > 0 && !single && !(atLimit && !allSelected)
 
   function changeScope(next: Scope) {
+    if (mineOnly) return
     if (next === scope) return
-    setScope(next)
+    setScopeState(next)
     setQ('')
   }
 
@@ -102,6 +128,7 @@ export function LibraryPhotoPicker({
       next.delete(asset.id)
     } else {
       if (single) next.clear()
+      else if (atLimit) return
       next.add(asset.id)
     }
     onChange(next, [asset])
@@ -113,7 +140,13 @@ export function LibraryPhotoPicker({
       candidates.forEach((asset) => next.delete(asset.id))
     } else {
       if (single) next.clear()
-      candidates.forEach((asset) => next.add(asset.id))
+      let room = selectionLimit === undefined ? Number.POSITIVE_INFINITY : Math.max(0, selectionLimit - next.size)
+      for (const asset of candidates) {
+        if (next.has(asset.id)) continue
+        if (room <= 0) break
+        next.add(asset.id)
+        room -= 1
+      }
     }
     onChange(next, candidates)
   }
@@ -121,31 +154,37 @@ export function LibraryPhotoPicker({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-full bg-chip p-1" role="group" aria-label="照片来源">
-          <button
-            type="button"
-            aria-pressed={scope === 'mine'}
-            onClick={() => changeScope('mine')}
-            className={cx(
-              'h-8 rounded-full px-3.5 text-[12px] font-medium transition-colors',
-              scope === 'mine' ? 'bg-ink text-white' : 'text-muted hover:text-ink',
-            )}
-          >
-            我的图库
-          </button>
-          <button
-            type="button"
-            aria-pressed={scope === 'public'}
-            onClick={() => changeScope('public')}
-            className={cx(
-              'h-8 rounded-full px-3.5 text-[12px] font-medium transition-colors',
-              scope === 'public' ? 'bg-ink text-white' : 'text-muted hover:text-ink',
-            )}
-          >
-            公共图库
-          </button>
-        </div>
-        <span className="text-[11px] leading-4 text-quiet">公共照片只引用，不复制文件，不占个人存储空间</span>
+        {mineOnly ? (
+          <span className="inline-flex h-8 items-center rounded-full bg-chip px-3.5 text-[12px] font-medium text-ink">我的图库</span>
+        ) : (
+          <div className="inline-flex rounded-full bg-chip p-1" role="group" aria-label="照片来源">
+            <button
+              type="button"
+              aria-pressed={scope === 'mine'}
+              onClick={() => changeScope('mine')}
+              className={cx(
+                'h-8 rounded-full px-3.5 text-[12px] font-medium transition-colors',
+                scope === 'mine' ? 'bg-ink text-white' : 'text-muted hover:text-ink',
+              )}
+            >
+              我的图库
+            </button>
+            <button
+              type="button"
+              aria-pressed={scope === 'public'}
+              onClick={() => changeScope('public')}
+              className={cx(
+                'h-8 rounded-full px-3.5 text-[12px] font-medium transition-colors',
+                scope === 'public' ? 'bg-ink text-white' : 'text-muted hover:text-ink',
+              )}
+            >
+              公共图库
+            </button>
+          </div>
+        )}
+        <span className="text-[11px] leading-4 text-quiet">
+          {mineOnly ? '只显示我的图库照片，可选择用于这台设备的储存卡' : '公共照片只引用，不复制文件，不占个人存储空间'}
+        </span>
       </div>
 
       {scope === 'public' && publicAlbums.length > 0 ? (
@@ -195,13 +234,9 @@ export function LibraryPhotoPicker({
                 className="pl-10"
               />
             </div>
-            {candidates.length > 0 && !single ? (
+            {showSelectAll ? (
               <Button variant="secondary" size="sm" onClick={toggleAll}>
-                {allSelected
-                  ? '取消全选'
-                  : scope === 'public' && !q.trim()
-                    ? `全选这本相册 ${selectCount} 张`
-                    : `全选当前 ${selectCount} 张`}
+                {selectAllLabel}
               </Button>
             ) : null}
           </div>
@@ -223,7 +258,8 @@ export function LibraryPhotoPicker({
                 </Button>
               ) : (libraryData.items.length || 0) > 0 ? (
                 <p className="mt-1 text-[12px] leading-5 text-quiet">
-                  {single ? '换一本相册，或换一个来源看看。' : '照片都已经在相册中了，换一本相册或来源看看。'}
+                  {excludedEmptyHint ||
+                    (single ? '换一本相册，或换一个来源看看。' : '照片都已经在相册中了，换一本相册或来源看看。')}
                 </p>
               ) : null}
             </div>
@@ -231,16 +267,18 @@ export function LibraryPhotoPicker({
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4" aria-busy={loadingLibrary}>
               {candidates.map((asset) => {
                 const active = selectedSet.has(asset.id)
+                const capped = !active && atLimit
                 return (
                   <button
                     key={asset.id}
                     type="button"
                     aria-pressed={active}
+                    disabled={capped}
                     aria-label={`${active ? '取消选择' : '选择'} ${asset.title || '未命名照片'}`}
                     onClick={() => toggle(asset)}
                     className={cx(
-                      'group relative block aspect-[4/3] overflow-hidden rounded-[20px] text-left transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
-                      active ? 'ring-3 ring-[#0b57d0] ring-offset-2 ring-offset-white' : 'hover:opacity-90',
+                      'group relative block aspect-[4/3] overflow-hidden rounded-[20px] text-left transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-45',
+                      active ? 'ring-3 ring-[#0b57d0] ring-offset-2 ring-offset-white' : !capped && 'hover:opacity-90',
                     )}
                   >
                     <Thumb
@@ -269,7 +307,9 @@ export function LibraryPhotoPicker({
 
           {scope === 'mine' && libraryData.items.length >= 100 ? (
             <p className="text-[12px] leading-5 text-quiet">
-              这里只列出最近 100 张我的照片。要加入更早的照片，可在图库里批量选择后加入相册，或切换到「公共图库」挑一本相册。
+              {mineOnly
+                ? '这里只列出最近 100 张我的照片，筛选也只会作用于这 100 张。'
+                : '这里只列出最近 100 张我的照片。要加入更早的照片，可在图库里批量选择后加入相册，或切换到「公共图库」挑一本相册。'}
             </p>
           ) : scope === 'public' && chosenPublicAlbum ? (
             <p className="text-[12px] leading-5 text-quiet">

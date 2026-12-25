@@ -29,7 +29,12 @@ def get_photo_preset(asset_id: str, actor: Actor = Depends(get_current_actor), d
     # must remain indistinguishable from a missing asset here.
     asset = get_owned_asset(db, actor, asset_id, allow_trashed=False, allow_public=True)
     row = photo_preset_for_asset(db, asset.id)
-    return {"preset": preset_public(row) if row is not None else None}
+    return {
+        "preset": preset_public(row) if row is not None else None,
+        # Browser editors must not offer a save action that the server will
+        # reject for a public-album photo owned by somebody else.
+        "editable": asset.owner_user_id == actor.user.id or actor.user.role == "super_admin",
+    }
 
 
 @router.put("/media/{asset_id}/photo-preset")

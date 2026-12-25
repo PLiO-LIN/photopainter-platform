@@ -14,6 +14,7 @@
 #include "cloud_config.h"
 #include "cloud_crypto.h"
 #include "cloud_display.h"
+#include "cloud_storage.h"
 #include "cloud_http.h"
 #include "cloud_ota.h"
 #include "cloud_sound.h"
@@ -517,6 +518,8 @@ std::string build_sync_body(const char *request_id, int *acks_added, bool includ
     cJSON_AddNumberToObject(state, "uptime_s", (double)(esp_timer_get_time() / 1000000LL));
     cJSON_AddNumberToObject(state, "free_heap_bytes", (double)esp_get_free_heap_size());
     cJSON_AddItemToObject(root, "state", state);
+    cJSON *storage = static_cast<cJSON *>(cloud_display_storage_report_json());
+    if (storage != nullptr) cJSON_AddItemToObject(root, "storage", storage);
 
     int added = 0;
     if (include_report && g_report_present && !g_report_queued && !g_trial_pending) {
@@ -750,7 +753,9 @@ void process_display(const cJSON *display) {
 }
 
 void process_prefetch(const cJSON *prefetch) {
-    if (!cJSON_IsObject(prefetch) || !g_settings.offline_enabled || g_settings.cache_count == 0) return;
+    /* Explicit card uploads are independent of the rolling offline display
+     * cache. They live in a separate durable library and are never evicted. */
+    if (!cJSON_IsObject(prefetch)) return;
     const cJSON *frames = cJSON_GetObjectItemCaseSensitive(prefetch, "frames");
     if (!cJSON_IsArray(frames)) return;
     int limit = 4;
@@ -761,9 +766,30 @@ void process_prefetch(const cJSON *prefetch) {
         cloud_frame_t f = {};
         char err[48] = {0};
         if (!parse_frame_desc(fo, &f, err, sizeof(err))) continue;
-        if (g_display_state.frame_id[0] && strcmp(f.frame_id, g_display_state.frame_id) == 0) continue;
+        const cJSON *target = cJSON_GetObjectItemCaseSensitive(fo, "target");
+        if (!cJSON_IsString(target) || strcmp(target->valuestring, "library") != 0) {
+            int cache_count = 8;
+            json_int(prefetch, "cache_count", &cache_count);
+            char legacy_err[48] = {0};
+            if (!cloud_display_prefetch_cache(&f, (uint32_t)(cache_count < 1 ? 1 : cache_count),
+                                              legacy_err, sizeof(legacy_err))) {
+                ESP_LOGW(TAG, "offline cache prefetch skipped frame (reason=%s)", legacy_err);
+            }
+            continue;
+        }
         char perr[48] = {0};
-        if (!cloud_display_prefetch(&f, g_settings.cache_count, perr, sizeof(perr))) {
+        bool stored = cloud_display_library_upload(&f, perr, sizeof(perr));
+        cJSON *ack = cJSON_CreateObject();
+        if (ack != nullptr) {
+            cJSON_AddStringToObject(ack, "kind", "card");
+            cJSON_AddStringToObject(ack, "frame_id", f.frame_id);
+            cJSON_AddStringToObject(ack, "asset_id", f.asset_id);
+            cJSON_AddStringToObject(ack, "sha256", f.sha256);
+            cJSON_AddStringToObject(ack, "status", stored ? "stored" : "failed");
+            if (!stored) cJSON_AddStringToObject(ack, "error_code", perr[0] ? perr : "CARD_STORE_FAILED");
+            queue_ack_json(ack);
+        }
+        if (!stored) {
             ESP_LOGW(TAG, "prefetch skipped frame (reason=%s)", perr);
         }
     }
@@ -925,9 +951,44 @@ void process_commands(const cJSON *commands) {
                 cJSON_AddStringToObject(ack, "error_code", "DISPLAY_UNAVAILABLE");
             }
         } else if (strcmp(type, "cache.clear") == 0) {
+            CloudStorageLease sd;
             cloud_cache_clear();
-            cJSON_AddStringToObject(ack, "status", "ok");
-            cJSON_AddBoolToObject(result, "cleared", true);
+            if (sd.ok()) {
+                cJSON_AddStringToObject(ack, "status", "ok");
+                cJSON_AddBoolToObject(result, "cleared", true);
+            } else {
+                cJSON_AddStringToObject(ack, "status", "failed");
+                cJSON_AddBoolToObject(result, "cleared", false);
+                cJSON_AddStringToObject(ack, "error_code", "SD_UNAVAILABLE");
+            }
+            g_next_sync_epoch = (int64_t)time(nullptr) + 2;
+        } else if (strcmp(type, "storage.delete") == 0) {
+            const char *frame_id = json_str(payload, "frame_id");
+            const char *sha = json_str(payload, "sha256");
+            char derr[48] = {0};
+            bool deleted = frame_id != nullptr && sha != nullptr &&
+                           cloud_display_library_delete(frame_id, sha, derr, sizeof(derr));
+            if (deleted) {
+                cJSON_AddStringToObject(ack, "status", "ok");
+                cJSON_AddBoolToObject(result, "deleted", true);
+                if (frame_id) cJSON_AddStringToObject(result, "frame_id", frame_id);
+            } else {
+                cJSON_AddStringToObject(ack, "status", "failed");
+                cJSON_AddBoolToObject(result, "deleted", false);
+                cJSON_AddStringToObject(ack, "error_code", derr[0] ? derr : "SD_DELETE_FAILED");
+            }
+            g_next_sync_epoch = (int64_t)time(nullptr) + 2;
+        } else if (strcmp(type, "storage.clear") == 0) {
+            char cerr[48] = {0};
+            int removed = cloud_display_library_clear(cerr, sizeof(cerr));
+            if (removed >= 0) {
+                cJSON_AddStringToObject(ack, "status", "ok");
+                cJSON_AddNumberToObject(result, "removed", removed);
+            } else {
+                cJSON_AddStringToObject(ack, "status", "failed");
+                cJSON_AddStringToObject(ack, "error_code", cerr[0] ? cerr : "SD_CLEAR_FAILED");
+            }
+            g_next_sync_epoch = (int64_t)time(nullptr) + 2;
         } else if (strcmp(type, "diagnostics.ping") == 0) {
             cJSON_AddStringToObject(ack, "status", "ok");
             const char *token = json_str(payload, "token");
@@ -1854,7 +1915,6 @@ void cloud_app_start(void) {
     g_token_valid = cloud_device_token_load(g_token, sizeof(g_token)) && g_token[0];
     if (!cloud_sound_init()) ESP_LOGW(TAG, "sound cue init failed; continuing silent");
     cloud_display_init();
-    cloud_display_set_cache_limit(g_settings.offline_enabled ? g_settings.cache_count : 0);
     init_trial_state();
     if (g_trial_pending) {
         const char *lines[] = {
@@ -1865,6 +1925,9 @@ void cloud_app_start(void) {
         cloud_display_message("正在验证新固件", lines, 3, "验证失败会自动回滚到旧固件");
     }
     if (!cloud_net_init()) ESP_LOGE(TAG, "network init failed");
+    /* SD is touched only after Wi-Fi startup. cloud_display_set_cache_limit
+     * takes a short lease; normal operations use the same on-demand helper. */
+    cloud_display_set_cache_limit(g_settings.offline_enabled ? g_settings.cache_count : 0);
     ESP_LOGI(TAG, "cloud app start fw=%s partition=%s token=%d trial=%d", CLOUD_FW_VERSION,
              g_running_partition, (int)g_token_valid, (int)g_trial_pending);
     cloud_voice_start((uint8_t)(g_settings.audio_volume > 100 ? 100 : g_settings.audio_volume));

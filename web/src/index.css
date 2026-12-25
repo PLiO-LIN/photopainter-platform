@@ -531,3 +531,35 @@ input[type='range'].range-sky::-moz-range-thumb {
   background: #ffffff;
   box-shadow: 0 1px 4px rgba(23, 42, 58, 0.32);
 }
+
+/* Photo-painting desk: a warm paper surface, black ink and a muted brass accent.
+   Scoped to the gallery editor so the rest of the app keeps its sky-blue tokens. */
+.editor-gallery {
+  --color-canvas: #f3eee5;
+  --color-surface: #fffcf7;
+  --color-chip: #ebe3d5;
+  --color-chip-strong: #dfd2bc;
+  --color-primary: #d8b77a;
+  --color-primary-deep: #cba766;
+  --color-ink: #2d261e;
+  --color-muted: #5c5043;
+  --color-quiet: #786a5b;
+  --color-link: #765022;
+  --color-info: #6e5435;
+  --color-info-soft: #f3e8d7;
+  font-feature-settings: 'kern', 'liga';
+}
+.editor-gallery input[type='range'].range-sky::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #bd9258 var(--range-fill, 50%), #e7dccb var(--range-fill, 50%));
+}
+.editor-gallery input[type='range'].range-sky::-moz-range-track {
+  background: #e7dccb;
+}
+.editor-gallery input[type='range'].range-sky::-moz-range-progress {
+  background: #bd9258;
+}
+.editor-gallery input[type='range'].range-sky::-webkit-slider-thumb,
+.editor-gallery input[type='range'].range-sky::-moz-range-thumb {
+  background: #fffdf8;
+  box-shadow: 0 1px 5px rgba(52, 38, 22, 0.36);
+}

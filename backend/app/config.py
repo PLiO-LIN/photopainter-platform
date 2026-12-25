@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     render_image_cache_bytes: int = 128 * 1024 * 1024
     render_result_cache_bytes: int = 24 * 1024 * 1024
     render_result_cache_max_items: int = 32
+    # Serialise memory-heavy renders inside each API process by default.  Raise
+    # only after measuring worker RSS and the host's memory ceiling.
+    render_max_concurrency: int = 1
 
     @property
     def data_path(self) -> Path:

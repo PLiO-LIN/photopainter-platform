@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import { Columns2, LoaderCircle, MoveHorizontal } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Columns2, Eye, LoaderCircle, MoveHorizontal } from 'lucide-react'
 import { cx } from '../lib/format'
 
 export type FrameFinish = 'none' | 'walnut' | 'oak' | 'white' | 'charcoal'
@@ -42,13 +42,19 @@ export function E6ComparePreview({
 }) {
   const canCompare = !!previewDataUrl && !!originalDataUrl
   const [mode, setMode] = useState<'compare' | 'e6' | 'original'>(defaultMode)
+  const [holdingOriginal, setHoldingOriginal] = useState(false)
   const [split, setSplit] = useState(50)
   const [finish, setFinish] = useState<FrameFinish>('none')
   const stageRef = useRef<HTMLDivElement>(null)
   const draggingRef = useRef(false)
 
   const activeMode = !canCompare && mode !== 'e6' ? 'e6' : mode
+  const showingOriginal = !!originalDataUrl && (activeMode === 'original' || holdingOriginal)
   const finishObj = FINISHES.find((f) => f.id === finish) || FINISHES[0]
+
+  useEffect(() => {
+    setHoldingOriginal(false)
+  }, [activeMode, previewDataUrl, originalDataUrl, loading])
 
   function updateSplitFromClientX(clientX: number) {
     const el = stageRef.current
@@ -158,14 +164,14 @@ export function E6ComparePreview({
             <>
               {/* Base layer: E6 rendered image (or Original when original mode) */}
               <img
-                src={activeMode === 'original' && originalDataUrl ? originalDataUrl : previewDataUrl}
-                alt={activeMode === 'original' ? '原图预览' : 'E6 六色预览'}
+                src={showingOriginal && originalDataUrl ? originalDataUrl : previewDataUrl}
+                alt={showingOriginal ? '原图预览' : 'E6 六色预览'}
                 draggable={false}
                 className="h-full w-full object-cover"
               />
 
               {/* Split overlay: Original clipped to left `split%` */}
-              {activeMode === 'compare' && originalDataUrl ? (
+              {activeMode === 'compare' && originalDataUrl && !holdingOriginal ? (
                 <>
                   <img
                     src={originalDataUrl}
@@ -191,6 +197,11 @@ export function E6ComparePreview({
                   </span>
                 </>
               ) : null}
+              {showingOriginal && holdingOriginal ? (
+                <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md">
+                  原图 · 松开返回
+                </span>
+              ) : null}
             </>
           ) : (
             <div className="flex h-full w-full items-center justify-center text-[13px] text-quiet">
@@ -207,6 +218,42 @@ export function E6ComparePreview({
         </div>
       </div>
 
+      {canCompare && activeMode !== 'original' ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            aria-pressed={holdingOriginal}
+            className={cx(
+              'inline-flex h-9 select-none touch-none items-center gap-2 rounded-full px-3.5 text-[12px] font-medium transition-colors',
+              holdingOriginal ? 'bg-ink text-white' : 'bg-chip text-ink hover:bg-chip-strong',
+            )}
+            onPointerDown={(e) => {
+              e.preventDefault()
+              e.currentTarget.setPointerCapture(e.pointerId)
+              setHoldingOriginal(true)
+            }}
+            onPointerUp={() => setHoldingOriginal(false)}
+            onPointerCancel={() => setHoldingOriginal(false)}
+            onLostPointerCapture={() => setHoldingOriginal(false)}
+            onKeyDown={(e) => {
+              if (e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault()
+                setHoldingOriginal(true)
+              }
+            }}
+            onKeyUp={(e) => {
+              if (e.key === ' ' || e.key === 'Enter') setHoldingOriginal(false)
+            }}
+            onBlur={() => setHoldingOriginal(false)}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <Eye className="size-4" aria-hidden="true" />
+            {holdingOriginal ? '正在看原图' : '按住看原图'}
+          </button>
+          <span className="text-[11px] leading-4 text-quiet">松开回到六色模拟</span>
+        </div>
+      ) : null}
+
       {/* Keyboard accessible compare slider when comparing */}
       {activeMode === 'compare' && canCompare ? (
         <input
@@ -215,10 +262,16 @@ export function E6ComparePreview({
           max={96}
           value={split}
           onChange={(e) => setSplit(Number(e.target.value))}
-          aria-label="原图与 E6 对比位置"
+          aria-label="原图与 E6 对比位置（左侧原图，右侧六色模拟）"
           className="range-sky -mt-1 w-full"
           style={{ ['--range-fill' as string]: `${split}%` }}
         />
+      ) : null}
+
+      {previewDataUrl ? (
+        <p className="text-[11px] leading-4 text-quiet">
+          六色墨水在此设备上的屏幕模拟，不等于实体相框的纸张显色或实拍效果；原图对照使用压缩预览。
+        </p>
       ) : null}
 
       {/* Six-color ink histogram bar */}

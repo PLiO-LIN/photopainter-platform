@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
   BookmarkCheck,
+  ChevronDown,
   Crop,
   Download,
   FlipHorizontal2,
@@ -22,6 +23,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../../context/ToastContext'
 import { api, appUrl, errorMessage } from '../../lib/api'
 import { cx } from '../../lib/format'
+import { DEFAULT_DITHER, DITHER_OPTIONS, isDitherId } from '../../lib/dither'
 import { useAsync } from '../../lib/hooks'
 import { FULL_CROP, isFullCrop, normalizeCropRect } from '../../lib/crop'
 import { CropDialog, type AspectKey } from '../CropDialog'
@@ -69,14 +71,6 @@ const ACCENTS: Array<{ id: AccentKey; hex: string; label: string }> = [
   { id: 'ink', hex: '#1d1d1b', label: '墨黑' },
 ]
 
-const DITHERS: Array<{ id: string; label: string }> = [
-  { id: 'stucki', label: 'Stucki · 柔和' },
-  { id: 'floyd_steinberg', label: 'Floyd–Steinberg' },
-  { id: 'atkinson', label: 'Atkinson · 清透' },
-  { id: 'burkes', label: 'Burkes · 锐利' },
-  { id: 'blue_noise', label: '蓝噪有序' },
-]
-
 function isQuarterTurn(value: unknown): value is 0 | 90 | 180 | 270 {
   return value === 0 || value === 90 || value === 180 || value === 270
 }
@@ -92,28 +86,6 @@ function isMatteColor(value: unknown): value is MatteColor {
 function presetTuneValue(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0
   return Math.max(-100, Math.min(100, Math.round(value)))
-}
-
-function isAndroidWebView(): boolean {
-  if (typeof navigator === 'undefined') return false
-  return /\bwv\b|PhotoPainterAndroid/i.test(navigator.userAgent)
-}
-
-function triggerDataUrlDownload(dataUrl: string, filename: string) {
-  const parts = dataUrl.split(',')
-  const mime = parts[0]?.match(/:(.*?);/)?.[1] || 'image/png'
-  const bin = atob(parts[1] || '')
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
-  const blob = new Blob([bytes], { type: mime })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
 
 function triggerServerDownload(url: string, filename: string) {
@@ -200,7 +172,7 @@ export function PhotoEditorModal({
   const [tab, setTab] = useState<EditorTab>(isNoteMode ? 'text' : 'template')
   const [template, setTemplate] = useState<string>(isNoteMode ? 'note_card_v1' : 'pure_canvas_v1')
   const [orientation, setOrientation] = useState<0 | 90 | 180 | 270>(0)
-  const [dither, setDither] = useState('stucki')
+  const [dither, setDither] = useState(DEFAULT_DITHER)
   const [strength, setStrength] = useState(1.0)
   const [paletteId, setPaletteId] = useState('e6_default')
   const [autoEnhance, setAutoEnhance] = useState(false)
@@ -224,6 +196,11 @@ export function PhotoEditorModal({
   const [presetReadyFor, setPresetReadyFor] = useState<string | null>(null)
   const [presetCrop, setPresetCrop] = useState<PhotoPresetCrop | null>(null)
   const [cropOverridden, setCropOverridden] = useState(false)
+  const [presetEditable, setPresetEditable] = useState(false)
+  const [presetComposerOpen, setPresetComposerOpen] = useState(false)
+  const [presetName, setPresetName] = useState('')
+  const [presetNote, setPresetNote] = useState('')
+  const [savingPreset, setSavingPreset] = useState(false)
 
   // Template parameters & editable slots
   const [accentColor, setAccentColor] = useState<AccentKey>('red')
@@ -275,7 +252,7 @@ export function PhotoEditorModal({
     setOrientation(isQuarterTurn(nextOrientation) ? nextOrientation : 0)
 
     const nextDither = recipe?.dither
-    setDither(typeof nextDither === 'string' && DITHERS.some((item) => item.id === nextDither) ? nextDither : 'stucki')
+    setDither(isDitherId(nextDither) ? nextDither : DEFAULT_DITHER)
     const nextStrength = recipe?.strength
     setStrength(typeof nextStrength === 'number' && Number.isFinite(nextStrength) ? Math.max(0, Math.min(2, nextStrength)) : 1)
     const nextPalette = recipe?.palette_id
@@ -309,7 +286,7 @@ export function PhotoEditorModal({
     setTab(isNoteMode ? 'text' : 'template')
     setTemplate(isNoteMode ? 'note_card_v1' : 'pure_canvas_v1')
     setOrientation(0)
-    setDither('stucki')
+    setDither(DEFAULT_DITHER)
     setStrength(1.0)
     setPaletteId('e6_default')
     setAutoEnhance(false)
@@ -338,6 +315,11 @@ export function PhotoEditorModal({
     setPresetCrop(null)
     setCropOverridden(false)
     setPresetReadyFor(null)
+    setPresetEditable(false)
+    setPresetComposerOpen(false)
+    setPresetName('')
+    setPresetNote('')
+    setSavingPreset(false)
   }, [open, asset?.id, isNoteMode])
 
   // Load the curated preset for this photo. Preview stays gated until the request
@@ -354,6 +336,7 @@ export function PhotoEditorModal({
       try {
         const res = await api.get<PhotoPresetResponse>(`/media/${encodeURIComponent(assetId)}/photo-preset`, { signal: ac.signal })
         if (!alive) return
+        setPresetEditable(res?.editable === true)
         const candidate = res?.preset
         if (candidate && typeof candidate === 'object' && candidate.recipe && typeof candidate.recipe === 'object') {
           loaded = candidate
@@ -367,6 +350,8 @@ export function PhotoEditorModal({
       if (!alive) return
       if (loaded) {
         setPhotoPreset(loaded)
+        setPresetName(loaded.name)
+        setPresetNote(loaded.note || '')
         applyPhotoPreset(loaded)
       }
       setPresetReadyFor(assetId)
@@ -545,15 +530,10 @@ export function PhotoEditorModal({
     const baseName = (asset?.title || 'photopainter-frame').replace(/[\\/:*?"<>|]/g, '-').slice(0, 48)
     setExporting('png')
     try {
-      if (isAndroidWebView()) {
-        const frame = await ensureSavedFrame()
-        triggerServerDownload(appUrl(`/api/v1/frames/${frame.id}/preview.png?download=1`), `${baseName}-e6.png`)
-      } else if (preview.result?.preview_data_url) {
-        triggerDataUrlDownload(preview.result.preview_data_url, `${baseName}-e6.png`)
-      } else {
-        const frame = await ensureSavedFrame()
-        triggerServerDownload(appUrl(`/api/v1/frames/${frame.id}/preview.png?download=1`), `${baseName}-e6.png`)
-      }
+      // The inline preview is now a compact WebP for transfer.  Export remains
+      // the lossless server PNG, so never save those WebP bytes under .png.
+      const frame = await ensureSavedFrame()
+      triggerServerDownload(appUrl(`/api/v1/frames/${frame.id}/preview.png?download=1`), `${baseName}-e6.png`)
       toast.success('已导出图片')
     } catch (err) {
       toast.error('导出失败', errorMessage(err))
@@ -636,6 +616,53 @@ export function PhotoEditorModal({
     }
   }
 
+  async function handleSavePreset() {
+    if (!asset?.id || isNoteMode || !presetEditable || savingPreset) return
+    const name = presetName.trim()
+    if (!name) {
+      toast.info('请先给这套风格起个名字')
+      return
+    }
+    setSavingPreset(true)
+    try {
+      const recipe: PhotoPresetRecipe = {
+        orientation_deg: orientation,
+        template_params: { fit_mode: fitMode, matte_color: matteColor },
+        edit: {
+          crop: editPayload.crop ?? null,
+          rotate,
+          flip_h: flipH,
+          flip_v: flipV,
+          brightness,
+          contrast,
+          saturation,
+          sharpness,
+        },
+        dither,
+        strength,
+        palette_id: paletteId,
+        auto_enhance: autoEnhance,
+      }
+      const res = await api.put<{ preset: PhotoPreset }>(`/media/${encodeURIComponent(asset.id)}/photo-preset`, {
+        name,
+        note: presetNote.trim(),
+        recipe,
+        ...(photoPreset ? { expected_version: photoPreset.version } : {}),
+      })
+      if (res?.preset) {
+        setPhotoPreset(res.preset)
+        setPresetName(res.preset.name)
+        setPresetNote(res.preset.note || '')
+        setPresetComposerOpen(false)
+        toast.success('已存为这张照片的专属风格')
+      }
+    } catch (err) {
+      toast.error('保存风格失败', errorMessage(err))
+    } finally {
+      setSavingPreset(false)
+    }
+  }
+
   function resetAdjustments() {
     setBrightness(0)
     setContrast(0)
@@ -651,7 +678,7 @@ export function PhotoEditorModal({
     setPresetCrop(null)
     setCropOverridden(true)
     setCropDialogOpen(false)
-    setDither('stucki')
+    setDither(DEFAULT_DITHER)
     setStrength(1)
     setPaletteId('e6_default')
     setAutoEnhance(false)
@@ -693,6 +720,17 @@ export function PhotoEditorModal({
     applyPhotoPreset(activePhotoPreset)
   }
 
+  function applyStudioPreset(pr: StudioPreset) {
+    setBrightness(Number(pr.edit.brightness || 0))
+    setContrast(Number(pr.edit.contrast || 0))
+    setSaturation(Number(pr.edit.saturation || 0))
+    setSharpness(Number(pr.edit.sharpness || 0))
+    setDither(isDitherId(pr.dither) ? pr.dither : DEFAULT_DITHER)
+    setStrength(pr.strength ?? 1)
+    setPaletteId(pr.palette_id || 'e6_default')
+    setAutoEnhance(!!pr.auto_enhance)
+  }
+
   function applyCustomCrop(next: PhotoPresetCrop, aspect: AspectKey) {
     const normalized = normalizeCropRect(next)
     if (!normalized) return
@@ -713,6 +751,17 @@ export function PhotoEditorModal({
     () => (isNoteMode ? templates.filter((t) => t.supports_no_photo) : templates),
     [templates, isNoteMode],
   )
+  const activeStudioPresetId = presets.find(
+    (pr) =>
+      Number(pr.edit.brightness || 0) === brightness &&
+      Number(pr.edit.contrast || 0) === contrast &&
+      Number(pr.edit.saturation || 0) === saturation &&
+      Number(pr.edit.sharpness || 0) === sharpness &&
+      (isDitherId(pr.dither) ? pr.dither : DEFAULT_DITHER) === dither &&
+      Math.abs((pr.strength ?? 1) - strength) < 0.001 &&
+      (pr.palette_id || 'e6_default') === paletteId &&
+      !!pr.auto_enhance === autoEnhance,
+  )?.id
 
   return (
     <>
@@ -721,6 +770,7 @@ export function PhotoEditorModal({
       onClose={onClose}
       title={isNoteMode ? '便签卡' : asset?.title || '图片创作'}
       size="xl"
+      className="editor-gallery"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -1014,74 +1064,146 @@ export function PhotoEditorModal({
 
           {tab === 'tune' ? (
             <div className="flex flex-col gap-4">
-              {presets.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {presets.map((pr) => (
-                    <button
-                      key={pr.id}
-                      type="button"
-                      onClick={() => {
-                        setBrightness(Number(pr.edit.brightness || 0))
-                        setContrast(Number(pr.edit.contrast || 0))
-                        setSaturation(Number(pr.edit.saturation || 0))
-                        setSharpness(Number(pr.edit.sharpness || 0))
-                        setDither(pr.dither || 'stucki')
-                        setStrength(pr.strength ?? 1)
-                        if (pr.palette_id) setPaletteId(pr.palette_id)
-                        setAutoEnhance(!!pr.auto_enhance)
-                      }}
-                      className="h-8 rounded-full bg-chip px-3 text-[12px] font-medium text-ink transition-colors hover:bg-chip-strong"
-                    >
-                      {pr.name}
-                    </button>
-                  ))}
+              <section aria-labelledby="ed-style-title" className="rounded-[22px] squircle bg-canvas p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 id="ed-style-title" className="font-serif text-[20px] leading-6 font-medium text-ink">先选一种感觉</h3>
+                    <p className="mt-1 text-[12px] leading-5 text-quiet">只改变色彩与颗粒，不替换模板或文字。</p>
+                  </div>
                   <button
                     type="button"
                     onClick={resetAdjustments}
-                    className="ml-auto inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[12px] text-quiet hover:bg-chip hover:text-ink"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] text-quiet transition-colors hover:bg-chip hover:text-ink"
                   >
                     <RotateCcw className="size-3.5" aria-hidden="true" />
-                    重置
+                    恢复通用默认
                   </button>
                 </div>
-              ) : null}
+                {presets.length > 0 ? (
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {presets.map((pr) => {
+                      const active = activeStudioPresetId === pr.id
+                      return (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => applyStudioPreset(pr)}
+                          className={cx(
+                            'group flex min-h-[68px] flex-col items-start gap-1 rounded-[15px] squircle border px-3 py-2.5 text-left transition-all',
+                            active ? 'border-ink bg-ink text-white shadow-float' : 'border-transparent bg-surface text-ink hover:border-ink/15 hover:shadow-soft',
+                          )}
+                        >
+                          <span className="flex w-full items-center justify-between gap-2">
+                            <span className="text-[13px] leading-5 font-medium">{pr.name}</span>
+                            {pr.recommended ? (
+                              <span className={cx('shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-3', active ? 'bg-white/15 text-white' : 'bg-chip text-muted')}>推荐</span>
+                            ) : null}
+                          </span>
+                          {pr.description ? (
+                            <span className={cx('text-[11px] leading-4', active ? 'text-white/70' : 'text-quiet')}>{pr.description}</span>
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-[12px] text-quiet">{presetsQ.loading ? '正在准备风格…' : '暂时没有预设，可直接用下方滑杆微调。'}</p>
+                )}
+              </section>
 
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="抖动" htmlFor="ed-dither">
-                  <Select id="ed-dither" value={dither} onChange={(e) => setDither(e.target.value)}>
-                    {DITHERS.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.label}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="色域" htmlFor="ed-palette">
-                  <Select id="ed-palette" value={paletteId} onChange={(e) => setPaletteId(e.target.value)}>
-                    {(palettes.length ? palettes : [{ id: 'e6_default', name: '标准' }]).map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              </div>
-
-              <div className="flex items-center justify-between rounded-[16px] squircle bg-canvas px-3.5 py-2.5">
-                <span className="text-[14px] font-medium text-ink">E6 色域增强</span>
-                <Switch label="E6 色域增强" checked={autoEnhance} onChange={setAutoEnhance} />
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-x-5 gap-y-3 px-1 sm:grid-cols-2">
                 <SliderRow id="ed-bright" label="亮度" value={brightness} min={-100} max={100} onChange={setBrightness} />
                 <SliderRow id="ed-contrast" label="对比度" value={contrast} min={-100} max={100} onChange={setContrast} />
                 <SliderRow id="ed-sat" label="饱和度" value={saturation} min={-100} max={100} onChange={setSaturation} />
                 <SliderRow id="ed-sharp" label="锐度" value={sharpness} min={-100} max={100} onChange={setSharpness} />
-                <SliderRow id="ed-str" label="抖动强度" value={strength} min={0} max={2} step={0.05} onChange={setStrength} format={(v) => v.toFixed(2)} />
-                {!isNoteMode ? (
-                  <SliderRow id="ed-zoom" label="缩放裁切" value={zoom} min={1} max={2.5} step={0.05} onChange={updateZoom} format={(v) => `${v.toFixed(2)}×`} />
-                ) : null}
               </div>
+
+              <details className="group rounded-[18px] squircle bg-canvas p-3.5">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-[12px] text-[13px] font-medium text-ink [&::-webkit-details-marker]:hidden">
+                  <span>
+                    专家选项
+                    <span className="ml-2 text-[11px] font-normal text-quiet">抖动、色域与颗粒强度</span>
+                  </span>
+                  <ChevronDown className="size-4 shrink-0 text-quiet transition-transform group-open:rotate-180" aria-hidden="true" />
+                </summary>
+                <div className="mt-4 flex flex-col gap-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="抖动算法" htmlFor="ed-dither">
+                      <Select id="ed-dither" value={dither} onChange={(e) => setDither(e.target.value)}>
+                        {DITHER_OPTIONS.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label="色域" htmlFor="ed-palette">
+                      <Select id="ed-palette" value={paletteId} onChange={(e) => setPaletteId(e.target.value)}>
+                        {(palettes.length ? palettes : [{ id: 'e6_default', name: '标准' }]).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+                  <p className="text-[11px] leading-4 text-quiet">{DITHER_OPTIONS.find((d) => d.id === dither)?.hint}</p>
+                  <SliderRow id="ed-str" label="颗粒强度" value={strength} min={0} max={2} step={0.05} onChange={setStrength} format={(v) => v.toFixed(2)} />
+                  <div className="flex items-center justify-between rounded-[16px] squircle bg-surface px-3.5 py-2.5">
+                    <div>
+                      <p className="text-[13px] font-medium text-ink">E6 色域增强</p>
+                      <p className="mt-0.5 text-[11px] leading-4 text-quiet">轻度提升鲜艳色，不改变模板。</p>
+                    </div>
+                    <Switch label="E6 色域增强" checked={autoEnhance} onChange={setAutoEnhance} />
+                  </div>
+                </div>
+              </details>
+
+              {!isNoteMode && presetReady && presetEditable ? (
+                <section aria-labelledby="ed-photo-preset-title" className="rounded-[18px] squircle border border-ink/10 px-3.5 py-3">
+                  {!presetComposerOpen ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-start gap-2">
+                        <BookmarkCheck className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
+                        <div className="min-w-0">
+                          <h3 id="ed-photo-preset-title" className="text-[13px] font-medium text-ink">{photoPreset ? '这张照片的专属风格' : '记住这套风格'}</h3>
+                          <p className="mt-0.5 text-[11px] leading-4 text-quiet">
+                            {photoPreset ? `${photoPreset.name} · 下次打开这张照片自动套用` : '只保存这张照片的调色、方向与裁切，下次打开自动恢复。'}
+                          </p>
+                        </div>
+                      </div>
+                      <Button type="button" variant="secondary" size="sm" onClick={() => setPresetComposerOpen(true)}>
+                        {photoPreset ? '更新专属风格' : '存为专属风格'}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-2.5">
+                      <h3 id="ed-photo-preset-title" className="text-[13px] font-medium text-ink">{photoPreset ? '更新本张照片的专属风格' : '存为这张照片的专属风格'}</h3>
+                      <Field label="名字" htmlFor="ed-preset-name">
+                        <Input id="ed-preset-name" value={presetName} maxLength={80} onChange={(e) => setPresetName(e.target.value)} placeholder="例如：海边的暖金傍晚" />
+                      </Field>
+                      <Field label="备注（可选）" htmlFor="ed-preset-note">
+                        <Input id="ed-preset-note" value={presetNote} maxLength={500} onChange={(e) => setPresetNote(e.target.value)} placeholder="记下为什么这样调" />
+                      </Field>
+                      <p className="text-[11px] leading-4 text-quiet">会保存调色、方向、适配、裁切与抖动设置；不会保存模板和文字，也不会改动原图。</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button type="button" variant="primary" size="sm" loading={savingPreset} disabled={!presetName.trim()} onClick={() => void handleSavePreset()}>
+                          保存风格
+                        </Button>
+                        <Button type="button" variant="ghost" size="sm" disabled={savingPreset} onClick={() => setPresetComposerOpen(false)}>
+                          取消
+                        </Button>
+                        {photoPreset && photoPreset.version ? <span className="ml-auto text-[11px] text-quiet">当前版本 v{photoPreset.version}</span> : null}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              ) : null}
+
+              {!isNoteMode ? (
+                <SliderRow id="ed-zoom" label="缩放裁切" value={zoom} min={1} max={2.5} step={0.05} onChange={updateZoom} format={(v) => `${v.toFixed(2)}×`} />
+              ) : null}
 
               {!isNoteMode ? (
                 <div className="flex flex-col gap-3 rounded-[18px] squircle bg-canvas p-3.5">
