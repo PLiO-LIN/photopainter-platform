@@ -1137,8 +1137,15 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
                     selected, source, reason = a, ("airdrop" if takeover.kind in ("airdrop", "webhook") else takeover.kind), ("airdrop_next" if takeover.kind in ("airdrop", "webhook") else "takeover")
         if selected is None and takeover is None:
             if (cfg.get("playback") or {}).get("source") == "storage_library":
-                card_row, card_frame = _pick_card_library_frame(db, device, state, cfg, now)
-                if card_frame is not None:
+                need_card_pick = (
+                    state.current_frame_id is None
+                    or state.current_source != "storage_library"
+                    or _is_refresh_due(state.last_refresh_at, now, cfg, power_source)
+                )
+                card_row, card_frame = _pick_card_library_frame(db, device, state, cfg, now) if need_card_pick else (None, None)
+                if not need_card_pick:
+                    display["reason"] = "waiting"
+                elif card_frame is not None:
                     if state.current_frame_id == card_frame.id and state.current_plan_id:
                         display["reason"] = "waiting"
                     else:

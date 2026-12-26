@@ -1381,6 +1381,20 @@ def test_storage_library_playback_picks_only_matching_mount_orientation(world):
     assert queue.status_code == 200
     assert queue.json()["playback"]["source"] == "storage_library"
 
+    # A routine poll after the card frame is applied must not advance the
+    # slideshow on every sync; it waits for the configured refresh window.
+    first_plan = world.db.get(DisplayPlan, state.current_plan_id)
+    first_plan.status = "applied"
+    first_plan.acked_at = datetime.now(timezone.utc)
+    state.current_frame_id = portrait.id
+    state.current_source = "storage_library"
+    state.last_refresh_at = datetime.now(timezone.utc)
+    world.db.commit()
+    second = sync(world)
+    assert second.status_code == 200, second.text
+    assert second.json()["display"]["reason"] == "waiting"
+    assert state.current_plan_id is not None
+
 
 def test_saving_a_photo_preset_replans_the_current_frame(world):
     state = world.db.get(DeviceState, world.device.id)
