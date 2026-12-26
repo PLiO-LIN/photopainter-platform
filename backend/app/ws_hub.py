@@ -9,10 +9,11 @@ from typing import Any
 
 logger = logging.getLogger("photopainter.ws")
 
-# The device client sends a JSON ping every 20 s. A socket can stay half-open
-# after Wi-Fi loss, so room membership alone is not proof of a usable channel.
-# Expire presence when no frame has arrived for this long.
-PRESENCE_TTL_SECONDS = 65.0
+# The device client sends one JSON ping roughly every 48 s (cloud_app.cpp).
+# A socket can stay half-open after Wi-Fi loss, so room membership alone is
+# not proof of a usable channel. 135 s tolerates two missed heartbeats while
+# still expiring a dead connection quickly enough for honest online state.
+PRESENCE_TTL_SECONDS = 135.0
 
 
 class DeviceHub:

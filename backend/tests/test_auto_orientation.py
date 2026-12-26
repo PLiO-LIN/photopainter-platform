@@ -28,7 +28,7 @@ class _DB:
         return []
 
 
-def _render_with_size(width: int, height: int, orientation):
+def _render_with_size(width: int, height: int, orientation, *, draft: bool = False, edit: dict | None = None, **display_extra):
     image = Image.new("RGB", (width, height), (180, 90, 60))
     asset = SimpleNamespace(
         id=f"auto-{width}x{height}", original_object_id="obj", title="", story_text="", location_name="",
@@ -43,8 +43,8 @@ def _render_with_size(width: int, height: int, orientation):
         render._source_image = lambda _db, _obj: image
         return render.render_composition(
             _DB(obj), asset=asset, owner_user_id="owner",
-            config={"display": {"orientation_deg": orientation, "template": "pure_canvas_v1", "template_params": {"fit_mode": "contain"}}},
-            template="pure_canvas_v1", now_utc=datetime(2026, 12, 26, tzinfo=timezone.utc), fetch_weather=False,
+            config={"display": {"orientation_deg": orientation, "template": "pure_canvas_v1", "template_params": {"fit_mode": "contain"}, **display_extra}},
+            template="pure_canvas_v1", now_utc=datetime(2026, 12, 26, tzinfo=timezone.utc), fetch_weather=False, draft=draft, edit=edit,
         )
     finally:
         render._source_image = old
@@ -74,9 +74,50 @@ def test_auto_is_a_valid_device_orientation_and_default():
     assert defaults["display"]["orientation_deg"] == "auto"
     validated = settings_svc.validate_device_settings(db, {"display": {"orientation_deg": "auto"}})
     assert validated["display"]["orientation_deg"] == "auto"
+    assert validated["display"]["mount_orientation"] == "landscape"
+    assert validated["display"]["mixed_orientation"] == "filter"
+    assert validated["playback"]["source"] == "photos"
+    custom = settings_svc.validate_device_settings(db, {"display": {"orientation_deg": "auto", "mount_orientation": "portrait", "mixed_orientation": "crop"}, "playback": {"source": "storage_library"}})
+    assert custom["display"]["mount_orientation"] == "portrait" and custom["display"]["mixed_orientation"] == "crop"
+    assert custom["playback"]["source"] == "storage_library"
     try:
         settings_svc.validate_device_settings(db, {"display": {"orientation_deg": "sideways"}})
     except Exception as exc:
         assert getattr(exc, "code", None) == "INVALID_CONFIG"
     else:
         raise AssertionError("invalid orientation should be rejected")
+
+
+def test_fixed_mount_orientation_does_not_rotate_individual_photos():
+    # A portrait wall mount must stay a portrait canvas even for a landscape
+    # photo, so a mixed carousel never shows sideways images.
+    portrait_mount = _render_with_size(800, 480, "auto", mount_orientation="portrait", mixed_orientation="filter")
+    assert portrait_mount["orientation_deg"] == 90
+    assert (portrait_mount["preview_width"], portrait_mount["preview_height"]) == (480, 800)
+    landscape_mount = _render_with_size(480, 800, "auto", mount_orientation="landscape", mixed_orientation="filter")
+    assert landscape_mount["orientation_deg"] == 0
+    assert (landscape_mount["preview_width"], landscape_mount["preview_height"]) == (800, 480)
+
+
+def test_mismatched_photo_crop_policy_forces_centered_cover_fill():
+    out = _render_with_size(800, 480, "auto", mount_orientation="portrait", mixed_orientation="crop")
+    assert out["orientation_deg"] == 90
+    assert out["template_params"]["fit_mode"] == "cover"
+    matching = _render_with_size(800, 480, "auto", mount_orientation="landscape", mixed_orientation="crop")
+    assert matching["template_params"]["fit_mode"] == "contain"
+
+
+def test_draft_preview_is_half_resolution_and_skips_frame_export():
+    full = _render_with_size(480, 800, "auto", mount_orientation="portrait", mixed_orientation="filter")
+    draft = _render_with_size(480, 800, "auto", mount_orientation="portrait", mixed_orientation="filter", draft=True)
+    assert full["frame_bytes"] and len(full["frame_bytes"]) == 192032
+    assert draft["draft"] is True and draft["frame_bytes"] == b"" and draft["frame"] is None
+    assert (full["preview_width"], full["preview_height"]) == (480, 800)
+    assert (draft["preview_width"], draft["preview_height"]) == (240, 400)
+    assert draft["preview_webp"] or draft["preview_png"]
+
+
+def test_auto_orientation_with_pixel_edit_does_not_parse_auto_as_an_int():
+    out = _render_with_size(480, 800, "auto", edit={"brightness": 12, "contrast": 5}, mount_orientation="portrait")
+    assert out["orientation_deg"] == 90
+    assert out["frame_bytes"] and len(out["frame_bytes"]) == 192032

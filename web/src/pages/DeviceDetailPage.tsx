@@ -68,6 +68,7 @@ import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
 import { cx, fmtDateTime, fromLocalInput, toLocalInput } from '../lib/format'
 import { useAsync, useDocumentTitle, useIsMobile } from '../lib/hooks'
+import { devicePresence, nextWakeLabel, presenceLabel as presenceText } from '../lib/devicePresence'
 import type {
   ActionMessage,
   Announcement,
@@ -316,9 +317,12 @@ export default function DeviceDetailPage() {
 
   if (!detail) return null
 
-  const online = state?.online ?? detail.online
-  const recentlySynced = state?.recently_synced ?? detail.recently_synced
-  const presenceLabel = online ? '在线' : recentlySynced ? '最近同步' : '离线'
+  const presence = devicePresence({
+    online: state?.online ?? detail.online,
+    recently_synced: state?.recently_synced ?? detail.recently_synced,
+    presence: state?.presence ?? detail.presence,
+  })
+  const presenceLabel = presenceText(presence)
   const currentAsset = state?.current_asset ?? detail.current_asset
   const currentFrame = state?.current_frame ?? detail.current_frame ?? null
   const lockedAsset = state?.locked_asset ?? detail.locked_asset ?? null
@@ -332,6 +336,7 @@ export default function DeviceDetailPage() {
   const playbackSummary = (() => {
     if (!queue) return ''
     const playback = queue.playback
+    if (playback.source === 'storage_library') return '储存卡照片库'
     const sourceAlbums = playback.source_album_ids?.length ?? 0
     const pinnedPhotos = playback.asset_ids?.length ?? 0
     if (sourceAlbums === 0 && pinnedPhotos === 1) return '单图播放'
@@ -608,10 +613,11 @@ export default function DeviceDetailPage() {
           <h1 className="truncate text-[25px] leading-8 font-[500] tracking-[-0.025em] text-ink">{detail.name}</h1>
           <p className="mt-0.5 flex items-center gap-1.5 text-[12px] leading-4 text-quiet">
             <span
-              className={cx('size-1.5 shrink-0 rounded-full', online ? 'bg-success' : recentlySynced ? 'bg-warn' : 'bg-quiet')}
+              className={cx('size-1.5 shrink-0 rounded-full', presence === 'online' ? 'bg-success' : presence === 'sleeping' ? 'bg-warn' : 'bg-quiet')}
               aria-hidden="true"
             />
             <span>{presenceLabel}</span>
+            {presence === 'sleeping' ? <span>· {nextWakeLabel(state?.next_sync_at ?? detail.next_sync_at)}</span> : null}
             {battery !== null && battery !== undefined ? (
               <>
                 <span aria-hidden="true">·</span>
@@ -673,10 +679,11 @@ export default function DeviceDetailPage() {
               <span
                 className={cx(
                   'inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium',
-                  online ? 'bg-success-soft text-success' : recentlySynced ? 'bg-warn-soft text-warn' : 'bg-chip text-muted',
+                  presence === 'online' ? 'bg-success-soft text-success' : presence === 'sleeping' ? 'bg-warn-soft text-warn' : 'bg-chip text-muted',
                 )}
+                title={presence === 'sleeping' ? nextWakeLabel(state?.next_sync_at ?? detail.next_sync_at) : undefined}
               >
-                {online ? <Wifi className="size-3.5" aria-hidden="true" /> : <WifiOff className="size-3.5" aria-hidden="true" />}
+                {presence === 'online' ? <Wifi className="size-3.5" aria-hidden="true" /> : <WifiOff className="size-3.5" aria-hidden="true" />}
                 {presenceLabel}
               </span>
               {battery !== null && battery !== undefined ? (

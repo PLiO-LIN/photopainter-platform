@@ -234,7 +234,9 @@ def _edited_source_image(db: Session, obj: StorageObject, recipe: dict) -> Image
     )
 
     def loader():
-        return apply_edits(base, recipe, apply_orientation=False)
+        # Geometry/colour only: orientation is resolved by the canvas stage and
+        # may be the string "auto", which apply_edits must never parse as int.
+        return apply_edits(base, part, apply_orientation=False)
 
     image, _hit = render_cache.image_cache.get_or_load(key, loader)
     return image
@@ -486,6 +488,7 @@ def render_composition(
     on_this_day_years: int | None = None,
     author: str | None = None,
     use_photo_preset: bool = True,
+    draft: bool = False,
 ) -> dict:
     """Returns frame_bytes, preview_png, optional original_png, and metadata. Does not persist anything."""
     config = config or {}
@@ -548,29 +551,38 @@ def render_composition(
         else:
             recipe["orientation_deg"] = display.get("orientation_deg", 0)
     orient_raw = recipe.get("orientation_deg", 0)
-    if orient_raw == "auto":
-        # Follow the source photo's upright proportions. The device stays in a
-        # fixed physical mount; choosing 90° here rotates the composed canvas
-        # so the frame can be turned portrait without letterboxing the photo.
-        w, h = (asset.width, asset.height) if asset is not None else (None, None)
+    source_w = source_h = 0.0
+    if asset is not None:
         try:
-            w, h = float(w), float(h)
+            source_w = float(getattr(asset, "width", None))
+            source_h = float(getattr(asset, "height", None))
         except (TypeError, ValueError):
-            w = h = 0.0
-        if w > 0 and h > 0:
+            source_w = source_h = 0.0
+        if source_w > 0 and source_h > 0:
             rotate = int(recipe.get("rotate", 0) or 0)
             if rotate in (90, 270):
-                w, h = h, w
+                source_w, source_h = source_h, source_w
             crop = recipe.get("crop")
             if isinstance(crop, dict):
                 try:
                     cw = float(crop.get("w", 1))
                     ch = float(crop.get("h", 1))
                     if 0 < cw <= 1 and 0 < ch <= 1:
-                        w, h = w * cw, h * ch
+                        source_w, source_h = source_w * cw, source_h * ch
                 except (TypeError, ValueError):
                     pass
-            orient = 90 if h > w else 0
+    if orient_raw == "auto":
+        # A frame has one fixed physical placement. 'auto' follows that mount
+        # (landscape=0, portrait=90), not each photo's own aspect; otherwise a
+        # mixed carousel would rotate individual photos sideways on the wall.
+        # Legacy configs without mount_orientation keep the old aspect rule.
+        mount = display.get("mount_orientation")
+        if mount == "portrait":
+            orient = 90
+        elif mount == "landscape":
+            orient = 0
+        elif source_w > 0 and source_h > 0:
+            orient = 90 if source_h > source_w else 0
         else:
             orient = 0
     else:
@@ -581,6 +593,25 @@ def render_composition(
     if orient not in (0, 90, 180, 270):
         raise APIError(422, "INVALID_EDIT", "orientation_deg must be auto/0/90/180/270")
     canvas_size = (480, 800) if orient in (90, 270) else (800, 480)
+    if (orient_raw == "auto" and display.get("mount_orientation") in ("landscape", "portrait")
+            and display.get("mixed_orientation") == "crop" and asset is not None
+            and source_w > 0 and source_h > 0):
+        canvas_portrait = orient in (90, 270)
+        source_portrait = source_h > source_w * 1.02
+        source_landscape = source_w > source_h * 1.02
+        if (source_portrait and not canvas_portrait) or (source_landscape and canvas_portrait):
+            # Smart centered cover crop: fills the fixed mount with no white
+            # bars and never rotates the photo sideways. Pure-canvas honors
+            # this by placing the photo edge-to-edge in the 800x480/480x800 box.
+            tpl_params["fit_mode"] = "cover"
+    # Interactive sliders ask for a half-resolution draft. The E6 quantization
+    # dominates preview latency, so 1/4 the pixels plus no frame/PNG export
+    # makes dragging responsive; the final 800x480 frame is rendered on pause.
+    render_size = canvas_size
+    if draft and tpl_id == "pure_canvas_v1":
+        render_size = (max(1, canvas_size[0] // 2), max(1, canvas_size[1] // 2))
+    if draft:
+        include_original = False
 
     # Resolve immutable storage identities first.  A missing extra object keeps
     # the old behaviour: it is skipped instead of failing the composition.
@@ -621,6 +652,8 @@ def render_composition(
         "auto_enhance": auto_enh,
         "orientation_deg": orient,
         "canvas": list(canvas_size),
+        "render_size": list(render_size),
+        "draft": bool(draft),
         "context": render_cache.canonical_context(ctx),
         "asset": render_cache.asset_fingerprint(asset, asset_obj) if asset is not None else None,
         "extras": [render_cache.asset_fingerprint(ex, obj) for ex, obj in extra_sources],
@@ -630,6 +663,8 @@ def render_composition(
     cached = render_cache.result_cache.get_entry(cache_key)
     if cached is not None:
         cached_base = cached["base"]
+        if draft:
+            return copy.deepcopy(cached_base)
         cached_original = cached.get("original_png")
         cached_original_webp = cached.get("original_webp")
         if include_original and (cached_original is None or cached_original_webp is None):
@@ -653,16 +688,26 @@ def render_composition(
 
     edited = _edited_source_image(db, asset_obj, recipe) if asset_obj is not None else None
     extras_imgs, extras_ok = _extra_images(db, extra_sources)
-    comp = compose_template(tpl_id, edited, ctx, tpl_params, extras_imgs, size=canvas_size)
+    comp = compose_template(tpl_id, edited, ctx, tpl_params, extras_imgs, size=render_size)
     upright_codes = compose_to_codes(comp, dither=dither_algo, strength=str_value, palette_id=pal_id, auto_enhance=auto_enh)
-    hw_codes = rotate_codes_for_hardware(upright_codes, orient)
-    frame = encode_codes(hw_codes)
-    assert len(frame) == FRAME_LEN
-    preview = preview_png_from_codes(upright_codes, palette_id=pal_id)
-    try:
-        preview_webp = preview_webp_from_codes(upright_codes, palette_id=pal_id)
-    except RuntimeError:
-        preview_webp = None
+    if draft:
+        hw_codes = upright_codes
+        frame = b""
+        preview = None
+        try:
+            preview_webp = preview_webp_from_codes(upright_codes, palette_id=pal_id)
+        except RuntimeError:
+            preview_webp = None
+            preview = preview_png_from_codes(upright_codes, palette_id=pal_id)
+    else:
+        hw_codes = rotate_codes_for_hardware(upright_codes, orient)
+        frame = encode_codes(hw_codes)
+        assert len(frame) == FRAME_LEN
+        preview = preview_png_from_codes(upright_codes, palette_id=pal_id)
+        try:
+            preview_webp = preview_webp_from_codes(upright_codes, palette_id=pal_id)
+        except RuntimeError:
+            preview_webp = None
     original_png = None
     original_webp = None
     if include_original:
@@ -688,8 +733,8 @@ def render_composition(
         "palette_id": pal_id,
         "auto_enhance": auto_enh,
         "orientation_deg": orient,
-        "preview_width": canvas_size[0],
-        "preview_height": canvas_size[1],
+        "preview_width": render_size[0],
+        "preview_height": render_size[1],
         "color_histogram": color_histogram_from_codes(hw_codes),
         "resolved_texts": comp.resolved_texts,
         "edit": edit_out,
@@ -701,7 +746,8 @@ def render_composition(
             "environment_location": ((ctx.get("environment") or {}).get("location") or {}).get("name"),
             "weather_source": (ctx.get("weather") or {}).get("source"),
         },
-        "frame": decode_e6(frame),
+        "frame": None if draft else decode_e6(frame),
+        "draft": bool(draft),
     }
     entry = {"base": base_result, "original_png": original_png, "original_webp": original_webp}
     if extras_ok:

@@ -5,6 +5,7 @@ import { Button, EmptyState, ErrorState, InlineNotice, Modal } from '../ui'
 import { useToast } from '../../context/ToastContext'
 import { api, errorMessage } from '../../lib/api'
 import { useAsync } from '../../lib/hooks'
+import { devicePresence, presenceLabel } from '../../lib/devicePresence'
 import type { Album, DeviceConfigResponse, DeviceSummary } from '../../lib/types'
 
 type DevicePlaybackStatus = {
@@ -105,8 +106,8 @@ export function AlbumPlaybackModal({ album, onClose }: { album: Album; onClose: 
                   <p className="truncate text-[14px] font-medium text-ink">{device.name}</p>
                   <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] leading-4 text-quiet">
                     <span className="inline-flex items-center gap-1">
-                      <span className={`size-1.5 rounded-full ${device.online ? 'bg-success' : 'bg-quiet/50'}`} aria-hidden="true" />
-                      {device.online ? '在线' : '离线'}
+                      <span className={`size-1.5 rounded-full ${devicePresence(device) === 'online' ? 'bg-success' : devicePresence(device) === 'sleeping' ? 'bg-warn' : 'bg-quiet/50'}`} aria-hidden="true" />
+                      {presenceLabel(devicePresence(device))}
                     </span>
                     <span>{ROLE_LABEL[device.role] || '可管理'}</span>
                     <span className={inQueue ? 'font-medium text-success' : ''}>

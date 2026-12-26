@@ -1814,9 +1814,11 @@ def t_pure_canvas(img: Image.Image | None, ctx: dict, params: dict, extras: list
         if img is not None and _smart_prefers_cover(img.width, img.height, cw, ch):
             c.place_photo(img, (0, 0, cw, ch), fit="cover")
         else:
-            c.place_photo(img, (24, 24, cw - 48, ch - 48), fit="contain", matte_color="auto")
-    else:  # contain with the selected matte, keeping the historical 24px breathing margin
-        c.place_photo(img, (24, 24, cw - 48, ch - 48), fit="contain", matte_color=matte)
+            margin = max(4, int(round(min(cw, ch) * 0.05)))
+            c.place_photo(img, (margin, margin, cw - margin * 2, ch - margin * 2), fit="contain", matte_color="auto")
+    else:  # contain with the selected matte; 24px at 800x480, proportional in drafts
+        margin = max(4, int(round(min(cw, ch) * 0.05)))
+        c.place_photo(img, (margin, margin, cw - margin * 2, ch - margin * 2), fit="contain", matte_color=matte)
 
     if corner_sign and _show_caption(ctx, params):
         f = _font(12, "regular", "mono")

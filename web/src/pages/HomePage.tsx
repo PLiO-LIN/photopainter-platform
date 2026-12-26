@@ -19,6 +19,7 @@ import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
 import { cx, fmtTime, greetingWord } from '../lib/format'
 import { useAsync, useDocumentTitle } from '../lib/hooks'
+import { devicePresence, nextWakeLabel, presenceLabel } from '../lib/devicePresence'
 import type { ActionMessage, DeviceSummary, MediaAsset } from '../lib/types'
 import { Badge, Button, EmptyState, ErrorState, Field, Modal, QuotaMeter, Select } from '../components/ui'
 import { Thumb } from '../components/Thumb'
@@ -212,9 +213,12 @@ export default function HomePage() {
                 <div className="flex items-center justify-between gap-2 px-1.5 pt-3 pb-0.5">
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-[15px] font-medium text-ink">{primary.name}</span>
-                    <Badge tone={primary.online ? 'success' : primary.recently_synced ? 'warn' : 'neutral'} dot>
-                      {primary.online ? '在线' : primary.recently_synced ? '同步' : '离线'}
+                    <Badge tone={devicePresence(primary) === 'online' ? 'success' : devicePresence(primary) === 'sleeping' ? 'warn' : 'neutral'} dot>
+                      {presenceLabel(devicePresence(primary))}
                     </Badge>
+                    {devicePresence(primary) === 'sleeping' ? (
+                      <span className="hidden text-[11px] text-quiet sm:inline">{nextWakeLabel(primary.next_sync_at)}</span>
+                    ) : null}
                     {primary.battery_percent !== null ? (
                       <span className="tabular inline-flex items-center gap-1 text-[12px] text-quiet">
                         <BatteryCharging className="size-3.5" aria-hidden="true" />
@@ -319,8 +323,8 @@ export default function HomePage() {
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
                         <span className="truncate text-[14px] font-medium text-ink">{d.name}</span>
-                        <span className="inline-flex items-center" title={d.online ? '在线' : d.recently_synced ? '最近同步' : '离线'}>
-                          {d.online ? <Wifi className="size-3 text-success" aria-hidden="true" /> : <WifiOff className="size-3 text-quiet" aria-hidden="true" />}
+                        <span className="inline-flex items-center" title={devicePresence(d) === 'sleeping' ? `省电休眠 · ${nextWakeLabel(d.next_sync_at)}` : presenceLabel(devicePresence(d))}>
+                          {devicePresence(d) === 'online' ? <Wifi className="size-3 text-success" aria-hidden="true" /> : <WifiOff className="size-3 text-quiet" aria-hidden="true" />}
                         </span>
                       </span>
                       <span className="mt-0.5 block text-[12px] text-quiet">

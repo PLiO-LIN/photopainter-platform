@@ -1,57 +1,31 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Bot, Mic, QrCode, RotateCcw, Save, Volume2, Wifi, WifiOff } from 'lucide-react'
-import { Badge, Button, EmptyState, ErrorState, Field, InlineNotice, Input, PageHeader, Select, Switch, Textarea, ToggleRow } from '../components/ui'
+import { Bot, Mic, QrCode, RotateCcw, Save, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react'
+import { Badge, Button, EmptyState, ErrorState, InlineNotice, PageHeader, Select, Switch, ToggleRow } from '../components/ui'
 import { useToast } from '../context/ToastContext'
 import { api, ApiError, errorMessage } from '../lib/api'
 import { cx } from '../lib/format'
 import { useAsync, useDocumentTitle } from '../lib/hooks'
+import { devicePresence, presenceLabel } from '../lib/devicePresence'
 import type { DeviceConfigResponse, DeviceSummary } from '../lib/types'
 
-interface XiaozhiDraft {
+/** Only settings that the firmware actually reads and applies are editable here. */
+interface HardwareDraft {
   enabled: boolean
-  wake_mode: 'button_only' | 'wake_word' | 'always'
-  xiaozhi_ws_url: string
-  agent_ref: string
-  voice: string
-  speech_rate: number
-  wake_word: string
-  persona: string
-  speaker_enabled: boolean
   mic_enabled: boolean
+  speaker_enabled: boolean
+  prompt_tone: boolean
   volume: number
 }
 
-const WAKE_MODES: Array<{ id: XiaozhiDraft['wake_mode']; label: string }> = [
-  { id: 'button_only', label: '按键唤醒' },
-  { id: 'wake_word', label: '语音唤醒词' },
-  { id: 'always', label: '持续监听' },
-]
-
-function extractDraft(cfg: DeviceConfigResponse): XiaozhiDraft {
-  const ai = cfg.settings.ai || {
-    enabled: false,
-    wake_mode: 'button_only',
-    xiaozhi_ws_url: '',
-    agent_ref: '',
-    voice: '',
-    speech_rate: 1.0,
-    wake_word: '小智',
-    persona: '',
-  }
-  const audio = cfg.settings.audio || { speaker_enabled: true, mic_enabled: true, volume: 55 }
-  const mode = ai.wake_mode === 'wake_word' || ai.wake_mode === 'always' ? ai.wake_mode : 'button_only'
+function extractDraft(cfg: DeviceConfigResponse): HardwareDraft {
+  const ai = cfg.settings.ai || { enabled: false }
+  const audio = cfg.settings.audio || { speaker_enabled: true, mic_enabled: true, prompt_tone: true, volume: 55 }
   return {
     enabled: !!ai.enabled,
-    wake_mode: mode,
-    xiaozhi_ws_url: ai.xiaozhi_ws_url || '',
-    agent_ref: ai.agent_ref || '',
-    voice: ai.voice || '',
-    speech_rate: typeof ai.speech_rate === 'number' && Number.isFinite(ai.speech_rate) ? ai.speech_rate : 1.0,
-    wake_word: ai.wake_word || '小智',
-    persona: ai.persona || '',
-    speaker_enabled: audio.speaker_enabled ?? true,
     mic_enabled: audio.mic_enabled ?? true,
+    speaker_enabled: audio.speaker_enabled ?? true,
+    prompt_tone: audio.prompt_tone ?? true,
     volume: typeof audio.volume === 'number' ? audio.volume : 55,
   }
 }
@@ -78,8 +52,8 @@ export default function AiPage() {
     { enabled: !!selectedId },
   )
 
-  const [baseDraft, setBaseDraft] = useState<XiaozhiDraft | null>(null)
-  const [draft, setDraft] = useState<XiaozhiDraft | null>(null)
+  const [baseDraft, setBaseDraft] = useState<HardwareDraft | null>(null)
+  const [draft, setDraft] = useState<HardwareDraft | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -92,6 +66,8 @@ export default function AiPage() {
   }, [cfgQ.data])
 
   const dirty = !!draft && !!baseDraft && JSON.stringify(draft) !== JSON.stringify(baseDraft)
+  const active = !!draft && draft.enabled && draft.mic_enabled
+  const presence = selectedDevice ? devicePresence(selectedDevice) : 'offline'
 
   function selectDevice(id: string) {
     const next = new URLSearchParams(searchParams)
@@ -101,30 +77,17 @@ export default function AiPage() {
 
   async function save() {
     if (!selectedId || !draft || !cfgQ.data || !canManage || saving) return
-    const url = draft.xiaozhi_ws_url.trim()
-    if (url && !/^(wss?|https?):\/\//i.test(url)) {
-      setError('服务地址需以 wss://、ws:// 或 https:// 开头')
-      return
-    }
     setSaving(true)
     setError(null)
     try {
       const res = await api.patch<DeviceConfigResponse>(`/devices/${selectedId}/config`, {
         expected_version: cfgQ.data.version,
         settings: {
-          ai: {
-            enabled: draft.enabled,
-            wake_mode: draft.wake_mode,
-            xiaozhi_ws_url: url,
-            agent_ref: draft.agent_ref.trim(),
-            voice: draft.voice.trim(),
-            speech_rate: draft.speech_rate,
-            wake_word: draft.wake_word.trim(),
-            persona: draft.persona.trim(),
-          },
+          ai: { enabled: draft.enabled },
           audio: {
             speaker_enabled: draft.speaker_enabled,
             mic_enabled: draft.mic_enabled,
+            prompt_tone: draft.prompt_tone,
             volume: draft.volume,
           },
         },
@@ -134,7 +97,7 @@ export default function AiPage() {
       setDraft(synced)
       cfgQ.reload()
       devicesQ.reload()
-      toast.info('小智设置已保存', '原生语音开关变更后，相框会重启一次。')
+      toast.info('小智设置已保存', '开关变更后相框会重启一次。')
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CONFIG_VERSION_CONFLICT') {
         setError('配置已被更新，请刷新后重试')
@@ -196,12 +159,11 @@ export default function AiPage() {
         <div className="flex flex-col gap-4">
           {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
           <InlineNotice tone="info" title="AI 与麦克风同时开启才启动原生语音；运行时不自动浅睡。">
-            开关变更后相框重启生效。其余字段仅保存为平台偏好，不修改设备内的小智凭据。
+            开关变更后相框重启生效。
           </InlineNotice>
 
           <section className="rounded-[24px] squircle bg-surface p-5 shadow-soft md:p-6">
-            {/* Master Xiaozhi header */}
-            <div className="flex items-center justify-between gap-4 pb-5 border-b border-chip">
+            <div className="flex items-center justify-between gap-4 border-b border-chip pb-5">
               <div className="flex items-center gap-3">
                 <span className={cx('flex size-11 items-center justify-center rounded-[14px] squircle', draft.enabled ? 'bg-primary text-black' : 'bg-chip text-quiet')}>
                   <Bot className="size-5" aria-hidden="true" />
@@ -209,20 +171,16 @@ export default function AiPage() {
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="text-[16px] font-medium text-ink">{selectedDevice.name}</h2>
-                    <Badge tone={selectedDevice.online ? 'success' : selectedDevice.recently_synced ? 'warn' : 'neutral'}>
-                      {selectedDevice.online ? (
-                        <Wifi className="size-3" aria-hidden="true" />
-                      ) : (
-                        <WifiOff className="size-3" aria-hidden="true" />
-                      )}
-                      {selectedDevice.online ? '在线' : selectedDevice.recently_synced ? '最近同步' : '离线'}
+                    <Badge tone={presence === 'online' ? 'success' : presence === 'sleeping' ? 'warn' : 'neutral'}>
+                      {presence === 'online' ? <Wifi className="size-3" aria-hidden="true" /> : <WifiOff className="size-3" aria-hidden="true" />}
+                      {presenceLabel(presence)}
                     </Badge>
                   </div>
-                  <p className="mt-0.5 text-[12px] text-quiet">{draft.enabled && draft.mic_enabled ? '原生语音运行中' : '原生语音已关闭'}</p>
+                  <p className="mt-0.5 text-[12px] text-quiet">{active ? '原生语音运行中' : '原生语音已关闭'}</p>
                 </div>
               </div>
               <Switch
-                label="原生 AI 语音总开关"
+                label="小智语音开关"
                 checked={draft.enabled}
                 onChange={(v) => setDraft({ ...draft, enabled: v })}
                 disabled={!canManage || saving}
@@ -230,143 +188,40 @@ export default function AiPage() {
             </div>
 
             <fieldset disabled={!canManage || saving} className="mt-5 flex flex-col gap-4">
-              <Field label="小智 WebSocket 地址" htmlFor="xz-ws">
-                <Input
-                  id="xz-ws"
-                  value={draft.xiaozhi_ws_url}
-                  onChange={(e) => setDraft({ ...draft, xiaozhi_ws_url: e.target.value })}
-                  placeholder="wss://api.tenclass.net/xiaozhi/v1/"
-                  inputMode="url"
-                  spellCheck={false}
-                />
-              </Field>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="智能体 ID" htmlFor="xz-agent">
-                  <Input
-                    id="xz-agent"
-                    value={draft.agent_ref}
-                    onChange={(e) => setDraft({ ...draft, agent_ref: e.target.value })}
-                    placeholder="可选"
-                    maxLength={120}
-                  />
-                </Field>
-                <Field label="音色" htmlFor="xz-voice">
-                  <Input
-                    id="xz-voice"
-                    value={draft.voice}
-                    onChange={(e) => setDraft({ ...draft, voice: e.target.value })}
-                    placeholder="默认音色"
-                    maxLength={80}
-                  />
-                </Field>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="唤醒词" htmlFor="xz-wake-word">
-                  <Input
-                    id="xz-wake-word"
-                    value={draft.wake_word}
-                    onChange={(e) => setDraft({ ...draft, wake_word: e.target.value })}
-                    placeholder="小智"
-                    maxLength={32}
-                    disabled={!canManage || saving}
-                  />
-                </Field>
-              </div>
-
-              <Field label="人设 / 系统提示词" htmlFor="xz-persona">
-                <Textarea
-                  id="xz-persona"
-                  rows={4}
-                  maxLength={2000}
-                  value={draft.persona}
-                  onChange={(e) => setDraft({ ...draft, persona: e.target.value })}
-                  placeholder="例如：你是小智，用温和、简洁的中文回答。先听我把话说完，不替我编造事实。"
-                />
-              </Field>
-
-              <div>
-                <p className="mb-1.5 px-1 text-[13px] font-medium text-muted">唤醒方式</p>
-                <div className="grid grid-cols-3 gap-1.5 rounded-[14px] squircle bg-chip p-1">
-                  {WAKE_MODES.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setDraft({ ...draft, wake_mode: m.id })}
-                      className={cx(
-                        'h-9 rounded-[11px] squircle text-[13px] transition-all',
-                        draft.wake_mode === m.id ? 'bg-surface font-medium text-ink shadow-soft' : 'text-muted hover:text-ink',
-                      )}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between px-1 text-[13px]">
-                  <label htmlFor="xz-rate" className="font-medium text-muted">
-                    语速
-                  </label>
-                  <span className="tabular text-ink">{draft.speech_rate.toFixed(2)}×</span>
-                </div>
-                <input
-                  id="xz-rate"
-                  type="range"
-                  min={0.5}
-                  max={2}
-                  step={0.05}
-                  value={draft.speech_rate}
-                  onChange={(e) => setDraft({ ...draft, speech_rate: Number(e.target.value) })}
-                  className="range-sky w-full"
-                  style={{ '--range-fill': `${((draft.speech_rate - 0.5) / 1.5) * 100}%` } as CSSProperties}
-                />
-              </div>
-
-              {/* Paired hardware voice controls */}
-              <div className="mt-1 rounded-[18px] squircle bg-canvas p-4">
-                <p className="mb-2 text-[11px] leading-4 text-quiet">扬声器与音量会下发设备。</p>
+              <div className="rounded-[18px] squircle bg-canvas px-4 py-2">
                 <ToggleRow
-                  label={
-                    <span className="inline-flex items-center gap-2">
-                      <Volume2 className="size-4 text-icon" aria-hidden="true" />
-                      设备扬声器
-                    </span>
-                  }
+                  label={<span className="inline-flex items-center gap-2"><Mic className="size-4 text-icon" aria-hidden="true" />麦克风</span>}
+                  checked={draft.mic_enabled}
+                  onChange={(v) => setDraft({ ...draft, mic_enabled: v })}
+                />
+                <ToggleRow
+                  label={<span className="inline-flex items-center gap-2">{draft.speaker_enabled ? <Volume2 className="size-4 text-icon" aria-hidden="true" /> : <VolumeX className="size-4 text-icon" aria-hidden="true" />}扬声器</span>}
                   checked={draft.speaker_enabled}
                   onChange={(v) => setDraft({ ...draft, speaker_enabled: v })}
                 />
                 <ToggleRow
-                  label={
-                    <span className="inline-flex items-center gap-2">
-                      <Mic className="size-4 text-icon" aria-hidden="true" />
-                      设备麦克风
-                    </span>
-                  }
-                  checked={draft.mic_enabled}
-                  onChange={(v) => setDraft({ ...draft, mic_enabled: v })}
+                  label="操作提示音"
+                  checked={draft.prompt_tone}
+                  onChange={(v) => setDraft({ ...draft, prompt_tone: v })}
                 />
-                <div className="mt-2">
-                  <div className="flex items-center justify-between text-[13px]">
-                    <label htmlFor="xz-vol" className="text-muted">
-                      音量
-                    </label>
-                    <span className="tabular text-ink">{draft.volume}%</span>
-                  </div>
-                  <input
-                    id="xz-vol"
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={draft.volume}
-                    onChange={(e) => setDraft({ ...draft, volume: Math.round(Number(e.target.value)) })}
-                    className="range-sky w-full"
-                    style={{ '--range-fill': `${draft.volume}%` } as CSSProperties}
-                  />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between px-1 text-[13px]">
+                  <label htmlFor="xz-vol" className="font-medium text-muted">音量</label>
+                  <span className="tabular text-ink">{draft.volume}%</span>
                 </div>
+                <input
+                  id="xz-vol"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={draft.volume}
+                  onChange={(e) => setDraft({ ...draft, volume: Math.round(Number(e.target.value)) })}
+                  className="range-sky w-full"
+                  style={{ '--range-fill': `${draft.volume}%` } as CSSProperties}
+                />
               </div>
             </fieldset>
 

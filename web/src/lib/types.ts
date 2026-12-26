@@ -353,6 +353,7 @@ export interface DeviceSummary {
   /** A sync was received within the recent window; this is NOT a live control channel. */
   recently_synced: boolean
   connection_state: string
+  presence?: 'online' | 'sleeping' | 'offline'
   battery_percent: number | null
   charging: boolean | null
   power_source: string | null
@@ -380,6 +381,7 @@ export interface DeviceSummary {
 
 export interface DeviceState {
   connection_state: string
+  presence?: 'online' | 'sleeping' | 'offline'
   online: boolean
   ws_online: boolean
   recently_synced: boolean
@@ -547,6 +549,8 @@ export interface DeviceSettings {
     template: string
     template_params: Record<string, unknown>
     orientation_deg: number | 'auto'
+    mount_orientation: 'landscape' | 'portrait'
+    mixed_orientation: 'filter' | 'crop'
     palette_id: string
     dither: string
     dither_params: { strength: number }
@@ -564,7 +568,7 @@ export interface DeviceSettings {
   }
   delivery: { sleep_poll_minutes: number; usb_realtime: boolean; airdrop_enabled: boolean; wake_for_reminders: boolean }
   dnd: { enabled: boolean; start: string; end: string; allow_critical: boolean }
-  playback: { order: string; sources: Array<{ album_id: string; weight?: number }>; asset_ids?: string[]; history_today_first: boolean; favorites_boost: number; no_repeat_last: number; scenes: PlaybackScene[] }
+  playback: { source?: 'photos' | 'storage_library'; order: string; sources: Array<{ album_id: string; weight?: number }>; asset_ids?: string[]; history_today_first: boolean; favorites_boost: number; no_repeat_last: number; scenes: PlaybackScene[] }
   content: { source_ids: string[] }
   buttons: Record<string, { short: string; double: string; long: string }>
   offline: { enabled: boolean; cache_count: number; fallback: string }
@@ -594,7 +598,8 @@ export interface ConfigPreviewResult {
   preview_width?: number
   preview_height?: number
   byte_size: number
-  sha256: string
+  sha256: string | null
+  draft?: boolean
   settings_version_base: number | null
   ctx_summary: Record<string, unknown>
 }
@@ -631,6 +636,7 @@ export interface DeviceQueueResponse {
   upcoming: DeviceQueueAsset[]
   total_eligible: number
   playback: {
+    source?: 'photos' | 'storage_library'
     order: string
     favorites_boost: number
     no_repeat_last: number

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, Check, FolderOpen, ImagePlus, Plus, Trash2, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ArrowDown, ArrowUp, Check, FolderOpen, HardDrive, ImagePlus, Plus, Trash2, X } from 'lucide-react'
 import { Button, ErrorState, Field, InlineNotice, Input, Modal, Tabs } from '../ui'
 import { Thumb } from '../Thumb'
 import { LibraryPhotoPicker } from '../gallery/LibraryPhotoPicker'
@@ -118,6 +119,7 @@ export function DevicePlaybackModal({
   )
 
   const [mode, setMode] = useState<PlayMode>('weighted')
+  const [source, setSource] = useState<'photos' | 'storage_library'>('photos')
   const [albumIds, setAlbumIds] = useState<string[]>([])
   const [albumWeights, setAlbumWeights] = useState<Record<string, number>>({})
   const [assetIds, setAssetIds] = useState<string[]>([])
@@ -132,10 +134,16 @@ export function DevicePlaybackModal({
   const [templateError, setTemplateError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const storageQ = useAsync(
+    (signal) => api.get<{ items?: Array<{ status?: string }> }>(`/devices/${deviceId}/storage`, { signal }),
+    `device-playback-storage:${deviceId}`,
+    { enabled: open && source === 'storage_library' },
+  )
 
   useEffect(() => {
     if (!open || !config) return
     const playback = config.settings.playback || { sources: [], asset_ids: [], order: 'weighted' }
+    setSource(playback.source === 'storage_library' ? 'storage_library' : 'photos')
     const sources = (playback.sources || []).filter((source) => source.album_id)
     const ids = (playback.asset_ids || []).filter(Boolean)
     const singleOnly = sources.length === 0 && ids.length === 1
@@ -342,13 +350,13 @@ export function DevicePlaybackModal({
   async function saveToDevice() {
     if (!canManage || saving || !config) return
     setError(null)
-    if (mode === 'single' && !singleAsset) {
+    if (source === 'photos' && mode === 'single' && !singleAsset) {
       setError('单图播放需要先在下面选择一张照片。')
       return
     }
     setSaving(true)
     try {
-      const selectedAlbumIds = mode === 'single' ? [] : albumIds
+      const selectedAlbumIds = source === 'storage_library' || mode === 'single' ? [] : albumIds
       // The legacy config API requires every source album to be linked first.
       // Linking is idempotent; after it settles we refetch the latest version
       // and write the complete playback selection atomically.
@@ -358,6 +366,7 @@ export function DevicePlaybackModal({
       const latest = await api.get<DeviceConfigResponse>(`/devices/${deviceId}/config`)
       const nextPlayback = {
         ...(latest.settings.playback || {}),
+        source,
         sources: selectedAlbumIds.map((id) => ({
           album_id: id,
           weight: normalizeWeight(albumWeights[id] ?? 1),
@@ -370,7 +379,11 @@ export function DevicePlaybackModal({
         settings: { playback: nextPlayback },
       })
       const label = MODE_OPTIONS.find((option) => option.value === mode)?.title || '轮播'
-      toast.success('播放设置已保存', `之后会按「${label}」选片。当前画面不会立刻更换，下一次切图时生效。`)
+      if (source === 'storage_library') {
+        toast.success('已选择储存卡照片库', '相框会优先本地读取已同步的成片，离线也可用机身按键切图。')
+      } else {
+        toast.success('播放设置已保存', `之后会按「${label}」选片。下一次切图时生效。`)
+      }
       onSaved(updated)
       onClose()
     } catch (err) {
@@ -406,6 +419,20 @@ export function DevicePlaybackModal({
       <fieldset disabled={!canManage || saving || templateBusy} className="flex min-w-0 flex-col gap-5">
         {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
 
+        <Tabs<'photos' | 'storage_library'>
+          ariaLabel="播放源"
+          value={source}
+          onChange={(next) => {
+            setSource(next)
+            setError(null)
+          }}
+          items={[
+            { id: 'photos', label: '图库照片', icon: ImagePlus },
+            { id: 'storage_library', label: '储存卡照片库', icon: HardDrive },
+          ]}
+        />
+
+        <div className={source === 'photos' ? 'contents' : 'hidden'}>
         <section className="flex flex-col gap-3" aria-labelledby="device-play-mode-title">
           <div>
             <h3 id="device-play-mode-title" className="text-[15px] font-medium text-ink">播放方式</h3>
@@ -724,6 +751,40 @@ export function DevicePlaybackModal({
             </p>
           ) : null}
         </section>
+        </div>
+
+        {source === 'storage_library' ? (
+          <section className="rounded-[20px] squircle bg-canvas p-4" aria-labelledby="device-card-playback-title">
+            <div className="flex items-start gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-[14px] squircle bg-surface text-ink shadow-soft">
+                <HardDrive className="size-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h3 id="device-card-playback-title" className="text-[15px] font-medium text-ink">储存卡照片库</h3>
+                <p className="mt-0.5 text-[12px] leading-5 text-quiet">
+                  {storageQ.loading && !storageQ.data
+                    ? '正在读取…'
+                    : `${(storageQ.data?.items ?? []).filter((item) => item.status === 'stored').length} 张已同步到储存卡`}
+                </p>
+              </div>
+              <Link
+                to={`/devices/${deviceId}?tab=storage`}
+                onClick={onClose}
+                className="inline-flex h-9 shrink-0 items-center rounded-full bg-surface px-3.5 text-[12px] font-medium text-ink shadow-soft"
+              >
+                管理
+              </Link>
+            </div>
+            {storageQ.error && !storageQ.data ? (
+              <ErrorState compact error={storageQ.error} onRetry={storageQ.reload} title="储存卡状态加载失败" />
+            ) : null}
+            {(storageQ.data?.items ?? []).filter((item) => item.status === 'stored').length === 0 && !storageQ.loading ? (
+              <p className="mt-3 rounded-[14px] squircle bg-surface px-3.5 py-3 text-[12px] leading-5 text-muted">
+                先到「储存卡」页从图库添加照片；同步完成后即可在这里选择本地轮播。
+              </p>
+            ) : null}
+          </section>
+        ) : null}
       </fieldset>
     </Modal>
   )

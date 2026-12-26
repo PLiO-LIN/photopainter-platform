@@ -35,8 +35,10 @@ from app.models import (
     DeviceConfig,
     DeviceState,
     DeviceSyncCache,
+    DisplayPlan,
     Frame,
     MediaAsset,
+    PhotoPreset,
     StorageBackend,
     StorageObject,
     User,
@@ -45,7 +47,9 @@ from app.models import (
 from app.routers import device_protocol, device_storage, devices
 from app.security import hash_token
 from app.services import device_storage as card_service
+from app.services import device_sync
 from app.services import storage as storage_service
+from app.services.photo_presets import normalize_recipe
 from app.services.device_sync import parse_dt
 from app.services.e6 import FRAME_LEN
 from app.services.settings import default_device_settings, ensure_default_system_settings
@@ -1340,3 +1344,74 @@ def test_foreign_frame_in_report_is_unknown_and_never_leaks_title_or_preview(wor
         f"/api/v1/devices/{world.device.id}/storage/files/{item['id']}/preview"
     )
     assert preview.status_code == 404
+
+
+def test_storage_library_playback_picks_only_matching_mount_orientation(world):
+    cfg = world.db.get(DeviceConfig, world.device.id)
+    cfg.settings = {
+        **cfg.settings,
+        "display": {
+            **cfg.settings["display"],
+            "orientation_deg": "auto",
+            "mount_orientation": "portrait",
+            "mixed_orientation": "filter",
+        },
+        "playback": {**cfg.settings["playback"], "source": "storage_library"},
+    }
+    landscape = make_frame(world, media=world.asset_a)
+    landscape.orientation_deg = 0
+    portrait = make_frame(world, media=world.asset_b)
+    portrait.orientation_deg = 90
+    add_card_file(world, status="stored", frame=landscape, asset=world.asset_a)
+    add_card_file(world, status="stored", frame=portrait, asset=world.asset_b)
+    world.db.commit()
+
+    response = sync(world)
+    assert response.status_code == 200, response.text
+    display = response.json()["display"]
+    assert display["reason"] == "storage_library"
+    assert display["frame"]["frame_id"] == portrait.id
+    assert display["frame"]["template"] == "pure_canvas_v1"
+    # The plan reuses the card frame: no render job and no HTTPS upload.
+    assert display["render_job"] is None
+    state = world.db.get(DeviceState, world.device.id)
+    assert state.current_source == "storage_library"
+
+    queue = client(world, world.owner).get(f"/api/v1/devices/{world.device.id}/queue")
+    assert queue.status_code == 200
+    assert queue.json()["playback"]["source"] == "storage_library"
+
+
+def test_saving_a_photo_preset_replans_the_current_frame(world):
+    state = world.db.get(DeviceState, world.device.id)
+    cfg = world.db.get(DeviceConfig, world.device.id).settings
+    now = datetime.now(timezone.utc)
+    first = device_sync._make_plan(
+        world.db, world.device, state, world.asset_a, cfg, now,
+        "first_sync", "library", play_audio=False,
+    )
+    assert first is not None
+    state.current_plan_id = first.id
+    state.current_asset_id = world.asset_a.id
+    state.current_frame_id = first.frame_id
+    first.status = "applied"
+    recipe = normalize_recipe({
+        "orientation_deg": 0,
+        "template_params": {"fit_mode": "cover", "matte_color": "paper"},
+        "edit": {"brightness": 24, "contrast": 8},
+        "dither": "atkinson", "strength": 0.82,
+        "palette_id": "e6_paper", "auto_enhance": False,
+    })
+    world.db.add(PhotoPreset(
+        asset_id=world.asset_a.id, name="新预设", note="", recipe=recipe,
+        version=1, updated_by_user_id=world.owner.id,
+    ))
+    world.db.flush()
+    results = device_sync.enqueue_photo_preset_refresh(world.db, world.asset_a, now=now)
+    world.db.commit()
+    assert len(results) == 1 and results[0]["queued"] is True
+    refreshed = world.db.get(DisplayPlan, results[0]["plan_id"])
+    assert refreshed.reason == "preset_refresh"
+    assert refreshed.asset_id == world.asset_a.id
+    assert refreshed.frame_id != first.frame_id
+    assert state.current_plan_id == refreshed.id

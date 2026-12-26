@@ -170,6 +170,13 @@ def default_device_settings(db: Session) -> dict:
             "template": "pure_canvas_v1",
             "template_params": {},
             "orientation_deg": "auto",
+            # Physical frame placement and how mismatched photos are treated.
+            # orientation_deg='auto' follows mount_orientation (landscape=0,
+            # portrait=90); explicit 90/180/270 stays available for unusual
+            # mounts. Legacy configs without mount_orientation keep the
+            # previous photo-aspect auto behavior.
+            "mount_orientation": "landscape",
+            "mixed_orientation": "filter",
             "palette_id": "e6_default",
             "dither": DEFAULT_DITHER,
             "dither_params": {"strength": 1.0},
@@ -203,7 +210,7 @@ def default_device_settings(db: Session) -> dict:
             "allow_critical": bool(get_setting(db, "dnd_allow_critical_default")),
         },
         "playback": {
-            "order": "weighted", "sources": [], "asset_ids": [], "history_today_first": True,
+            "source": "photos", "order": "weighted", "sources": [], "asset_ids": [], "history_today_first": True,
             "favorites_boost": 2, "no_repeat_last": 5, "scenes": [],
         },
         "content": {"source_ids": []},
@@ -250,6 +257,10 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
     orientation = display.get("orientation_deg")
     if orientation != "auto" and orientation not in ORIENTATIONS:
         raise _invalid("orientation_deg must be auto, 0, 90, 180 or 270")
+    if display.get("mount_orientation") not in {"landscape", "portrait"}:
+        raise _invalid("display.mount_orientation must be landscape or portrait")
+    if display.get("mixed_orientation") not in {"filter", "crop"}:
+        raise _invalid("display.mixed_orientation must be filter or crop")
     if display.get("palette_id") not in PALETTES:
         raise _invalid(f"palette_id must be one of {', '.join(PALETTE_PROFILES)}")
     if "auto_enhance" in display and not isinstance(display.get("auto_enhance"), bool):
@@ -337,6 +348,8 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
     if buttons.get("KEY", {}).get("long") != "start_provisioning":
         raise _invalid("KEY long press must remain mapped to start_provisioning")
     playback = merged.get("playback") or {}
+    if playback.get("source") not in {"photos", "storage_library"}:
+        raise _invalid("playback.source must be photos or storage_library")
     if not isinstance(playback.get("sources", []), list):
         raise _invalid("playback.sources must be a list")
     if playback.get("order") not in {"shuffle", "weighted", "sequential", "recent"}:

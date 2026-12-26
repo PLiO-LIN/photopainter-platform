@@ -11,6 +11,8 @@ from ..deps import Actor, client_ip, get_current_actor, iso
 from ..errors import APIError, forbidden
 from ..models import MediaAsset, PhotoPreset, utcnow
 from ..services.photo_presets import normalize_recipe, preset_public, photo_preset_for_asset
+from ..services import device_sync
+from ..ws_hub import hub
 from .media import get_owned_asset
 
 router = APIRouter(prefix="/api/v1", tags=["photo-presets"])
@@ -69,8 +71,14 @@ def put_photo_preset(
         row.updated_by_user_id = actor.user.id
         row.updated_at = utcnow()
     db.flush()
+    # If this photo is on a frame right now, the saved recipe should reach the
+    # glass without waiting for the next scheduled refresh.
+    refresh = device_sync.enqueue_photo_preset_refresh(db, asset)
     audit(db, action="photo_preset.update", resource_type="photo_preset", resource_id=asset.id, user_id=actor.user.id,
           details={"version": row.version, "settings": {"orientation_deg": recipe["orientation_deg"], **recipe["template_params"]}}, ip=client_ip(request))
     db.commit()
     db.refresh(row)
-    return {"preset": preset_public(row), "asset": {"id": asset.id, "width": asset.width, "height": asset.height}}
+    for item in refresh:
+        if item.get("queued"):
+            hub.notify_background(item["device_id"], "preset_updated")
+    return {"preset": preset_public(row), "asset": {"id": asset.id, "width": asset.width, "height": asset.height}, "refresh": refresh}

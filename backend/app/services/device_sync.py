@@ -17,7 +17,7 @@ from ..config import settings
 from ..errors import APIError
 from ..models import (
     Album, AlbumItem, DeviceAlbum, AudioDelivery, ContentItem, ContentSource, Device, DeviceAlert, DeviceCollaborator, DeviceCommand,
-    DeviceConfig, DevicePlayHistory, DeviceState, DeviceSyncCache, DeviceSyncLog, DeviceTelemetry,
+    DeviceCardFile, DeviceConfig, DevicePlayHistory, DeviceState, DeviceSyncCache, DeviceSyncLog, DeviceTelemetry,
     DeviceTelemetryHourly, DisplayPlan, FirmwareRelease, FirmwareRollout, FirmwareRolloutDevice, Frame,
     MediaAsset, ScheduledAnnouncement, StorageObject, TakeoverEvent, VoiceClip, utcnow,
 )
@@ -517,12 +517,30 @@ def _eligible_assets(db: Session, device: Device, cfg: dict, *, scene_album_id: 
     if collab_ids:
         visible = visible | ((MediaAsset.owner_user_id.in_(collab_ids)) & (MediaAsset.source_device_id == device.id))
     playback = cfg.get("playback") or {}
+    if playback.get("source") == "storage_library":
+        return []
     # Individually pinned photos from a template queue.  Public/system-album
     # photos stay readable even when their album is not linked to this device.
     pinned_ids = [str(x) for x in (playback.get("asset_ids") or []) if isinstance(x, str) and x.strip()]
     if pinned_ids:
         visible = visible | (MediaAsset.id.in_(pinned_ids) & MediaAsset.id.in_(asset_ids_in_system_albums()))
     assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "active", MediaAsset.media_type == "image", visible)))
+    display = cfg.get("display") or {}
+    mount = display.get("mount_orientation")
+    if (display.get("orientation_deg") == "auto"
+            and display.get("mixed_orientation") == "filter"
+            and mount in ("landscape", "portrait")):
+        def _same_placement(asset: MediaAsset) -> bool:
+            try:
+                w, h = float(asset.width), float(asset.height)
+            except (TypeError, ValueError):
+                return True
+            if w <= 0 or h <= 0:
+                return True
+            if mount == "landscape":
+                return not (h > w * 1.02)
+            return not (w > h * 1.02)
+        assets = [a for a in assets if _same_placement(a)]
     if scene_album_id:
         linked = db.get(DeviceAlbum, (device.id, scene_album_id))
         if linked is None:
@@ -664,6 +682,67 @@ def _pick_asset(db: Session, device: Device, state: DeviceState, cfg: dict, asse
             chosen = rng.choice(pool)
     extras = [a for a in pool if a.id != chosen.id][:3]
     return chosen, extras, on_this_day_years
+
+
+def _pick_card_library_frame(
+    db: Session, device: Device, state: DeviceState, cfg: dict, now: datetime
+) -> tuple[DeviceCardFile | None, Frame | None]:
+    """Choose a durable card-library frame without re-rendering or HTTPS.
+
+    Card frames are already E6R1 payloads. They are eligible only after the
+    storage reconciliation marked the row ``stored`` and their sha/size still
+    match the trusted Frame. Fixed physical placement filters out frames whose
+    baked canvas orientation would appear sideways.
+    """
+    rows = list(db.scalars(select(DeviceCardFile).where(
+        DeviceCardFile.device_id == device.id,
+        DeviceCardFile.status == "stored",
+    )))
+    display = cfg.get("display") or {}
+    mount = display.get("mount_orientation")
+    candidates: list[tuple[DeviceCardFile, Frame]] = []
+    for row in rows:
+        frame = device_storage._trusted_frame_for_row(db, device, row)
+        if frame is None:
+            continue
+        frame_orient = int(frame.orientation_deg or 0) % 360
+        if mount == "portrait" and frame_orient not in (90, 270):
+            continue
+        if mount == "landscape" and frame_orient not in (0, 180):
+            continue
+        candidates.append((row, frame))
+    if not candidates:
+        return None, None
+    pb = cfg.get("playback") or {}
+    no_repeat = max(0, int(pb.get("no_repeat_last") or 5))
+    recent_rows = list(db.scalars(select(DevicePlayHistory).where(
+        DevicePlayHistory.device_id == device.id,
+        DevicePlayHistory.frame_id.is_not(None),
+    ).order_by(DevicePlayHistory.started_at.desc()).limit(max(no_repeat, 20))))
+    recent_ids = {r.frame_id for r in recent_rows if r.frame_id}
+    recent_set = set(list(recent_ids)[:no_repeat]) if no_repeat else set()
+    if state.current_frame_id:
+        recent_set.add(state.current_frame_id)
+    pool = [pair for pair in candidates if pair[1].id not in recent_set]
+    if not pool:
+        pool = [pair for pair in candidates if pair[1].id != state.current_frame_id] or candidates
+    order = pb.get("order") or "weighted"
+    ordered = sorted(candidates, key=lambda pair: (
+        pair[0].stored_at or pair[0].created_at or now, pair[0].id,
+    ))
+    if order == "recent":
+        ordered.reverse()
+    if order in ("shuffle", "weighted"):
+        seed = hashlib.sha256(f"{device.id}:card:{state.current_frame_id}:{int(now.timestamp() // 60)}".encode()).hexdigest()
+        rng = random.Random(int(seed[:16], 16))
+        return rng.choice(pool)
+    if order == "sequential":
+        cur_idx = next((i for i, (_, f) in enumerate(ordered) if f.id == state.current_frame_id), -1)
+        for step in range(1, len(ordered) + 1):
+            cand = ordered[(cur_idx + step) % len(ordered)]
+            if cand in pool:
+                return cand
+    return pool[0]
 
 
 def _audio_descriptor(db: Session, ad: AudioDelivery, frame_id: str | None = None) -> dict | None:
@@ -860,6 +939,50 @@ def enqueue_display_refresh(
     }
 
 
+def enqueue_photo_preset_refresh(db: Session, asset: MediaAsset, *, now: datetime | None = None) -> list[dict]:
+    """Re-render any device currently showing ``asset`` after its preset changed.
+
+    This is a targeted current-screen refresh: no next-photo draw, no playback
+    history advance and no voice replay. Pending plans for the same screen are
+    superseded so an older render cannot arrive after the new recipe.
+    """
+    now = now or utcnow()
+    results: list[dict] = []
+    states = list(db.scalars(select(DeviceState).where(DeviceState.current_asset_id == asset.id).with_for_update()))
+    for state in states:
+        device = db.get(Device, state.device_id)
+        if device is None or state.current_plan_id is None:
+            continue
+        old_plan = db.get(DisplayPlan, state.current_plan_id)
+        if old_plan is None or old_plan.device_id != device.id or old_plan.status not in ("planned", "delivered", "applied"):
+            continue
+        cfg_row = db.get(DeviceConfig, device.id)
+        cfg = cfg_row.settings if cfg_row is not None else default_device_settings(db)
+        pending = old_plan.status in ("planned", "delivered")
+        takeover = None
+        if pending and old_plan.takeover_id:
+            takeover = db.get(TakeoverEvent, old_plan.takeover_id)
+            if takeover is not None and takeover.status not in ("queued", "delivering"):
+                takeover = None
+        plan = _make_plan(
+            db, device, state, asset, cfg, now,
+            "preset_refresh", "preset_refresh",
+            takeover=takeover, template="pure_canvas_v1", play_audio=False,
+        )
+        if plan is None:
+            results.append({"device_id": device.id, "queued": False, "reason": "render_failed"})
+            continue
+        if pending:
+            old_plan.status = "superseded"
+        results.append({
+            "device_id": device.id, "queued": True, "plan_id": plan.id,
+            "frame_id": plan.frame_id, "reason": "preset_refresh",
+            "replaced_pending": pending,
+        })
+    db.flush()
+    return results
+
+
 def _due_announcements(db: Session, device: Device, cfg: dict, now: datetime) -> list[ScheduledAnnouncement]:
     rows = list(db.scalars(select(ScheduledAnnouncement).where(ScheduledAnnouncement.device_id == device.id, ScheduledAnnouncement.enabled == True, ScheduledAnnouncement.status == "pending", ScheduledAnnouncement.run_at <= now).order_by(ScheduledAnnouncement.run_at.asc()).limit(10)))  # noqa: E712
     return rows
@@ -1013,18 +1136,47 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
                 if a is not None and a.status == "active":
                     selected, source, reason = a, ("airdrop" if takeover.kind in ("airdrop", "webhook") else takeover.kind), ("airdrop_next" if takeover.kind in ("airdrop", "webhook") else "takeover")
         if selected is None and takeover is None:
-            assets = _eligible_assets(db, device, cfg, scene_album_id=(active_scene.get("album_id") if active_scene else None))
-            if assets:
-                if state.current_asset_id is None and state.current_frame_id is None:
-                    selected, extras, on_this_day_years = _pick_asset(db, device, state, cfg, assets, now)
-                    source, reason = "library", "first_sync"
-                elif _is_refresh_due(state.last_refresh_at, now, cfg, power_source):
-                    selected, extras, on_this_day_years = _pick_asset(db, device, state, cfg, assets, now)
-                    source, reason = "library", "scheduled_refresh"
+            if (cfg.get("playback") or {}).get("source") == "storage_library":
+                card_row, card_frame = _pick_card_library_frame(db, device, state, cfg, now)
+                if card_frame is not None:
+                    if state.current_frame_id == card_frame.id and state.current_plan_id:
+                        display["reason"] = "waiting"
+                    else:
+                        plan = DisplayPlan(
+                            device_id=device.id, frame_id=card_frame.id, asset_id=card_frame.media_id,
+                            action="show", reason="storage_library", locked=bool(state.locked_asset_id),
+                            source="storage_library", template=card_frame.template, status="planned",
+                            delivered_at=now,
+                        )
+                        db.add(plan); db.flush()
+                        state.current_plan_id = plan.id
+                        state.current_source = "storage_library"
+                        card_asset = db.get(MediaAsset, card_frame.media_id) if card_frame.media_id else None
+                        descriptor = _frame_descriptor(db, card_frame, card_asset)
+                        if descriptor is not None:
+                            display = {
+                                "plan_id": plan.id, "action": "show", "reason": "storage_library",
+                                "locked": bool(state.locked_asset_id), "frame": descriptor,
+                                "render_job": None, "poll_after_ms": None,
+                            }
+                        else:
+                            plan.status = "failed"; plan.error_code = "FRAME_MISSING"
+                            display["reason"] = "storage_library_missing"
                 else:
-                    display["reason"] = "waiting"
+                    display["reason"] = "storage_library_empty"
             else:
-                display["reason"] = "no_content"
+                assets = _eligible_assets(db, device, cfg, scene_album_id=(active_scene.get("album_id") if active_scene else None))
+                if assets:
+                    if state.current_asset_id is None and state.current_frame_id is None:
+                        selected, extras, on_this_day_years = _pick_asset(db, device, state, cfg, assets, now)
+                        source, reason = "library", "first_sync"
+                    elif _is_refresh_due(state.last_refresh_at, now, cfg, power_source):
+                        selected, extras, on_this_day_years = _pick_asset(db, device, state, cfg, assets, now)
+                        source, reason = "library", "scheduled_refresh"
+                    else:
+                        display["reason"] = "waiting"
+                else:
+                    display["reason"] = "no_content"
         if selected is not None:
             extra_assets = extras if (takeover is None and not state.locked_asset_id) else []
             effective_tpl = (takeover.template if takeover and takeover.template else None) or (active_scene.get("template") if active_scene and not takeover else None)

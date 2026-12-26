@@ -20,14 +20,14 @@ from ..deps import (
 from ..errors import APIError, forbidden, not_found
 from ..models import (
     Album, AlbumItem, ApiToken, AudioDelivery, Device, DeviceAlbum, DeviceAlert, DeviceCollaborator,
-    DeviceCommand, DeviceConfig, DeviceConfigRevision, DeviceEnrollment, DeviceGroup, DeviceInvitation,
+    DeviceCardFile, DeviceCommand, DeviceConfig, DeviceConfigRevision, DeviceEnrollment, DeviceGroup, DeviceInvitation,
     DevicePlayHistory, DeviceShareLink, DeviceState, DeviceSyncLog, DeviceTelemetry, DeviceTelemetryHourly,
     DisplayPlan, Frame, MediaAsset, ScheduledAnnouncement, SpecialDate, StorageObject, TakeoverEvent,
     User, VoiceClip, utcnow,
 )
 from ..ratelimit import clear as rl_clear, hit as rl_hit, enforce as rl_enforce
 from ..security import hash_password, hash_token, new_token, sha256_hex
-from ..services import device_sync, render as render_service
+from ..services import device_storage, device_sync, render as render_service
 from ..services.environment import get_environment
 from ..services.public_albums import asset_in_system_album
 from ..services.e6 import FRAME_LEN, SUPPORTED_DITHERS, decode_e6, palette_profiles_public, preview_png_from_codes
@@ -76,6 +76,22 @@ def _device_state_dict(db: Session, device: Device, state: DeviceState | None, c
     # immediate control. Keep the 90s timestamp window as a separate field.
     ws_online = hub.online(device.id)
     recently_synced = _online(state)
+    next_at = state.next_sync_at if state else None
+    if next_at is not None and next_at.tzinfo is None:
+        next_at = next_at.replace(tzinfo=timezone.utc)
+    # Three honest states for the UI:
+    #   online   = live WebSocket doorbell (battery light-sleep standby or USB)
+    #   sleeping = planned battery deep sleep / DND, waiting for next_sync_at
+    #   offline  = the planned wake cycle was missed, or no usable schedule
+    if ws_online:
+        presence = "online"
+    elif state is not None and state.last_seen_at is not None and (
+        (next_at is not None and now <= next_at + timedelta(seconds=120))
+        or (next_at is None and recently_synced)
+    ):
+        presence = "sleeping"
+    else:
+        presence = "offline"
     asset = db.get(MediaAsset, state.current_asset_id) if state and state.current_asset_id else None
     current_asset = None
     if asset is not None and asset.status in ("active", "trashed"):
@@ -102,6 +118,7 @@ def _device_state_dict(db: Session, device: Device, state: DeviceState | None, c
     } if current_frame is not None and current_frame.template in ("pure_canvas_v1", "none") else None
     out = {
         "connection_state": state.connection_state if state else "unknown",
+        "presence": presence,
         "online": ws_online,
         "ws_online": ws_online,
         "recently_synced": recently_synced,
@@ -182,7 +199,7 @@ def device_public(db: Session, user: User, device: Device) -> dict:
         "claimed_at": iso(device.claimed_at), "activated_at": iso(device.activated_at),
         "created_at": iso(device.created_at), "last_seen_at": iso(device.last_seen_at),
         "online": st["online"], "ws_online": st["ws_online"], "recently_synced": st["recently_synced"],
-        "connection_state": st["connection_state"],
+        "connection_state": st["connection_state"], "presence": st["presence"],
         "battery_percent": st["battery_percent"], "charging": st["charging"], "power_source": st["power_source"],
         "current_asset": st["current_asset"], "current_plan": st["current_plan"], "current_frame": st["current_frame"],
         "last_refresh_at": st["last_refresh_at"], "next_sync_at": st["next_sync_at"], "next_sync_reason": st["next_sync_reason"],
@@ -568,6 +585,7 @@ class ConfigPreviewIn(BaseModel):
     template: str | None = None
     template_params: dict | None = None
     include_original: bool = True
+    draft: bool = False
 
 
 @router.post("/devices/{device_id}/config/preview")
@@ -601,7 +619,8 @@ def config_preview(device_id: str, payload: ConfigPreviewIn, actor: Actor = Depe
     result = render_service.render_composition(
         db, asset=asset, owner_user_id=actor.user.id, config=validated,
         template=tpl_id, template_params=payload.template_params,
-        fetch_weather=True, include_original=payload.include_original, device_state=state,
+        fetch_weather=True, include_original=payload.include_original and not payload.draft,
+        device_state=state, draft=payload.draft,
     )
     return {
         "preview_data_url": render_service.preview_data_url(result),
@@ -611,7 +630,9 @@ def config_preview(device_id: str, payload: ConfigPreviewIn, actor: Actor = Depe
         "asset_id": asset.id if asset else None,
         "template": result["template"], "dither": result["dither"], "palette_id": result["palette_id"],
         "orientation_deg": result["orientation_deg"], "preview_width": result["preview_width"], "preview_height": result["preview_height"],
-        "byte_size": len(result["frame_bytes"]), "sha256": __import__("hashlib").sha256(result["frame_bytes"]).hexdigest(),
+        "draft": bool(result.get("draft")),
+        "byte_size": len(result["frame_bytes"]) if result.get("frame_bytes") else 0,
+        "sha256": __import__("hashlib").sha256(result["frame_bytes"]).hexdigest() if result.get("frame_bytes") else None,
         "settings_version_base": cfg.version if cfg else None, "ctx_summary": result["ctx_summary"],
     }
 
@@ -665,7 +686,17 @@ def get_device_queue(device_id: str, limit: int = Query(12, ge=1, le=30), actor:
             "created_at": iso(e.created_at),
         })
 
-    eligible = device_sync._eligible_assets(db, device, settings_dict)
+    if pb.get("source") == "storage_library":
+        eligible = []
+        for row in db.scalars(select(DeviceCardFile).where(
+            DeviceCardFile.device_id == device.id, DeviceCardFile.status == "stored",
+        )):
+            frame = device_storage._trusted_frame_for_row(db, device, row)
+            asset = db.get(MediaAsset, frame.media_id) if frame is not None and frame.media_id else None
+            if asset is not None and asset.status == "active" and asset.media_type == "image":
+                eligible.append(asset)
+    else:
+        eligible = device_sync._eligible_assets(db, device, settings_dict)
     no_repeat = max(0, int(pb.get("no_repeat_last") or 5))
     recent_rows = list(db.scalars(
         select(DevicePlayHistory)
@@ -703,6 +734,7 @@ def get_device_queue(device_id: str, limit: int = Query(12, ge=1, le=30), actor:
         "upcoming": [item for item in (_asset_item(a) for a in upcoming_assets) if item is not None],
         "total_eligible": len(eligible),
         "playback": {
+            "source": pb.get("source") or "photos",
             "order": order,
             "favorites_boost": pb.get("favorites_boost", 2),
             "no_repeat_last": no_repeat,

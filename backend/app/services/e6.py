@@ -244,6 +244,19 @@ def _palette_table(palette_id: str = "e6_default") -> tuple[np.ndarray, np.ndarr
     return lut, pal_lin, pal_u8
 
 
+def warm_runtime_caches() -> None:
+    """Build calibrated palette and gamut LUTs once during API startup.
+
+    Without this, the first preview after every worker restart pays ~1 s of
+    pure NumPy table construction. Running it in a worker thread keeps the
+    event loop responsive while startup completes.
+    """
+    for pid in PALETTE_PROFILES:
+        _lut, pal_lin, _pal_u8 = _palette_table(pid)
+        _gamut_lut(pal_lin)
+    _blue_noise_64()
+
+
 def _blue_noise_64() -> np.ndarray:
     """Deterministic 64x64 blue-noise-like threshold mask in [-0.5, 0.5].
 

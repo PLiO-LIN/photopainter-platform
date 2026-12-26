@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Bot,
@@ -39,7 +39,6 @@ import type {
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
 
-// Keep these labels and hints in sync with PhotoEditorModal.tsx.
 const FIT_OPTIONS = [
   { value: 'cover', label: '铺满 · 居中裁切', hint: '居中裁切铺满画框，保留现有构图。' },
   { value: 'contain', label: '完整保留 · 留边', hint: '完整保留画面，用选定衬边补齐空余。' },
@@ -193,36 +192,89 @@ export function DeviceDisplayModal({
     result: null,
     error: null,
   })
+  const previewSeqRef = useRef(0)
+  const finalSeqRef = useRef(0)
+  const pendingDisplayRef = useRef<DeviceSettings['display'] | null>(null)
+  const pendingAssetRef = useRef('')
+  const dirtyRef = useRef(false)
+  const draftInFlightRef = useRef(false)
+  const lastDraftAtRef = useRef(0)
+  const finalTimerRef = useRef<number | null>(null)
 
+  // Final full-resolution request after the sliders settle.
   useEffect(() => {
     if (!open || !draft) return
-    let alive = true
-    const ac = new AbortController()
+    const seq = ++previewSeqRef.current
+    pendingDisplayRef.current = draft.display
+    pendingAssetRef.current = sampleAssetId
+    dirtyRef.current = true
     setPreview((prev) => ({ loading: true, result: prev.result, error: null }))
-    const timer = window.setTimeout(async () => {
+    if (finalTimerRef.current !== null) window.clearTimeout(finalTimerRef.current)
+    finalTimerRef.current = window.setTimeout(async () => {
+      finalTimerRef.current = null
+      const display = pendingDisplayRef.current
+      if (!display) return
+      dirtyRef.current = false
       try {
         const res = await api.post<ConfigPreviewResult>(
           `/devices/${deviceId}/config/preview`,
           {
-            settings: { display: draft.display },
-            asset_id: sampleAssetId || undefined,
+            settings: { display },
+            asset_id: pendingAssetRef.current || undefined,
             include_original: true,
+            draft: false,
           },
-          { signal: ac.signal },
         )
-        if (alive) setPreview({ loading: false, result: res, error: null })
+        if (seq !== previewSeqRef.current) return
+        finalSeqRef.current = seq
+        setPreview({ loading: false, result: res, error: null })
       } catch (err) {
-        if (!alive) return
-        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (seq !== previewSeqRef.current) return
         setPreview((prev) => ({ loading: false, result: prev.result, error: errorMessage(err) }))
       }
-    }, 340)
+    }, 380)
     return () => {
-      alive = false
-      window.clearTimeout(timer)
-      ac.abort()
+      if (finalTimerRef.current !== null) {
+        window.clearTimeout(finalTimerRef.current)
+        finalTimerRef.current = null
+      }
     }
-  }, [open, deviceId, previewKey, draft, sampleAssetId])
+  }, [open, deviceId, previewKey, draft?.display, sampleAssetId])
+
+  // Leading/throttled half-resolution draft while dragging. It never cancels
+  // the final full render; stale draft responses are ignored by sequence.
+  useEffect(() => {
+    if (!open) return
+    const interval = window.setInterval(async () => {
+      if (!dirtyRef.current || draftInFlightRef.current) return
+      const now = performance.now()
+      if (now - lastDraftAtRef.current < 80) return
+      const display = pendingDisplayRef.current
+      if (!display) return
+      const seq = previewSeqRef.current
+      draftInFlightRef.current = true
+      lastDraftAtRef.current = now
+      try {
+        const res = await api.post<ConfigPreviewResult>(
+          `/devices/${deviceId}/config/preview`,
+          {
+            settings: { display },
+            asset_id: pendingAssetRef.current || undefined,
+            include_original: false,
+            draft: true,
+          },
+        )
+        if (seq === previewSeqRef.current && finalSeqRef.current !== seq) {
+          setPreview((prev) => ({ loading: true, result: res, error: prev.error }))
+        }
+      } catch {
+        // The final request owns error reporting; keep the last good image.
+      } finally {
+        draftInFlightRef.current = false
+      }
+    }, 80)
+    return () => window.clearInterval(interval)
+  }, [open, deviceId])
 
   if (!draft || !config) return null
 
@@ -355,7 +407,7 @@ export function DeviceDisplayModal({
                   {(config.options.orientations || ['auto', 0, 90, 180, 270]).map((o) => (
                     <option key={String(o)} value={String(o)}>
                       {o === 'auto'
-                        ? '自动（按照片比例）'
+                        ? '自动（跟随相框摆放）'
                         : o === 0
                           ? '横屏 0°'
                           : o === 90
@@ -367,6 +419,43 @@ export function DeviceDisplayModal({
                   ))}
                 </Select>
               </Field>
+
+              {draft.display.orientation_deg === 'auto' ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="相框摆放" htmlFor="dev-disp-mount">
+                      <Select
+                        id="dev-disp-mount"
+                        value={draft.display.mount_orientation || 'landscape'}
+                        onChange={(e) => patchDisplay({ mount_orientation: e.target.value as 'landscape' | 'portrait' })}
+                      >
+                        <option value="landscape">横放</option>
+                        <option value="portrait">竖放</option>
+                      </Select>
+                    </Field>
+                    <Field label="异方向照片" htmlFor="dev-disp-mixed">
+                      <Select
+                        id="dev-disp-mixed"
+                        value={draft.display.mixed_orientation || 'filter'}
+                        onChange={(e) => {
+                          const mixed = e.target.value as 'filter' | 'crop'
+                          if (mixed === 'crop') {
+                            patchDisplay({
+                              mixed_orientation: mixed,
+                              template_params: { ...(draft.display.template_params || {}), fit_mode: 'cover' },
+                            })
+                          } else {
+                            patchDisplay({ mixed_orientation: mixed })
+                          }
+                        }}
+                      >
+                        <option value="filter">只播同方向照片</option>
+                        <option value="crop">居中裁切铺满</option>
+                      </Select>
+                    </Field>
+                  </div>
+                </>
+              ) : null}
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="照片适配" htmlFor="dev-fit">

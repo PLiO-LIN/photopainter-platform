@@ -39,6 +39,15 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("startup seed failed")
         raise
+    try:
+        from .services import e6
+        started = time.perf_counter()
+        await asyncio.to_thread(e6.warm_runtime_caches)
+        logger.info("E6 palette/gamut LUT prewarm finished in %.0f ms", (time.perf_counter() - started) * 1000)
+    except Exception:
+        # A prewarm problem must never prevent the API from serving requests;
+        # the lazy tables will still be built on the first preview.
+        logger.exception("E6 prewarm failed")
     logger.info("PhotoPainter %s started (env=%s)", settings.app_version, settings.app_env)
     try:
         yield

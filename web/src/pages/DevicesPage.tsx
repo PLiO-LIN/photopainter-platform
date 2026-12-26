@@ -20,6 +20,7 @@ import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
 import { cx } from '../lib/format'
 import { useAsync, useDocumentTitle } from '../lib/hooks'
+import { devicePresence, nextWakeLabel, presenceLabel } from '../lib/devicePresence'
 import type { ActionMessage, DeviceSummary } from '../lib/types'
 
 export default function DevicesPage() {
@@ -134,13 +135,13 @@ export default function DevicesPage() {
                     orientation={d.current_frame?.orientation_deg ?? photoOrientation(d.current_asset?.width, d.current_asset?.height)}
                     className="mx-auto max-w-[340px] transition-transform duration-500 group-hover:scale-[1.015]"
                   />
-                  <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-white/92 px-2.5 py-1 text-[11px] font-medium text-ink shadow-soft backdrop-blur">
-                    {d.online ? (
+                  <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-white/92 px-2.5 py-1 text-[11px] font-medium text-ink shadow-soft backdrop-blur" title={devicePresence(d) === 'sleeping' ? nextWakeLabel(d.next_sync_at) : undefined}>
+                    {devicePresence(d) === 'online' ? (
                       <Wifi className="size-3 text-success" aria-hidden="true" />
                     ) : (
-                      <WifiOff className={d.recently_synced ? 'size-3 text-[#a16a00]' : 'size-3 text-quiet'} aria-hidden="true" />
+                      <WifiOff className={devicePresence(d) === 'sleeping' ? 'size-3 text-[#a16a00]' : 'size-3 text-quiet'} aria-hidden="true" />
                     )}
-                    {d.online ? '在线' : d.recently_synced ? '最近同步' : '离线'}
+                    {presenceLabel(devicePresence(d))}
                   </span>
                   {d.locked_asset ? (
                     <span className="absolute top-3 right-3 flex size-7 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur" aria-label="已锁定">
@@ -161,6 +162,10 @@ export default function DevicesPage() {
                       </span>
                     ) : null}
                   </div>
+
+                  {devicePresence(d) === 'sleeping' ? (
+                    <p className="mt-0.5 text-[11px] leading-4 text-quiet">{nextWakeLabel(d.next_sync_at)}</p>
+                  ) : null}
 
                   <div className="mt-4 flex items-center gap-2">
                     {canManage ? (

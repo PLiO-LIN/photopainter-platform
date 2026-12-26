@@ -89,6 +89,7 @@ def test_recent_sync_without_live_channel_is_not_online():
     assert out["online"] is False
     assert out["ws_online"] is False
     assert out["recently_synced"] is True
+    assert out["presence"] == "sleeping"
 
 
 def test_live_channel_is_online_even_before_first_sync():
@@ -120,6 +121,25 @@ def test_disconnected_device_after_old_sync_is_not_online_or_recent():
     out = _public(device_id, _state(last_seen_at=utcnow() - timedelta(seconds=91)))
     assert out["online"] is False
     assert out["recently_synced"] is False
+    assert out["presence"] == "offline"
+
+
+def test_three_state_presence_uses_the_planned_wake_cycle():
+    device_id = "presence-sleep-cycle"
+    _clear_live(device_id)
+    future = _state(next_sync_at=utcnow() + timedelta(minutes=20))
+    assert _public(device_id, future)["presence"] == "sleeping"
+    missed = _state(next_sync_at=utcnow() - timedelta(minutes=5), last_seen_at=utcnow() - timedelta(minutes=30))
+    assert _public(device_id, missed)["presence"] == "offline"
+    _set_live(device_id)
+    try:
+        assert _public(device_id, future)["presence"] == "online"
+    finally:
+        _clear_live(device_id)
+
+
+def test_websocket_presence_ttl_covers_48s_heartbeat_with_network_jitter():
+    assert ws_hub.PRESENCE_TTL_SECONDS >= 120
 
 
 def test_old_sync_window_boundary_is_exclusive_enough_for_ui():
