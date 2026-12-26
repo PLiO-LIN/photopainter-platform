@@ -592,6 +592,19 @@ bool restore_after_overlay(void) {
     uint32_t ms = 0;
     if (cloud_display_reapply_stage(g_display_state.frame_id, g_display_state.sha256, &ms, err, sizeof(err))) return true;
     if (cloud_display_cached_show(g_display_state.frame_id, g_display_state.sha256, &ms, err, sizeof(err))) return true;
+    /* A card-library frame is durable on SD but is not part of the rolling
+     * offline cache. After an OTA trial/pairing overlay it must be restored
+     * from the verified library copy, otherwise the "正在验证新固件" screen
+     * would remain on the panel until the next scheduled picture change. */
+    cloud_frame_t library_frame = {};
+    snprintf(library_frame.frame_id, sizeof(library_frame.frame_id), "%s", g_display_state.frame_id);
+    snprintf(library_frame.asset_id, sizeof(library_frame.asset_id), "%s", g_display_state.asset_id);
+    snprintf(library_frame.sha256, sizeof(library_frame.sha256), "%s", g_display_state.sha256);
+    library_frame.byte_size = 192032;
+    if (cloud_display_library_show(&library_frame, &ms, err, sizeof(err))) {
+        ESP_LOGI(TAG, "overlay restored from verified card library");
+        return true;
+    }
     ESP_LOGW(TAG, "overlay restore failed (%s); keeping current screen", err);
     return false;
 }

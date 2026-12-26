@@ -10,7 +10,7 @@ menu "PhotoPainter Cloud"
 
     config CLOUD_FIRMWARE_VERSION
         string "Semantic version reported by this firmware build"
-        default "2.6.1-cloud.6"
+        default "2.6.1-cloud.7"
         help
             Must exactly equal the version of the matching published OTA
             release manifest when this image is uploaded. The running image
@@ -19,7 +19,7 @@ menu "PhotoPainter Cloud"
 
     config CLOUD_FIRMWARE_BUILD
         string "Human-readable firmware build identifier"
-        default "20261226.4"
+        default "20261226.5"
 
     config CLOUD_WIFI_PS_MAX_MODEM
         bool "Use WIFI_PS_MAX_MODEM for connected standby"
