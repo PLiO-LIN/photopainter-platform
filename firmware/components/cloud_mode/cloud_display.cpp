@@ -170,16 +170,11 @@ bool cache_index_write(const CacheEntry *entries, int count) {
     return replace_file(kIndexTmp, kIndexName);
 }
 
-bool stage_from_file(const char *frame_id, const char *sha256, char *error_code, size_t error_size) {
-    if (g_frame == nullptr || !cloud_frame_id_valid(frame_id)) {
-        snprintf(error_code, error_size, "FRAME_DESC_INVALID");
-        return false;
-    }
-    char path[220];
-    frame_path(path, sizeof(path), frame_id);
+bool stage_from_path(const char *path, const char *sha256, const char *missing_code,
+                     char *error_code, size_t error_size) {
     FILE *f = fopen(path, "rb");
     if (f == nullptr) {
-        snprintf(error_code, error_size, "FRAME_NOT_CACHED");
+        snprintf(error_code, error_size, "%s", missing_code ? missing_code : "FRAME_NOT_CACHED");
         return false;
     }
     size_t got = fread(g_frame, 1, kFrameBytes, f);
@@ -199,6 +194,16 @@ bool stage_from_file(const char *frame_id, const char *sha256, char *error_code,
         return false;
     }
     return true;
+}
+
+bool stage_from_file(const char *frame_id, const char *sha256, char *error_code, size_t error_size) {
+    if (g_frame == nullptr || !cloud_frame_id_valid(frame_id)) {
+        snprintf(error_code, error_size, "FRAME_DESC_INVALID");
+        return false;
+    }
+    char path[220];
+    frame_path(path, sizeof(path), frame_id);
+    return stage_from_path(path, sha256, "FRAME_NOT_CACHED", error_code, error_size);
 }
 
 bool apply_stage(uint32_t *refresh_ms, char *error_code, size_t error_size) {
@@ -594,6 +599,43 @@ bool library_store_current(const char *frame_id, const char *asset_id, const cha
     return true;
 }
 
+bool library_index_ensure(const char *frame_id, const char *asset_id, const char *sha256) {
+    CacheEntry *entries = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * kLibraryMaxFiles, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (entries == nullptr) return false;
+    int count = library_index_read(entries, (int)kLibraryMaxFiles);
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(entries[i].frame_id, frame_id) == 0 &&
+            strcmp(entries[i].sha256, sha256) == 0) {
+            heap_caps_free(entries);
+            return true;
+        }
+    }
+    if (count >= (int)kLibraryMaxFiles) {
+        heap_caps_free(entries);
+        return false;
+    }
+    CacheEntry *out = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * kLibraryMaxFiles, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (out == nullptr) {
+        heap_caps_free(entries);
+        return false;
+    }
+    memset(&out[0], 0, sizeof(CacheEntry));
+    snprintf(out[0].frame_id, sizeof(out[0].frame_id), "%s", frame_id);
+    snprintf(out[0].sha256, sizeof(out[0].sha256), "%s", sha256);
+    copy_asset_id(out[0].asset_id, sizeof(out[0].asset_id), asset_id);
+    int out_count = 1;
+    for (int i = 0; i < count && out_count < (int)kLibraryMaxFiles; ++i) {
+        if (strcmp(entries[i].frame_id, frame_id) == 0) continue;
+        out[out_count++] = entries[i];
+    }
+    bool ok = library_index_write(out, out_count);
+    heap_caps_free(out);
+    heap_caps_free(entries);
+    return ok;
+}
+
 } // namespace
 
 bool cloud_display_library_upload(const cloud_frame_t *frame, char *error_code, size_t error_size) {
@@ -662,6 +704,39 @@ bool cloud_display_library_upload(const cloud_frame_t *frame, char *error_code, 
     }
     return library_store_current(frame->frame_id, frame->asset_id, frame->sha256,
                                  error_code, error_size);
+}
+
+bool cloud_display_library_show(const cloud_frame_t *frame, uint32_t *refresh_ms,
+                                char *error_code, size_t error_size) {
+    if (error_code && error_size) error_code[0] = '\0';
+    if (refresh_ms) *refresh_ms = 0;
+    if (!g_ready || frame == nullptr || !cloud_frame_id_valid(frame->frame_id) ||
+        !cloud_sha256_hex_valid(frame->sha256) || frame->byte_size != kFrameBytes) {
+        if (error_code && error_size) snprintf(error_code, error_size, "FRAME_DESC_INVALID");
+        return false;
+    }
+    CloudStorageLease sd;
+    if (!sd.ok()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "LIBRARY_SD_UNAVAILABLE");
+        return false;
+    }
+    char path[220];
+    library_frame_path(path, sizeof(path), frame->frame_id);
+    struct stat st {};
+    if (stat(path, &st) != 0 || st.st_size != (long)kFrameBytes) {
+        if (error_code && error_size) snprintf(error_code, error_size, "LIBRARY_MISS");
+        return false;
+    }
+    /* This reads the card copy and verifies the exact server-published SHA-256
+     * and E6R1 structure before touching the panel. No HTTPS transfer occurs. */
+    if (!stage_from_path(path, frame->sha256, "LIBRARY_MISS", error_code, error_size)) return false;
+    if (!apply_stage(refresh_ms, error_code, error_size)) return false;
+    /* Keep the local index in sync for offline physical-button cycling even
+     * if the card was written by an older firmware. */
+    library_index_ensure(frame->frame_id, frame->asset_id, frame->sha256);
+    ESP_LOGI(TAG, "library local show frame=%s refresh_ms=%lu", frame->frame_id,
+             refresh_ms ? (unsigned long)*refresh_ms : 0UL);
+    return true;
 }
 
 bool cloud_display_prefetch_cache(const cloud_frame_t *frame, uint32_t max_count,
@@ -792,6 +867,66 @@ bool cloud_display_cycle_cache(int direction, cloud_display_state_t *state, uint
                            sizeof(state->last_refresh_at));
     heap_caps_free(entries);
     cloud_display_state_save(state);
+    return true;
+}
+
+bool cloud_display_cycle_library(int direction, cloud_display_state_t *state,
+                                 uint32_t *refresh_ms, char *error_code, size_t error_size) {
+    if (error_code && error_size) error_code[0] = '\0';
+    if (refresh_ms) *refresh_ms = 0;
+    CloudStorageLease sd;
+    if (!sd.ok()) {
+        if (error_code && error_size) snprintf(error_code, error_size, "LIBRARY_SD_UNAVAILABLE");
+        return false;
+    }
+    CacheEntry *entries = static_cast<CacheEntry *>(heap_caps_malloc(
+        sizeof(CacheEntry) * kLibraryMaxFiles, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (entries == nullptr) {
+        if (error_code && error_size) snprintf(error_code, error_size, "LIBRARY_OOM");
+        return false;
+    }
+    int count = library_index_read(entries, (int)kLibraryMaxFiles);
+    if (count <= 0 || state == nullptr) {
+        heap_caps_free(entries);
+        if (error_code && error_size) snprintf(error_code, error_size, "LIBRARY_EMPTY");
+        return false;
+    }
+    int current = -1;
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(entries[i].frame_id, state->frame_id) == 0) {
+            current = i;
+            break;
+        }
+    }
+    int idx = current >= 0
+                  ? (current + (direction >= 0 ? 1 : -1) + count) % count
+                  : (direction >= 0 ? 0 : count - 1);
+    if (current >= 0 && idx == current) {
+        heap_caps_free(entries);
+        if (error_code && error_size) snprintf(error_code, error_size, "LIBRARY_SINGLE");
+        return false;
+    }
+    char path[220];
+    library_frame_path(path, sizeof(path), entries[idx].frame_id);
+    if (!stage_from_path(path, entries[idx].sha256, "LIBRARY_MISS", error_code, error_size)) {
+        heap_caps_free(entries);
+        return false;
+    }
+    if (!apply_stage(refresh_ms, error_code, error_size)) {
+        heap_caps_free(entries);
+        return false;
+    }
+    snprintf(state->frame_id, sizeof(state->frame_id), "%s", entries[idx].frame_id);
+    snprintf(state->asset_id, sizeof(state->asset_id), "%s", entries[idx].asset_id);
+    snprintf(state->plan_id, sizeof(state->plan_id), "%s", "");
+    snprintf(state->sha256, sizeof(state->sha256), "%s", entries[idx].sha256);
+    state->last_refresh_epoch = (int64_t)time(nullptr);
+    state->refresh_ms = refresh_ms ? *refresh_ms : 0;
+    cloud_epoch_to_iso8601(state->last_refresh_epoch, state->last_refresh_at,
+                           sizeof(state->last_refresh_at));
+    heap_caps_free(entries);
+    cloud_display_state_save(state);
+    ESP_LOGI(TAG, "library offline cycle frame=%s", state->frame_id);
     return true;
 }
 

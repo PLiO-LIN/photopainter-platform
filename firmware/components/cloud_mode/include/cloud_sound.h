@@ -40,6 +40,10 @@ bool cloud_sound_render_pcm(cloud_sound_cue_t cue, uint32_t start_frame,
  * ES8311 itself is still brought up lazily on the first playback.
  */
 bool cloud_sound_init(void);
+/* Apply the real device audio policy (speaker switch, prompt-tone switch,
+ * volume 0..100). Disabled or zero-volume cues are dropped without touching
+ * the codec, so the hardware switches actually mean silence. */
+void cloud_sound_set_policy(bool speaker_enabled, bool prompt_tone, uint32_t volume);
 /* Enqueue a cue without blocking the button/UI/network task. */
 bool cloud_sound_play(cloud_sound_cue_t cue);
 /* Wait until queued cues finish playing; used before a planned restart. */

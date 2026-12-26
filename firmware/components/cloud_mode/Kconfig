@@ -10,7 +10,7 @@ menu "PhotoPainter Cloud"
 
     config CLOUD_FIRMWARE_VERSION
         string "Semantic version reported by this firmware build"
-        default "2.6.1-cloud.4"
+        default "2.6.1-cloud.5"
         help
             Must exactly equal the version of the matching published OTA
             release manifest when this image is uploaded. The running image
@@ -19,7 +19,24 @@ menu "PhotoPainter Cloud"
 
     config CLOUD_FIRMWARE_BUILD
         string "Human-readable firmware build identifier"
-        default "20261226.2"
+        default "20261226.3"
+
+    config CLOUD_WIFI_PS_MAX_MODEM
+        bool "Use WIFI_PS_MAX_MODEM for connected standby"
+        default y
+        help
+            Lets the station stay asleep longer between DTIM beacons. Keep
+            the listen interval short so a server WebSocket hint still wakes
+            the frame within a couple of seconds. Disable to fall back to
+            WIFI_PS_MIN_MODEM without rebuilding the rest of the firmware.
+
+    config CLOUD_WIFI_LISTEN_INTERVAL
+        int "Station listen interval (beacons)"
+        range 1 10
+        default 3
+        help
+            AP buffers unicast frames for this many beacons while the radio
+            sleeps. 3 balances battery standby and remote wake latency.
 
     config CLOUD_POWER_DIAGNOSTICS
         bool "Dump ESP-IDF PM lock/sleep counters for battery diagnostics"

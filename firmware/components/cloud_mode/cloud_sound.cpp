@@ -1,5 +1,6 @@
 #include "cloud_sound.h"
 
+#include <atomic>
 #include <cstdint>
 
 #include "button_bsp.h"
@@ -17,13 +18,15 @@ const char *TAG = "cloud_sound";
 constexpr UBaseType_t kQueueDepth = 8;
 constexpr UBaseType_t kSoundTaskStack = 8192;
 constexpr UBaseType_t kSoundTaskPriority = 4;
-constexpr int kCueVolume = 80;  /* fixed operational feedback volume (0-100) */
+constexpr uint8_t kDefaultCueVolume = 55;
 constexpr EventBits_t kIdleBit = BIT0;
 
 QueueHandle_t s_queue = nullptr;
 EventGroupHandle_t s_idle = nullptr;
 SemaphoreHandle_t s_state_lock = nullptr;
 bool s_inited = false;
+std::atomic<bool> s_cue_enabled{true};
+std::atomic<uint8_t> s_cue_volume{kDefaultCueVolume};
 
 bool fill_cue_pcm(void *ctx, uint32_t frame_offset, int16_t *stereo_out,
                   uint32_t frame_count) {
@@ -32,11 +35,14 @@ bool fill_cue_pcm(void *ctx, uint32_t frame_offset, int16_t *stereo_out,
 }
 
 void play_cue(cloud_sound_cue_t cue) {
+    if (!s_cue_enabled.load()) return;
+    const uint8_t volume = s_cue_volume.load();
+    if (volume == 0) return;
     uint8_t raw = static_cast<uint8_t>(cue);
     const uint32_t frames = cloud_sound_cue_frames(cue);
     char err[32] = {0};
     const bool ok = cloud_audio_play_pcm(CLOUD_SOUND_SAMPLE_RATE, frames, fill_cue_pcm, &raw,
-                                         kCueVolume, err, sizeof(err));
+                                         (int)volume, err, sizeof(err));
     if (ok) {
         ESP_LOGI(TAG, "cue=%s frames=%lu ok=1", cloud_sound_cue_name(cue),
                  (unsigned long)frames);
@@ -91,13 +97,23 @@ extern "C" bool cloud_sound_init(void) {
     }
     s_inited = true;
     Custom_SetGP4LongCallback(on_gp4_long_press);
-    ESP_LOGI(TAG, "cues ready: %d motifs, volume=%d", (int)CLOUD_SOUND_COUNT, kCueVolume);
+    ESP_LOGI(TAG, "cues ready: %d motifs, default volume=%d", (int)CLOUD_SOUND_COUNT,
+             (int)kDefaultCueVolume);
     return true;
+}
+
+extern "C" void cloud_sound_set_policy(bool speaker_enabled, bool prompt_tone, uint32_t volume) {
+    if (volume > 100) volume = 100;
+    const bool enabled = speaker_enabled && prompt_tone && volume > 0;
+    s_cue_enabled.store(enabled);
+    s_cue_volume.store((uint8_t)volume);
+    ESP_LOGI(TAG, "cue policy enabled=%d volume=%lu", (int)enabled, (unsigned long)volume);
 }
 
 extern "C" bool cloud_sound_play(cloud_sound_cue_t cue) {
     if (!s_inited || s_queue == nullptr) return false;
     if ((int)cue < 0 || cue >= CLOUD_SOUND_COUNT) return false;
+    if (!s_cue_enabled.load() || s_cue_volume.load() == 0) return false;
     bool sent = false;
     if (xSemaphoreTake(s_state_lock, pdMS_TO_TICKS(20)) == pdTRUE) {
         const uint8_t raw = static_cast<uint8_t>(cue);

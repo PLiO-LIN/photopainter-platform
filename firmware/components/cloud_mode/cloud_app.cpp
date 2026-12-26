@@ -80,11 +80,19 @@ int64_t g_ws_attempt_us = 0;
 int64_t g_last_ws_heartbeat_us = 0;
 int64_t g_last_power_poll_us = 0;
 int64_t g_last_pm_dump_us = 0;
+int64_t g_last_wifi_retry_us = 0;
+bool g_dnd_active = false;
 
-constexpr int64_t kWsConnectGraceUs = 30LL * 1000000LL;
+/* Home routers commonly take 60-90 s to reboot. Keep the doorbell channel
+ * trying for that window, then let battery standby fall back to deep sleep. */
+constexpr int64_t kWsConnectGraceUs = 95LL * 1000000LL;
 constexpr int64_t kStandbyPollUs = 1000000LL;
 constexpr int64_t kPowerPollUs = 5LL * 1000000LL;
-constexpr int64_t kHeartbeatUs = 15LL * 1000000LL;
+/* Single application-level keepalive. The server presence TTL is 135 s, so
+ * one missed heartbeat is tolerated without two radio wake-ups per minute. */
+constexpr int64_t kHeartbeatUs = 48LL * 1000000LL;
+constexpr int64_t kWifiRetryIntervalUs = 5LL * 1000000LL;
+constexpr int kWifiConnectTimeoutMs = 15000;
 
 bool voice_policy_allowed(const cloud_settings_t &s) {
     /* Both switches are required: disabling native AI or the microphone must
@@ -651,6 +659,7 @@ void apply_config(const cJSON *config) {
         }
         g_settings = ns;
         g_config_version = ver;
+        cloud_sound_set_policy(ns.audio_speaker_enabled, ns.audio_prompt_tone, ns.audio_volume);
         bool voice_now = voice_policy_allowed(ns);
         if (voice_now != g_voice_runtime_enabled) {
             g_voice_runtime_enabled = voice_now;
@@ -761,12 +770,23 @@ void process_display(const cJSON *display) {
     bool ok = same;
     char err[48] = {0};
     if (!same) {
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            err[0] = '\0';
-            ok = cloud_display_download_show(&frame, &refresh_ms, err, sizeof(err));
-            if (ok) break;
-            if (strcmp(err, "FRAME_HTTP") != 0 && strcmp(err, "FRAME_DOWNLOAD") != 0) break;
-            vTaskDelay(pdMS_TO_TICKS(700));
+        /* A frame already durable in the user-managed card library is loaded
+         * locally after SHA-256 verification: zero network traffic and no
+         * repeated HTTPS download of the same 192 KiB payload. */
+        ok = cloud_display_library_show(&frame, &refresh_ms, err, sizeof(err));
+        if (ok) {
+            ESP_LOGI(TAG, "plan %s applied from card library (no download)", plan_id);
+        } else {
+            if (strcmp(err, "LIBRARY_MISS") != 0 && strcmp(err, "LIBRARY_SD_UNAVAILABLE") != 0) {
+                ESP_LOGW(TAG, "card library read rejected (%s); falling back to HTTPS", err);
+            }
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                err[0] = '\0';
+                ok = cloud_display_download_show(&frame, &refresh_ms, err, sizeof(err));
+                if (ok) break;
+                if (strcmp(err, "FRAME_HTTP") != 0 && strcmp(err, "FRAME_DOWNLOAD") != 0) break;
+                vTaskDelay(pdMS_TO_TICKS(700));
+            }
         }
     } else {
         refresh_ms = 0;
@@ -1313,6 +1333,8 @@ bool process_sync_body(const std::string &body) {
     process_audio(audio_clips, true);
     const cJSON *display = cJSON_GetObjectItemCaseSensitive(root, "display");
     process_display(display);
+    const char *display_reason = json_str(display, "reason");
+    g_dnd_active = display_reason != nullptr && strcmp(display_reason, "dnd") == 0;
     if (g_display_redrawn_this_sync) display_was_redrawn = true;
     (void)display_was_redrawn;
 
@@ -1512,9 +1534,22 @@ void emit_action(cloud_action_t action) {
     switch (action) {
         case CLOUD_ACTION_NEXT:
         case CLOUD_ACTION_PREVIOUS: {
+            /* The durable card library is the primary offline carousel: a
+             * physical KEY press switches locally with no Wi-Fi or server. */
+            uint32_t ms = 0;
+            char err[32] = {0};
+            if (cloud_display_cycle_library(action == CLOUD_ACTION_NEXT ? 1 : -1,
+                                            &g_display_state, &ms, err, sizeof(err))) {
+                ESP_LOGI(TAG, "card library cycle ok refresh_ms=%lu", (unsigned long)ms);
+                return;
+            }
+            if (strcmp(err, "LIBRARY_EMPTY") != 0 && strcmp(err, "LIBRARY_SINGLE") != 0 &&
+                strcmp(err, "LIBRARY_SD_UNAVAILABLE") != 0) {
+                ESP_LOGW(TAG, "card library cycle failed: %s", err);
+            }
             if (g_settings.offline_enabled) {
-                uint32_t ms = 0;
-                char err[32] = {0};
+                ms = 0;
+                err[0] = '\0';
                 if (cloud_display_cycle_cache(action == CLOUD_ACTION_NEXT ? 1 : -1,
                                               &g_display_state, &ms, err, sizeof(err))) {
                     ESP_LOGI(TAG, "offline cache cycle ok refresh_ms=%lu", (unsigned long)ms);
@@ -1856,11 +1891,26 @@ void init_trial_state(void) {
     report_load();
 }
 
+void stop_realtime_channel(const char *why) {
+    if (!g_realtime_started && !cloud_ws_connected()) return;
+    cloud_ws_stop();
+    g_realtime_started = false;
+    g_ws_was_online = false;
+    g_last_ws_heartbeat_us = 0;
+    ESP_LOGI(TAG, "realtime channel stopped (%s)", why ? why : "unspecified");
+}
+
 void enter_deep_sleep(int64_t wake_epoch) {
     int64_t now = (int64_t)time(nullptr);
     int64_t secs = wake_epoch > now ? wake_epoch - now : 10;
     if (secs < 5) secs = 5;
     if (secs > 24LL * 3600LL) secs = 24LL * 3600LL;
+    /* Close the TLS socket before the radio powers down. Leaving the socket
+     * half-open makes the server keep a ghost device session until its
+     * receive timeout, which also delays the next real connection. */
+    stop_realtime_channel("deep_sleep");
+    g_ws_attempt_us = 0;
+    cloud_sound_wait_idle(1000);
     esp_sleep_enable_timer_wakeup((uint64_t)secs * 1000000ULL);
     /* KEY (GPIO4), BOOT (GPIO0) and PWR (GPIO5) are active-low RTC inputs on this board. */
     esp_sleep_enable_ext1_wakeup_io((1ULL << 0) | (1ULL << 4) | (1ULL << 5), ESP_EXT1_WAKEUP_ANY_LOW);
@@ -1873,7 +1923,21 @@ void enter_deep_sleep(int64_t wake_epoch) {
  * lifetime independent from sync failures and use a bounded reconnect grace:
  * a missing server/AP must not hold a battery device awake indefinitely. */
 void start_realtime_channel(void) {
-    if (g_realtime_started) return;
+    if (g_realtime_started) {
+        if (!cloud_ws_connected()) {
+            /* The client is already running its own reconnect loop. Refresh
+             * the bounded grace after every HTTP sync so a router that takes
+             * 60-90 s to reboot gets a fresh chance instead of inheriting an
+             * expired timer from the previous attempt. */
+            g_ws_attempt_us = esp_timer_get_time();
+            ESP_LOGI(TAG, "realtime channel still reconnecting; grace refreshed");
+        }
+        return;
+    }
+    if (!cloud_wifi_is_connected()) {
+        ESP_LOGW(TAG, "realtime channel deferred: Wi-Fi has no IP");
+        return;
+    }
     if (cloud_ws_start(g_base_url, g_token)) {
         g_realtime_started = true;
         g_ws_was_online = false;
@@ -1886,8 +1950,16 @@ void start_realtime_channel(void) {
 }
 
 void service_realtime_channel(void) {
-    if (!g_realtime_started) return;
     const int64_t now_us = esp_timer_get_time();
+    if (g_realtime_started && !cloud_wifi_is_connected()) {
+        /* No IP means every esp_websocket_client handshake would fail after a
+         * timeout, burning power and radio time. Stop the client until the
+         * station is back, then let it reconnect once. */
+        stop_realtime_channel("wifi_lost");
+        g_ws_attempt_us = now_us;
+        return;
+    }
+    if (!g_realtime_started) return;
     if (cloud_ws_connected()) {
         if (!g_ws_was_online) {
             g_ws_was_online = true;
@@ -1919,9 +1991,30 @@ void service_realtime_channel(void) {
 }
 
 bool realtime_keeps_awake(void) {
-    if (!g_realtime_started) return false;
-    if (cloud_ws_connected()) return true;
-    return esp_timer_get_time() - g_ws_attempt_us < kWsConnectGraceUs;
+    if (g_realtime_started && cloud_ws_connected()) return true;
+    return g_ws_attempt_us > 0 && esp_timer_get_time() - g_ws_attempt_us < kWsConnectGraceUs;
+}
+
+bool service_wifi_recovery(void) {
+    if (cloud_wifi_is_connected()) return true;
+    if (g_realtime_started) {
+        stop_realtime_channel("wifi_lost");
+        if (g_ws_attempt_us <= 0) g_ws_attempt_us = esp_timer_get_time();
+    }
+    const int64_t now_us = esp_timer_get_time();
+    if (g_last_wifi_retry_us != 0 && now_us - g_last_wifi_retry_us < kWifiRetryIntervalUs) {
+        return false;
+    }
+    g_last_wifi_retry_us = now_us;
+    ESP_LOGW(TAG, "Wi-Fi lost; restoring STA before WebSocket reconnect");
+    if (cloud_wifi_connect(kWifiConnectTimeoutMs)) {
+        g_last_wifi_retry_us = 0;
+        g_ws_attempt_us = esp_timer_get_time();
+        start_realtime_channel();
+        return true;
+    }
+    ESP_LOGW(TAG, "Wi-Fi reconnect attempt failed; retry after backoff");
+    return false;
 }
 
 bool standby_should_stay_awake(void) {
@@ -1989,6 +2082,21 @@ void cloud_main_loop(void) {
             }
             if (g_trial_pending) maybe_rollback_trial(false);
             g_need_sync = false;
+            /* During configured DND the server has already moved next_sync_at
+             * to the quiet-window end (or the next critical wake). Keeping a
+             * radio + WebSocket alive all night would waste the battery for
+             * no usable hint path. OTA trial and native voice always win. */
+            if (g_dnd_active && !g_trial_pending && !g_voice_runtime_enabled &&
+                !(power_is_usb() && g_settings.usb_realtime) &&
+                g_next_sync_epoch > (int64_t)time(nullptr) + 3) {
+                ESP_LOGI(TAG, "DND active; RTC deep sleep until %ld",
+                         (long)g_next_sync_epoch);
+                cloud_power_active_end();
+                enter_deep_sleep(g_next_sync_epoch);
+                cloud_power_active_begin();
+                restart = true;
+                break;
+            }
         }
         if (g_request_reboot || g_request_provision_confirm || g_sync_requested) {
             restart = true;
@@ -2012,6 +2120,7 @@ void cloud_main_loop(void) {
             while ((int64_t)time(nullptr) < g_next_sync_epoch) {
                 if (g_trial_pending) maybe_rollback_trial(false);
                 handle_buttons();
+                if (!cloud_wifi_is_connected()) service_wifi_recovery();
                 service_realtime_channel();
                 if (g_request_reboot || g_request_provision_confirm || g_sync_requested) {
                     restart = true;
@@ -2106,6 +2215,8 @@ void cloud_app_start(void) {
 #endif
     g_token_valid = cloud_device_token_load(g_token, sizeof(g_token)) && g_token[0];
     if (!cloud_sound_init()) ESP_LOGW(TAG, "sound cue init failed; continuing silent");
+    cloud_sound_set_policy(g_settings.audio_speaker_enabled, g_settings.audio_prompt_tone,
+                           g_settings.audio_volume);
     cloud_power_init();
     /* Hold automatic light sleep off until initialization is complete. The
      * first cloud_main_loop iteration takes over with its own balanced

@@ -110,13 +110,19 @@ extern "C" bool cloud_ws_start(const char *base_url, const char *device_token) {
     cfg.skip_cert_common_name_check = false;
     cfg.disable_auto_reconnect = false;
     cfg.enable_close_reconnect = true;
-    cfg.reconnect_timeout_ms = 2000;
+    /* Reconnect quickly after a brief AP hiccup, but do not hammer a router
+     * that is still rebooting. cloud_app stops this client entirely while
+     * the station has no IP and restarts it only after Wi-Fi returns. */
+    cfg.reconnect_timeout_ms = 5000;
     cfg.network_timeout_ms = 10000;
     cfg.buffer_size = 1024;
     cfg.task_stack = 10240;
     cfg.task_prio = 5;
-    cfg.ping_interval_sec = 20;
-    cfg.pingpong_timeout_sec = 30;
+    /* Keep exactly one application heartbeat (cloud_app, ~48s). The server
+     * refreshes presence on text frames only; a protocol-level ping would
+     * add a second radio wake-up without refreshing ws_hub.last_activity. */
+    cfg.ping_interval_sec = 0;
+    cfg.pingpong_timeout_sec = 0;
     cfg.user_agent = "PhotoPainterCloud/" CLOUD_FW_VERSION;
 
     s_connected.store(false);

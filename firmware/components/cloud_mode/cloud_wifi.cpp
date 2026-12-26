@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string>
 #include <ctime>
+#include <atomic>
 
 #include "button_bsp.h"
 #include "cloud_config.h"
@@ -18,6 +19,7 @@
 #include "esp_netif_sntp.h"
 #include "esp_random.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
 #include "freertos/FreeRTOS.h"
@@ -36,6 +38,12 @@ esp_netif_t *s_ap_netif = nullptr;
 bool s_net_inited = false;
 char s_ip[16] = {0};
 bool s_sntp_started = false;
+std::atomic<bool> s_auto_reconnect{false};
+std::atomic<bool> s_reconnect_pending{false};
+std::atomic<int> s_reconnect_attempt{0};
+esp_timer_handle_t s_reconnect_timer = nullptr;
+
+constexpr int64_t kReconnectDelayUs[] = {1000000, 3000000, 10000000};
 
 volatile bool s_prov_done = false;
 volatile bool s_prov_ok = false;
@@ -43,6 +51,63 @@ char s_prov_nonce[33] = {0};
 char s_ap_ssid[33] = {0};
 char s_ap_pass[16] = {0};
 httpd_handle_t s_server = nullptr;
+
+void stop_reconnect_timer() {
+    s_reconnect_pending.store(false);
+    if (s_reconnect_timer != nullptr) esp_timer_stop(s_reconnect_timer);
+}
+
+void suspend_auto_reconnect() {
+    s_auto_reconnect.store(false);
+    s_reconnect_attempt.store(0);
+    stop_reconnect_timer();
+}
+
+void reconnect_timer_cb(void *arg) {
+    (void)arg;
+    s_reconnect_pending.store(false);
+    if (!s_auto_reconnect.load()) return;
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    if (esp_wifi_get_mode(&mode) != ESP_OK || mode != WIFI_MODE_STA) return;
+    if (cloud_wifi_is_connected()) return;
+    esp_err_t rc = esp_wifi_connect();
+    if (rc != ESP_OK && rc != ESP_ERR_WIFI_CONN) {
+        ESP_LOGW(TAG, "STA reconnect call failed rc=%d", (int)rc);
+    }
+}
+
+void schedule_sta_reconnect() {
+    if (!s_auto_reconnect.load()) return;
+    if (s_reconnect_pending.exchange(true)) return;
+    int attempt = s_reconnect_attempt.fetch_add(1);
+    if (attempt < 0) attempt = 0;
+    const int idx = attempt > 2 ? 2 : attempt;
+    if (s_reconnect_timer == nullptr) {
+        s_reconnect_pending.store(false);
+        return;
+    }
+    esp_err_t rc = esp_timer_start_once(s_reconnect_timer, kReconnectDelayUs[idx]);
+    if (rc != ESP_OK) {
+        s_reconnect_pending.store(false);
+        ESP_LOGW(TAG, "STA reconnect timer failed rc=%d", (int)rc);
+        return;
+    }
+    ESP_LOGW(TAG, "STA reconnect scheduled in %d ms (attempt %d)",
+             (int)(kReconnectDelayUs[idx] / 1000), attempt + 1);
+}
+
+void apply_modem_sleep() {
+#if CONFIG_CLOUD_WIFI_PS_MAX_MODEM
+    esp_err_t rc = esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
+    ESP_LOGI(TAG, "esp_wifi_set_ps(MAX_MODEM, listen_interval=%d) rc=%d",
+             (int)CONFIG_CLOUD_WIFI_LISTEN_INTERVAL, (int)rc);
+#else
+    esp_err_t rc = esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    ESP_LOGI(TAG, "esp_wifi_set_ps(MIN_MODEM, listen_interval=%d) rc=%d",
+             (int)CONFIG_CLOUD_WIFI_LISTEN_INTERVAL, (int)rc);
+#endif
+    (void)rc;
+}
 
 void event_handler(void *arg, esp_event_base_t base, int32_t id, void *data) {
     (void)arg;
@@ -53,6 +118,7 @@ void event_handler(void *arg, esp_event_base_t base, int32_t id, void *data) {
         s_ip[0] = '\0';
         if (s_events) xEventGroupClearBits(s_events, kGotIp);
         if (s_events) xEventGroupSetBits(s_events, kFailed);
+        schedule_sta_reconnect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         auto *ev = static_cast<ip_event_got_ip_t *>(data);
         if (ev) {
@@ -62,6 +128,8 @@ void event_handler(void *arg, esp_event_base_t base, int32_t id, void *data) {
             xEventGroupClearBits(s_events, kFailed);
             xEventGroupSetBits(s_events, kGotIp);
         }
+        s_reconnect_attempt.store(0);
+        stop_reconnect_timer();
     }
 }
 
@@ -76,6 +144,13 @@ bool net_init_locked() {
     if (rc != ESP_OK && rc != ESP_ERR_INVALID_STATE) return false;
     s_events = xEventGroupCreate();
     if (s_events == nullptr) return false;
+    esp_timer_create_args_t timer_args = {};
+    timer_args.callback = reconnect_timer_cb;
+    timer_args.name = "wifi_reconnect";
+    timer_args.dispatch_method = ESP_TIMER_TASK;
+    rc = esp_timer_create(&timer_args, &s_reconnect_timer);
+    ESP_LOGI(TAG, "net init: reconnect timer rc=%d", (int)rc);
+    if (rc != ESP_OK) return false;
     s_sta_netif = esp_netif_create_default_wifi_sta();
     ESP_LOGI(TAG, "net init: default_wifi_sta=%p", (void *)s_sta_netif);
     if (s_sta_netif == nullptr) return false;
@@ -101,12 +176,10 @@ bool net_init_locked() {
     ESP_LOGI(TAG, "net init: after esp_wifi_start rc=%d", (int)rc);
     if (rc != ESP_OK) return false;
     /* ESP32-S3 station modem sleep: RF/PHY sleep between DTIM beacons while
-     * the AP buffers unicast TCP data (including WebSocket frames). This is
-     * compatible with automatic CPU light sleep; WIFI_PS_NONE would keep the
-     * radio continuously on and is deliberately not used. */
-    rc = esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
-    ESP_LOGI(TAG, "net init: esp_wifi_set_ps(MIN_MODEM) rc=%d", (int)rc);
-    if (rc != ESP_OK) return false;
+     * the AP buffers unicast TCP data (including WebSocket frames). MAX_MODEM
+     * with a short listen interval is validated against the 2-3s hint wake
+     * requirement; it is compatible with automatic CPU light sleep. */
+    apply_modem_sleep();
     s_net_inited = true;
     ESP_LOGI(TAG, "net init: done");
     return true;
@@ -122,11 +195,17 @@ bool sta_apply_and_connect(const char *ssid, const char *password) {
     wc.sta.threshold.authmode = plen ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wc.sta.pmf_cfg.capable = true;
     wc.sta.pmf_cfg.required = false;
+    wc.sta.listen_interval = CONFIG_CLOUD_WIFI_LISTEN_INTERVAL;
     xEventGroupClearBits(s_events, kGotIp | kFailed);
     s_ip[0] = '\0';
+    suspend_auto_reconnect();
     if (esp_wifi_set_config(WIFI_IF_STA, &wc) != ESP_OK) return false;
+    s_auto_reconnect.store(true);
     esp_err_t rc = esp_wifi_connect();
-    if (rc != ESP_OK && rc != ESP_ERR_WIFI_CONN) return false;
+    if (rc != ESP_OK && rc != ESP_ERR_WIFI_CONN) {
+        suspend_auto_reconnect();
+        return false;
+    }
     return true;
 }
 
@@ -296,6 +375,7 @@ esp_err_t save_handler(httpd_req_t *req) {
     if (!s_net_inited) {
         return send_save_error(req, "500 Internal Server Error", ssid, base_use, "网络尚未就绪。");
     }
+    suspend_auto_reconnect();
     esp_wifi_disconnect();
     vTaskDelay(pdMS_TO_TICKS(300));
     if (!sta_apply_and_connect(ssid, pass)) {
@@ -305,6 +385,7 @@ esp_err_t save_handler(httpd_req_t *req) {
     EventBits_t bits = xEventGroupWaitBits(s_events, kGotIp | kFailed, pdFALSE, pdFALSE,
                                            pdMS_TO_TICKS(30000));
     if ((bits & kGotIp) == 0) {
+        suspend_auto_reconnect();
         esp_wifi_disconnect();
         return send_save_error(req, "400 Bad Request", ssid, base_use,
                                "无法连接到该 Wi-Fi，请检查名称、密码和信号后重试。");
@@ -353,6 +434,7 @@ bool cloud_wifi_connect(int timeout_ms) {
     if (cloud_wifi_is_connected()) return true;
     char ssid[CLOUD_WIFI_SSID_MAX] = {0}, pass[CLOUD_WIFI_PASS_MAX] = {0};
     if (!cloud_wifi_load(ssid, sizeof(ssid), pass, sizeof(pass)) || ssid[0] == '\0') return false;
+    suspend_auto_reconnect();
     esp_wifi_disconnect();
     esp_err_t rc = esp_wifi_set_mode(WIFI_MODE_STA);
     if (rc != ESP_OK) return false;
@@ -360,7 +442,7 @@ bool cloud_wifi_connect(int timeout_ms) {
     EventBits_t bits = xEventGroupWaitBits(s_events, kGotIp | kFailed, pdFALSE, pdFALSE,
                                            pdMS_TO_TICKS(timeout_ms > 0 ? timeout_ms : 1));
     if ((bits & kGotIp) && s_ip[0]) {
-        esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+        apply_modem_sleep();
         return true;
     }
     return false;
@@ -421,6 +503,7 @@ cloud_prov_result_t cloud_provisioning_portal(int timeout_ms) {
     snprintf(s_ap_ssid, sizeof(s_ap_ssid), "PhotoPainter-%02X%02X", mac[4], mac[5]);
     random_password(s_ap_pass, 8);
 
+    suspend_auto_reconnect();
     esp_wifi_disconnect();
     esp_wifi_stop();
     vTaskDelay(pdMS_TO_TICKS(150));

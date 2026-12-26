@@ -53,11 +53,19 @@ bool cloud_display_reapply_stage(const char *frame_id, const char *sha256, uint3
 /* Download/verify one server-requested photo into the durable, user-managed SD
  * library without touching the panel. Never auto-evicts library files. */
 bool cloud_display_library_upload(const cloud_frame_t *frame, char *error_code, size_t error_size);
+/* If frame_id+sha256 is already durable in the SD library, load it directly
+ * without HTTPS and show it. Returns false with LIBRARY_MISS when absent so
+ * the caller can fall back to download. */
+bool cloud_display_library_show(const cloud_frame_t *frame, uint32_t *refresh_ms,
+                                char *error_code, size_t error_size);
 bool cloud_display_prefetch_cache(const cloud_frame_t *frame, uint32_t max_count,
                                   char *error_code, size_t error_size);
 /* Offline physical button cycle. direction +1 next, -1 previous. */
 bool cloud_display_cycle_cache(int direction, cloud_display_state_t *state, uint32_t *refresh_ms,
                                char *error_code, size_t error_size);
+/* Offline physical button cycle over the durable SD library. */
+bool cloud_display_cycle_library(int direction, cloud_display_state_t *state,
+                                 uint32_t *refresh_ms, char *error_code, size_t error_size);
 /* Store the just-displayed staging frame into the SD cache; trims to max_count. */
 bool cloud_cache_store_current(const char *frame_id, const char *asset_id, const char *sha256,
                                uint32_t max_count);
