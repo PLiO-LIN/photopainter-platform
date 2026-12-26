@@ -400,7 +400,7 @@ export function DevicePlaybackModal({
       open
       onClose={onClose}
       title="播放设置"
-      description="在设备里直接选要播放的相册或多张照片，再选播放方式。保存只更新后续轮播，不会立刻更换当前画面。"
+      description="选择播放源、相册或多张照片，以及轮播方式。"
       size="xl"
       dismissible={!saving && !templateBusy}
       footer={
