@@ -28,6 +28,7 @@ export function E6ComparePreview({
   loading = false,
   colorHistogram,
   showBezelToggle = false,
+  defaultFinish = 'none',
   defaultMode = 'compare',
   className,
 }: {
@@ -37,6 +38,7 @@ export function E6ComparePreview({
   loading?: boolean
   colorHistogram?: Record<string, number> | null
   showBezelToggle?: boolean
+  defaultFinish?: FrameFinish
   defaultMode?: 'compare' | 'e6' | 'original'
   className?: string
 }) {
@@ -44,7 +46,7 @@ export function E6ComparePreview({
   const [mode, setMode] = useState<'compare' | 'e6' | 'original'>(defaultMode)
   const [holdingOriginal, setHoldingOriginal] = useState(false)
   const [split, setSplit] = useState(50)
-  const [finish, setFinish] = useState<FrameFinish>('none')
+  const [finish, setFinish] = useState<FrameFinish>(defaultFinish)
   const stageRef = useRef<HTMLDivElement>(null)
   const draggingRef = useRef(false)
 

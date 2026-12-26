@@ -239,7 +239,7 @@ export function DeviceDisplayModal({
         finalTimerRef.current = null
       }
     }
-  }, [open, deviceId, previewKey, draft?.display, sampleAssetId])
+  }, [open, deviceId, previewKey, draft, sampleAssetId])
 
   // Leading/throttled half-resolution draft while dragging. It never cancels
   // the final full render; stale draft responses are ignored by sequence.
@@ -280,7 +280,7 @@ export function DeviceDisplayModal({
 
   const previewIsPortrait =
     preview.result?.preview_width && preview.result?.preview_height
-      ? preview.result.preview_width > preview.result.preview_height
+      ? preview.result.preview_height > preview.result.preview_width
       : draft.display.orientation_deg === 90 || draft.display.orientation_deg === 270
 
   function patchDisplay(patch: Partial<DeviceSettings['display']>) {
@@ -362,6 +362,8 @@ export function DeviceDisplayModal({
             portrait={previewIsPortrait}
             loading={preview.loading}
             colorHistogram={preview.result?.color_histogram}
+            showBezelToggle
+            defaultFinish="oak"
           />
           {photos.length > 0 ? (
             <div className="flex items-center gap-2">
