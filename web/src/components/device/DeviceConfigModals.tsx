@@ -7,9 +7,7 @@ import {
   ChevronRight,
   Clock3,
   History,
-  LayoutGrid,
   Palette,
-  Plus,
   Power,
   RefreshCw,
   RotateCcw,
@@ -21,9 +19,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react'
-import { Badge, Button, ErrorState, Field, InlineNotice, Input, Modal, Select, Switch, Tabs, Textarea, ToggleRow } from '../ui'
+import { Badge, Button, ErrorState, Field, InlineNotice, Input, Modal, Select, Switch, Tabs, ToggleRow } from '../ui'
 import { E6ComparePreview } from '../E6ComparePreview'
-import { TemplateMiniPreview } from '../studio/TemplateMiniPreview'
 import { useToast } from '../../context/ToastContext'
 import { api, ApiError, errorMessage } from '../../lib/api'
 import { cx, fmtBytes, fmtDateTime } from '../../lib/format'
@@ -38,12 +35,9 @@ import type {
   DeviceSettings,
   DeviceState,
   MediaAsset,
-  PlaybackScene,
-  TemplateDef,
 } from '../../lib/types'
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
-const WEEKDAY_SHORT = ['一', '二', '三', '四', '五', '六', '日']
 
 // Keep these labels and hints in sync with PhotoEditorModal.tsx.
 const FIT_OPTIONS = [
@@ -145,7 +139,7 @@ export function DeviceDisplayModal({
   onSaved: (next: DeviceConfigResponse) => void
 }) {
   const toast = useToast()
-  const [tab, setTab] = useState<'template' | 'tune' | 'widgets'>('template')
+  const [tab, setTab] = useState<'picture' | 'tune'>('picture')
   const [draft, setDraft] = useState<DeviceSettings | null>(null)
   const [sampleAssetId, setSampleAssetId] = useState<string>('')
   const [saving, setSaving] = useState(false)
@@ -160,17 +154,36 @@ export function DeviceDisplayModal({
 
   useEffect(() => {
     if (!open || !config) return
-    setDraft(clone(config.settings))
+    const next = clone(config.settings)
+    // Photo playback is clean canvas only. Drop legacy template text and
+    // widget choices from the draft so preview and save both show the same
+    // photo the frame will show.
+    const params = next.display.template_params || {}
+    next.display.template = 'pure_canvas_v1'
+    next.display.template_params = {
+      ...(params.fit_mode ? { fit_mode: params.fit_mode } : {}),
+      ...(params.matte_color ? { matte_color: params.matte_color } : {}),
+    }
+    next.display.widgets = {
+      date: { enabled: false, show_weekday: false },
+      lunar: { enabled: false },
+      weather: { enabled: false, city: '', dress_advice: false },
+      indoor: { enabled: false },
+      anniversary: { enabled: false },
+      battery: { mode: 'hidden' },
+      caption: { enabled: false },
+      voice_badge: false,
+      airdrop_badge: false,
+    }
+    setDraft(next)
     setError(null)
-    setTab('template')
+    setTab('picture')
   }, [open, config])
 
-  const templates: TemplateDef[] = useMemo(() => config?.options.templates ?? [], [config])
-  const currentTpl = templates.find((t) => t.id === draft?.display.template) || templates[0] || null
-  const isPortrait = draft?.display.orientation_deg === 90 || draft?.display.orientation_deg === 270
-  const slots = currentTpl?.slots ?? []
+  const templateParams = draft?.display.template_params || {}
+  const fitMode = String(templateParams.fit_mode ?? 'cover')
+  const matteColor = String(templateParams.matte_color ?? 'paper')
 
-  // Debounced live E6 preview with before/after original image
   const previewKey = useMemo(
     () => (draft ? JSON.stringify({ display: draft.display, asset: sampleAssetId || null }) : ''),
     [draft, sampleAssetId],
@@ -213,49 +226,13 @@ export function DeviceDisplayModal({
 
   if (!draft || !config) return null
 
-  const widgets = draft.display.widgets || {}
-  const texts = ((draft.display.template_params?.texts as Record<string, string> | undefined) || {})
-  const templateParams = draft.display.template_params || {}
-  const fitProp = currentTpl?.params_schema?.properties?.fit_mode
-  const matteProp = currentTpl?.params_schema?.properties?.matte_color
-  const fitOptions = fitProp
-    ? FIT_OPTIONS.filter((o) => !fitProp.enum?.length || fitProp.enum.includes(o.value))
-    : []
-  const matteOptions = matteProp
-    ? MATTE_OPTIONS.filter((o) => !matteProp.enum?.length || matteProp.enum.includes(o.value))
-    : []
-  const rawFitMode = String(templateParams.fit_mode ?? fitProp?.default ?? 'cover')
-  const fitMode = fitOptions.some((o) => o.value === rawFitMode) ? rawFitMode : (fitOptions[0]?.value ?? 'cover')
-  const rawMatteColor = String(templateParams.matte_color ?? matteProp?.default ?? 'paper')
-  const matteColor = matteOptions.some((o) => o.value === rawMatteColor) ? rawMatteColor : (matteOptions[0]?.value ?? 'paper')
-  const fitHint = FIT_OPTIONS.find((o) => o.value === fitMode)?.hint ?? ''
-  const matteHint = MATTE_OPTIONS.find((o) => o.value === matteColor)?.hint ?? ''
+  const previewIsPortrait =
+    preview.result?.preview_width && preview.result?.preview_height
+      ? preview.result.preview_width > preview.result.preview_height
+      : draft.display.orientation_deg === 90 || draft.display.orientation_deg === 270
 
   function patchDisplay(patch: Partial<DeviceSettings['display']>) {
     setDraft((prev) => (prev ? { ...prev, display: { ...prev.display, ...patch } } : prev))
-  }
-
-  function setWidget(key: string, patch: Record<string, unknown>) {
-    setDraft((prev) => {
-      if (!prev) return prev
-      const cur = (prev.display.widgets?.[key] as Record<string, unknown> | undefined) || {}
-      return { ...prev, display: { ...prev.display, widgets: { ...prev.display.widgets, [key]: { ...cur, ...patch } } } }
-    })
-  }
-
-  function setTextSlot(key: string, val: string) {
-    setDraft((prev) => {
-      if (!prev) return prev
-      const curParams = prev.display.template_params || {}
-      const curTexts = (curParams.texts as Record<string, string> | undefined) || {}
-      return {
-        ...prev,
-        display: {
-          ...prev.display,
-          template_params: { ...curParams, texts: { ...curTexts, [key]: val } },
-        },
-      }
-    })
   }
 
   function setTemplateParam(key: string, val: string) {
@@ -282,19 +259,19 @@ export function DeviceDisplayModal({
       })
       const refresh = res.refresh
       if (refresh?.queued) {
-        toast.success('新调色已保存，正在更新当前画面，等待相框同步与回执')
+        toast.success('已保存，正在更新当前画面')
       } else if (refresh?.reason === 'no_current_frame' || refresh?.reason === 'multi_photo_waits_for_refresh') {
         toast.success('设置已保存，将在下一张画面生效')
       } else if (refresh?.reason === 'render_failed' || refresh?.reason === 'asset_unavailable') {
         toast.error('设置已保存，但当前画面更新失败', '可以稍后重新保存，或等待下一次刷新。')
       } else {
-        toast.success('画面配置已保存')
+        toast.success('画面设置已保存')
       }
       onSaved(res)
       onClose()
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CONFIG_VERSION_CONFLICT') {
-        setError('配置版本已变化，请关闭后重新打开。')
+        setError('配置已更新，请关闭后重新打开。')
       } else {
         setError(errorMessage(err))
       }
@@ -307,7 +284,7 @@ export function DeviceDisplayModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="画面与模板"
+      title="画面与显示"
       size="xl"
       footer={
         <>
@@ -324,20 +301,19 @@ export function DeviceDisplayModal({
       }
     >
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-start">
-        {/* Left: Live Comparison Preview */}
         <div className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-0">
           {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
           {preview.error ? <InlineNotice tone="warn">{preview.error}</InlineNotice> : null}
           <E6ComparePreview
             previewDataUrl={preview.result?.preview_data_url}
             originalDataUrl={preview.result?.original_preview_data_url}
-            portrait={isPortrait}
+            portrait={previewIsPortrait}
             loading={preview.loading}
             colorHistogram={preview.result?.color_histogram}
           />
           {photos.length > 0 ? (
             <div className="flex items-center gap-2">
-              <span className="shrink-0 text-[12px] text-quiet">预览样片</span>
+              <span className="shrink-0 text-[12px] text-quiet">预览照片</span>
               <Select
                 aria-label="选择预览照片"
                 value={sampleAssetId}
@@ -355,120 +331,75 @@ export function DeviceDisplayModal({
           ) : null}
         </div>
 
-        {/* Right: Controls */}
         <fieldset disabled={!canManage || saving} className="flex min-w-0 flex-col gap-4">
-          <Tabs<'template' | 'tune' | 'widgets'>
+          <Tabs<'picture' | 'tune'>
             ariaLabel="画面设置"
             value={tab}
             onChange={setTab}
             items={[
-              { id: 'template', label: '模板', icon: LayoutGrid },
-              { id: 'tune', label: '调色', icon: SlidersHorizontal },
-              { id: 'widgets', label: '小组件', icon: Sparkles },
+              { id: 'picture', label: '画面', icon: SlidersHorizontal },
+              { id: 'tune', label: '调色', icon: Palette },
             ]}
           />
 
-          {tab === 'template' ? (
+          {tab === 'picture' ? (
             <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
-                {templates.map((t) => {
-                  const active = draft.display.template === t.id
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => patchDisplay({ template: t.id })}
-                      className={cx(
-                        'flex flex-col gap-1.5 rounded-[16px] squircle p-1.5 text-left transition-all',
-                        active ? 'bg-chip ring-2 ring-ink' : 'bg-canvas hover:bg-chip/70',
-                      )}
-                    >
-                      <TemplateMiniPreview layoutIcon={t.layout_icon} accent={t.accent} selected={active} />
-                      <span className="truncate px-1 text-[12px] font-medium text-ink">{t.name}</span>
-                    </button>
-                  )
-                })}
-              </div>
-
               <Field label="屏幕方向" htmlFor="dev-disp-orient">
                 <Select
                   id="dev-disp-orient"
                   value={String(draft.display.orientation_deg)}
-                  onChange={(e) => patchDisplay({ orientation_deg: Number(e.target.value) })}
+                  onChange={(e) =>
+                    patchDisplay({ orientation_deg: e.target.value === 'auto' ? 'auto' : Number(e.target.value) })
+                  }
                 >
-                  {config.options.orientations.map((o) => (
-                    <option key={o} value={o}>
-                      {o}° {o === 0 ? '横屏' : o === 90 ? '竖屏' : o === 180 ? '横屏倒置' : '竖屏反向'}
+                  {(config.options.orientations || ['auto', 0, 90, 180, 270]).map((o) => (
+                    <option key={String(o)} value={String(o)}>
+                      {o === 'auto'
+                        ? '自动（按照片比例）'
+                        : o === 0
+                          ? '横屏 0°'
+                          : o === 90
+                            ? '竖屏 90°'
+                            : o === 180
+                              ? '横屏倒置 180°'
+                              : '竖屏反向 270°'}
                     </option>
                   ))}
                 </Select>
               </Field>
 
-              {slots.length > 0 && draft.display.template !== 'pure_canvas_v1' ? (
-                <div className="flex flex-col gap-3 rounded-[18px] squircle bg-canvas p-3.5">
-                  {slots.slice(0, 4).map((s) => (
-                    <Field key={s.key} label={s.label} htmlFor={`dev-slot-${s.key}`}>
-                      {s.multiline ? (
-                        <Textarea
-                          id={`dev-slot-${s.key}`}
-                          rows={2}
-                          maxLength={s.max_length || 200}
-                          value={texts[s.key] ?? ''}
-                          placeholder={preview.result?.resolved_texts?.[s.key] || s.placeholder}
-                          onChange={(e) => setTextSlot(s.key, e.target.value)}
-                          className="bg-surface"
-                        />
-                      ) : (
-                        <Input
-                          id={`dev-slot-${s.key}`}
-                          maxLength={s.max_length || 80}
-                          value={texts[s.key] ?? ''}
-                          placeholder={preview.result?.resolved_texts?.[s.key] || s.placeholder}
-                          onChange={(e) => setTextSlot(s.key, e.target.value)}
-                          className="bg-surface"
-                        />
-                      )}
-                    </Field>
-                  ))}
-                </div>
-              ) : null}
-
-              {fitProp ? (
-                <div className="flex flex-col gap-3 rounded-[18px] squircle bg-canvas p-3.5">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="照片适配" htmlFor="dev-fit" hint={fitHint}>
-                      <Select
-                        id="dev-fit"
-                        value={fitMode}
-                        onChange={(e) => setTemplateParam('fit_mode', e.target.value)}
-                        className="bg-surface"
-                      >
-                        {fitOptions.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                    {fitMode === 'contain' && matteProp ? (
-                      <Field label="留边颜色" htmlFor="dev-matte" hint={matteHint}>
-                        <Select
-                          id="dev-matte"
-                          value={matteColor}
-                          onChange={(e) => setTemplateParam('matte_color', e.target.value)}
-                          className="bg-surface"
-                        >
-                          {matteOptions.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="照片适配" htmlFor="dev-fit">
+                  <Select
+                    id="dev-fit"
+                    value={fitMode}
+                    onChange={(e) => setTemplateParam('fit_mode', e.target.value)}
+                    className="bg-surface"
+                  >
+                    {FIT_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                {fitMode === 'contain' || fitMode === 'smart' ? (
+                  <Field label="留边颜色" htmlFor="dev-matte">
+                    <Select
+                      id="dev-matte"
+                      value={matteColor}
+                      onChange={(e) => setTemplateParam('matte_color', e.target.value)}
+                      className="bg-surface"
+                    >
+                      {MATTE_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                ) : null}
+              </div>
             </div>
           ) : null}
 
@@ -539,31 +470,6 @@ export function DeviceDisplayModal({
               </Button>
             </div>
           ) : null}
-
-          {tab === 'widgets' ? (
-            <div className="flex flex-col gap-3">
-              <div className="rounded-[18px] squircle bg-canvas px-4 py-2">
-                <ToggleRow label="日期" checked={!!widgets.date?.enabled} onChange={(v) => setWidget('date', { enabled: v })} />
-                <ToggleRow label="星期" checked={!!widgets.date?.show_weekday} onChange={(v) => setWidget('date', { show_weekday: v })} disabled={!widgets.date?.enabled} />
-                <ToggleRow label="农历" checked={!!widgets.lunar?.enabled} onChange={(v) => setWidget('lunar', { enabled: v })} />
-                <ToggleRow label="天气" checked={!!widgets.weather?.enabled} onChange={(v) => setWidget('weather', { enabled: v })} />
-                <ToggleRow label="室内温湿度" checked={!!widgets.indoor?.enabled} onChange={(v) => setWidget('indoor', { enabled: v })} />
-                <ToggleRow label="照片标题" checked={!!widgets.caption?.enabled} onChange={(v) => setWidget('caption', { enabled: v })} />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="天气城市" htmlFor="dev-w-city">
-                  <Input id="dev-w-city" value={String(widgets.weather?.city ?? '')} onChange={(e) => setWidget('weather', { city: e.target.value })} placeholder="深圳" />
-                </Field>
-                <Field label="电量图标" htmlFor="dev-w-bat">
-                  <Select id="dev-w-bat" value={String(widgets.battery?.mode || 'low_only')} onChange={(e) => setWidget('battery', { mode: e.target.value })}>
-                    <option value="always">始终显示</option>
-                    <option value="low_only">低电量显示</option>
-                    <option value="hidden">隐藏</option>
-                  </Select>
-                </Field>
-              </div>
-            </div>
-          ) : null}
         </fieldset>
       </div>
     </Modal>
@@ -597,13 +503,6 @@ export function DeviceScheduleModal({
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'interval' | 'playback' | 'dnd'>('interval')
 
-  const linkedQ = useAsync(
-    (signal) => api.get<{ items: Array<{ id: string; name: string }> }>(`/devices/${deviceId}/albums`, { signal }),
-    `sched-linked-${deviceId}`,
-    { enabled: open },
-  )
-  const linkedAlbums = useMemo(() => linkedQ.data?.items ?? [], [linkedQ.data])
-
   useEffect(() => {
     if (!open || !config) return
     setDraft(clone(config.settings))
@@ -615,7 +514,6 @@ export function DeviceScheduleModal({
 
   if (!draft || !config) return null
 
-  const templates = config.options.templates || []
   const minMin = config.options.min_refresh_minutes
 
   async function save() {
@@ -808,9 +706,6 @@ export function DeviceScheduleModal({
 
         {tab === 'playback' ? (
           <div className="flex flex-col gap-4">
-            <InlineNotice tone="info" title="播放方式已移到「播放设置」">
-              在设备页点「播放设置」，可以直接选相册、多张照片或我的播放队列，并选择单图播放、顺序循环、随机循环等。这里保留收藏权重、去重窗口与分时场景等高级规则。
-            </InlineNotice>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="收藏权重" htmlFor="sch-fav">
                 <Input
@@ -840,100 +735,6 @@ export function DeviceScheduleModal({
                 checked={draft.playback.history_today_first}
                 onChange={(v) => setDraft({ ...draft, playback: { ...draft.playback, history_today_first: v } })}
               />
-            </div>
-
-            {/* Scenes */}
-            <div className="rounded-[18px] squircle bg-canvas p-3.5">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[13px] font-medium text-ink">分时场景</span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    const next: PlaybackScene = {
-                      id: `scene_${Date.now().toString(36)}`,
-                      name: `场景 ${(draft.playback.scenes?.length || 0) + 1}`,
-                      enabled: true,
-                      days: [0, 1, 2, 3, 4],
-                      start: '07:00',
-                      end: '09:30',
-                      template: 'info_panel_v1',
-                      album_id: null,
-                      palette_id: null,
-                    }
-                    setDraft({ ...draft, playback: { ...draft.playback, scenes: [...(draft.playback.scenes || []), next] } })
-                  }}
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  添加
-                </Button>
-              </div>
-              {(draft.playback.scenes || []).length > 0 ? (
-                <div className="space-y-2">
-                  {(draft.playback.scenes || []).map((sc, idx) => {
-                    const patchScene = (patch: Partial<PlaybackScene>) => {
-                      const list = [...(draft.playback.scenes || [])]
-                      list[idx] = { ...sc, ...patch }
-                      setDraft({ ...draft, playback: { ...draft.playback, scenes: list } })
-                    }
-                    const days = Array.isArray(sc.days) ? sc.days : [0, 1, 2, 3, 4, 5, 6]
-                    return (
-                      <div key={sc.id || idx} className="space-y-2 rounded-[16px] squircle bg-surface p-3 shadow-soft">
-                        <div className="flex items-center gap-2">
-                          <Input value={sc.name} onChange={(e) => patchScene({ name: e.target.value })} className="h-9 flex-1 text-[13px]" />
-                          <Switch label="启用场景" checked={!!sc.enabled} onChange={(v) => patchScene({ enabled: v })} />
-                          <button
-                            type="button"
-                            aria-label="删除场景"
-                            onClick={() => setDraft({ ...draft, playback: { ...draft.playback, scenes: (draft.playback.scenes || []).filter((_, i) => i !== idx) } })}
-                            className="flex size-8 items-center justify-center rounded-full text-quiet hover:bg-danger-soft hover:text-danger"
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                          <Input type="time" value={sc.start} onChange={(e) => patchScene({ start: e.target.value })} className="h-9 text-[12px]" aria-label="开始" />
-                          <Input type="time" value={sc.end} onChange={(e) => patchScene({ end: e.target.value })} className="h-9 text-[12px]" aria-label="结束" />
-                          <Select value={sc.template || ''} onChange={(e) => patchScene({ template: e.target.value || null })} className="h-9 text-[12px]">
-                            <option value="">默认模板</option>
-                            {templates.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name}
-                              </option>
-                            ))}
-                          </Select>
-                          <Select value={sc.album_id || ''} onChange={(e) => patchScene({ album_id: e.target.value || null })} className="h-9 text-[12px]">
-                            <option value="">全部相册</option>
-                            {linkedAlbums.map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {a.name}
-                              </option>
-                            ))}
-                          </Select>
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {WEEKDAY_SHORT.map((lbl, d) => {
-                            const on = days.includes(d)
-                            return (
-                              <button
-                                key={d}
-                                type="button"
-                                onClick={() => {
-                                  const nextDays = on ? days.filter((x) => x !== d) : [...days, d].sort()
-                                  if (nextDays.length > 0) patchScene({ days: nextDays })
-                                }}
-                                className={cx('flex size-7 items-center justify-center rounded-full text-[11px] font-medium', on ? 'bg-ink text-white' : 'bg-chip text-quiet')}
-                              >
-                                {lbl}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : null}
             </div>
           </div>
         ) : null}

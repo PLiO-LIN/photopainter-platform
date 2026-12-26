@@ -10,7 +10,6 @@ import {
   Pencil,
   Plus,
   Smartphone,
-  Star,
   Trash2,
 } from 'lucide-react'
 import {
@@ -31,7 +30,6 @@ import { ActionSheetRow } from '../components/ActionSheet'
 import { AlbumMasonry } from '../components/gallery/AlbumMasonry'
 import { AlbumPlaybackModal } from '../components/gallery/AlbumPlaybackModal'
 import { LibraryPhotoPicker } from '../components/gallery/LibraryPhotoPicker'
-import { PhotoEditorModal } from '../components/gallery/PhotoEditorModal'
 import { SavePublicPhotosModal } from '../components/gallery/SavePublicPhotosModal'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
@@ -41,6 +39,16 @@ import { useAsync, useDocumentTitle } from '../lib/hooks'
 import type { Album, MediaAsset } from '../lib/types'
 
 type AlbumWithItems = Album & { items: MediaAsset[] }
+type ShapeFilter = 'all' | 'landscape' | 'portrait' | 'square'
+
+function shapeOf(asset: MediaAsset): Exclude<ShapeFilter, 'all'> | null {
+  const w = Number(asset.width)
+  const h = Number(asset.height)
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null
+  if (w > h * 1.02) return 'landscape'
+  if (h > w * 1.02) return 'portrait'
+  return 'square'
+}
 
 function EditAlbumModal({ album, onClose, onSaved }: { album: AlbumWithItems; onClose: () => void; onSaved: (album: AlbumWithItems) => void }) {
   const toast = useToast()
@@ -180,7 +188,6 @@ export default function AlbumDetailPage() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
-  const [editorAsset, setEditorAsset] = useState<MediaAsset | null>(null)
   const [playbackOpen, setPlaybackOpen] = useState(false)
   const [saveTarget, setSaveTarget] = useState<{ items: MediaAsset[]; defaultAlbumName: string } | null>(null)
   const [selecting, setSelecting] = useState(false)
@@ -188,6 +195,7 @@ export default function AlbumDetailPage() {
   const [busy, setBusy] = useState<{ id: string; action: 'cover' | 'remove' } | null>(null)
   const [bulkRemoving, setBulkRemoving] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [shape, setShape] = useState<ShapeFilter>('all')
 
   const albumQ = useAsync((signal) => api.get<AlbumWithItems>(`/albums/${albumId}`, { signal }), `album-detail:${albumId}`)
   const album = albumQ.data
@@ -206,7 +214,8 @@ export default function AlbumDetailPage() {
     navigate(-1)
   }
 
-  const items = album?.items ?? []
+  const allItems = useMemo(() => album?.items ?? [], [album])
+  const items = useMemo(() => (shape === 'all' ? allItems : allItems.filter((asset) => shapeOf(asset) === shape)), [allItems, shape])
   const coverId = album?.cover_asset_id ?? null
   const canEdit = album?.can_edit === true
   const selectedItems = items.filter((item) => selectedIds.has(item.id))
@@ -215,6 +224,7 @@ export default function AlbumDetailPage() {
   useEffect(() => {
     setSelecting(false)
     setSelectedIds(new Set())
+    setShape('all')
     setBulkRemoving(false)
     setPlaybackOpen(false)
     setSaveTarget(null)
@@ -458,15 +468,7 @@ export default function AlbumDetailPage() {
               {album.is_system ? <Badge tone="sky">公共相册</Badge> : null}
             </span>
           }
-          subtitle={
-            album.description || (
-              canEdit ? (
-              <span className="text-quiet">还没有描述。可以编辑相册，写下这段时光的关键词与故事。</span>
-              ) : (
-                <span className="text-quiet">由管理员维护的全站公共相册。</span>
-              )
-            )
-          }
+          subtitle={album.description || undefined}
           actions={
             selecting ? (
               <Button variant="secondary" onClick={stopSelecting}>
@@ -508,17 +510,36 @@ export default function AlbumDetailPage() {
             {album.item_count} 张照片
           </span>
           <span className="hidden rounded-full bg-surface px-3 py-1.5 shadow-soft md:inline-flex">更新于 {fmtDateTime(album.updated_at)} · {timeAgo(album.updated_at)}</span>
-          <span className="hidden rounded-full bg-surface px-3 py-1.5 shadow-soft md:inline-flex">创建于 {fmtDateTime(album.created_at)}</span>
           <span className="inline-flex items-center text-[11px] leading-4 md:hidden">更新于 {timeAgo(album.updated_at)}</span>
-          {album.cover_url ? (
-            <span className="hidden items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 shadow-soft md:inline-flex">
-              <Star className="size-3.5 fill-[#e8c53a] text-[#b8961f]" aria-hidden="true" />
-              已设置封面
-            </span>
-          ) : null}
         </div>
         </div>
       </div>
+
+      {!selecting && allItems.length > 0 ? (
+        <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1" role="group" aria-label="按照片形状筛选">
+          {([
+            ['all', '全部'],
+            ['landscape', '横屏'],
+            ['portrait', '竖屏'],
+            ['square', '方形'],
+          ] as const).map(([value, label]) => {
+            const active = shape === value
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setShape(value)}
+                className={active
+                  ? 'inline-flex h-8 shrink-0 items-center rounded-full bg-ink px-3.5 text-[13px] font-medium text-white'
+                  : 'inline-flex h-8 shrink-0 items-center rounded-full bg-chip px-3.5 text-[13px] font-medium text-muted transition-colors hover:bg-chip-strong hover:text-ink'}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
 
       {selecting ? (
         <div className="sticky top-16 z-20 flex flex-wrap items-center gap-2 rounded-[20px] squircle bg-surface/95 p-3 shadow-lift backdrop-blur-md">
@@ -529,7 +550,6 @@ export default function AlbumDetailPage() {
           <Button variant="secondary" size="sm" onClick={toggleAllSelected}>
             {allSelected ? '取消全选' : '全选本相册'}
           </Button>
-          <span className="hidden text-[12px] text-quiet sm:inline">只引用原图，不复制、不占个人存储空间</span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <Button variant="ghost" size="sm" onClick={stopSelecting}>
               取消
@@ -559,11 +579,10 @@ export default function AlbumDetailPage() {
         <div className="rounded-card bg-warn-soft px-4 py-3 text-[13px] text-warn">刷新相册时出错：{errorMessage(albumQ.error)}。当前展示的是上次加载的内容。</div>
       ) : null}
 
-      {items.length === 0 ? (
+      {allItems.length === 0 ? (
         <EmptyState
           icon={ImagePlus}
           title="这个相册还是空的"
-          description={canEdit ? '从图库挑选照片加入相册，再把相册设为相框的轮播来源，让同一段时光轮流亮起。' : '管理员还没有向公共相册添加照片。'}
           action={canEdit ? (
             <>
               <Button variant="primary" onClick={() => setPickerOpen(true)}>
@@ -576,6 +595,16 @@ export default function AlbumDetailPage() {
               </Link>
             </>
           ) : undefined}
+        />
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={ImagePlus}
+          title="没有符合条件的照片"
+          action={
+            <Button variant="secondary" onClick={() => setShape('all')}>
+              查看全部
+            </Button>
+          }
         />
       ) : (
         <AlbumMasonry
@@ -672,7 +701,6 @@ export default function AlbumDetailPage() {
                 }
               : undefined
           }
-          onEditPhoto={(a) => setEditorAsset(a)}
           onChanged={() => albumQ.reload()}
         />
       ) : null}
@@ -689,7 +717,6 @@ export default function AlbumDetailPage() {
         />
       ) : null}
       {playbackOpen ? <AlbumPlaybackModal album={album} onClose={() => setPlaybackOpen(false)} /> : null}
-      <PhotoEditorModal open={!!editorAsset} asset={editorAsset} allowCaptionWriteback={canEdit} onClose={() => setEditorAsset(null)} />
     </div>
   )
 }

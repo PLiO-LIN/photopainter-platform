@@ -171,6 +171,7 @@ def list_media(
     favorite: str | None = Query(None),
     q: str | None = Query(None, max_length=120),
     tag: str | None = Query(None, max_length=60),
+    orientation: str | None = Query(None, pattern="^(landscape|portrait|square)$"),
     album_id: str | None = Query(None),
     include_public: bool = Query(False),
     cursor: str | None = Query(None),
@@ -213,6 +214,19 @@ def list_media(
         ))
     if tag:
         stmt = stmt.where(MediaAsset.tags.contains([tag]))
+    # Shape tags are derived from the stored upright dimensions, so existing
+    # photos need no migration or manual tagging. A 2% tolerance keeps nearly
+    # square photos in the square filter instead of calling them portrait.
+    if orientation == "landscape":
+        stmt = stmt.where(MediaAsset.width.is_not(None), MediaAsset.height.is_not(None), MediaAsset.width * 100 > MediaAsset.height * 102)
+    elif orientation == "portrait":
+        stmt = stmt.where(MediaAsset.width.is_not(None), MediaAsset.height.is_not(None), MediaAsset.height * 100 > MediaAsset.width * 102)
+    elif orientation == "square":
+        stmt = stmt.where(
+            MediaAsset.width.is_not(None), MediaAsset.height.is_not(None),
+            MediaAsset.width * 100 <= MediaAsset.height * 102,
+            MediaAsset.height * 100 <= MediaAsset.width * 102,
+        )
     if album_id:
         from ..models import Album, AlbumItem
         album = db.get(Album, album_id)

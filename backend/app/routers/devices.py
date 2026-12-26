@@ -30,11 +30,11 @@ from ..security import hash_password, hash_token, new_token, sha256_hex
 from ..services import device_sync, render as render_service
 from ..services.environment import get_environment
 from ..services.public_albums import asset_in_system_album
-from ..services.e6 import FRAME_LEN, SUPPORTED_DITHERS, palette_profiles_public
+from ..services.e6 import FRAME_LEN, SUPPORTED_DITHERS, decode_e6, palette_profiles_public, preview_png_from_codes
 from ..services.media import AUDIO_EXTS
 from ..services.schedule import compute_next_sync
 from ..services.settings import (
-    BUTTON_ACTIONS, DITHERS, ORIENTATIONS, SLEEP_POLL_OPTIONS, default_device_settings,
+    BUTTON_ACTIONS, DITHERS, ORIENTATION_MODES, ORIENTATIONS, SLEEP_POLL_OPTIONS, default_device_settings,
     deep_merge, get_setting, validate_device_settings,
 )
 from ..services.storage import issue_object_url, read_object
@@ -90,6 +90,16 @@ def _device_state_dict(db: Session, device: Device, state: DeviceState | None, c
         }
     plan = db.get(DisplayPlan, state.current_plan_id) if state and state.current_plan_id else None
     locked_asset = db.get(MediaAsset, state.locked_asset_id) if state and state.locked_asset_id else None
+    current_frame = db.get(Frame, state.current_frame_id) if state and state.current_frame_id else None
+    # Legacy template frames are retired. Until the device refreshes its
+    # current photo, hide that old rendered frame and let the UI show the
+    # original photo cleanly rather than continuing to advertise a template.
+    current_frame_out = {
+        "id": current_frame.id,
+        "template": current_frame.template,
+        "orientation_deg": int(current_frame.orientation_deg or 0),
+        "preview_url": f"/api/v1/devices/{device.id}/frame-preview.png",
+    } if current_frame is not None and current_frame.template in ("pure_canvas_v1", "none") else None
     out = {
         "connection_state": state.connection_state if state else "unknown",
         "online": ws_online,
@@ -113,6 +123,7 @@ def _device_state_dict(db: Session, device: Device, state: DeviceState | None, c
         "current_plan": {"id": plan.id, "status": plan.status, "action": plan.action, "reason": plan.reason, "source": plan.source, "created_at": iso(plan.created_at), "delivered_at": iso(plan.delivered_at), "acked_at": iso(plan.acked_at), "error_code": plan.error_code} if plan else None,
         "current_asset": current_asset,
         "current_frame_id": state.current_frame_id if state else None,
+        "current_frame": current_frame_out,
         "current_source": state.current_source if state else None,
         "last_refresh_at": iso(state.last_refresh_at if state else None),
         "last_refresh_ms": state.last_refresh_ms if state else None,
@@ -173,7 +184,7 @@ def device_public(db: Session, user: User, device: Device) -> dict:
         "online": st["online"], "ws_online": st["ws_online"], "recently_synced": st["recently_synced"],
         "connection_state": st["connection_state"],
         "battery_percent": st["battery_percent"], "charging": st["charging"], "power_source": st["power_source"],
-        "current_asset": st["current_asset"], "current_plan": st["current_plan"],
+        "current_asset": st["current_asset"], "current_plan": st["current_plan"], "current_frame": st["current_frame"],
         "last_refresh_at": st["last_refresh_at"], "next_sync_at": st["next_sync_at"], "next_sync_reason": st["next_sync_reason"],
         "config_version": cfg.version if cfg else None, "config_applied_version": st["config_applied_version"],
         "pending_config": st["pending_config"], "locked_asset": st["locked_asset"],
@@ -468,7 +479,7 @@ def _config_public(db: Session, device: Device, cfg: DeviceConfig, state: Device
         "saved": False,
         "options": {
             "templates": template_list(), "dithers": list(SUPPORTED_DITHERS), "palettes": palette_profiles_public(),
-            "orientations": sorted(ORIENTATIONS),
+            "orientations": list(ORIENTATION_MODES),
             "sleep_poll_options": SLEEP_POLL_OPTIONS, "button_actions": sorted(BUTTON_ACTIONS),
             "cache_max": int(get_setting(db, "offline_cache_max_items") or 20),
             "min_refresh_minutes": int(get_setting(db, "min_refresh_minutes") or 15),
@@ -742,6 +753,38 @@ def device_asset_proxy(device_id: str, asset_id: str, variant: str, actor: Actor
         raise not_found("Media")
     data = read_object(db, obj)
     return Response(content=data, media_type=obj.content_type, headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/devices/{device_id}/frame-preview.png")
+def device_current_frame_preview(device_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    """Upright preview of the frame the device is actually showing.
+
+    Unlike the asset preview proxy, this reflects the rendered canvas: clean
+    photo, current orientation (including auto), dither and palette. The
+    preview is device-scoped so viewers/collaborators see the same shape as
+    the owner without needing access to the underlying Frame object.
+    """
+    import numpy as np
+
+    device, _ = _get_device(db, actor, device_id, "viewer")
+    state = db.get(DeviceState, device.id)
+    frame = db.get(Frame, state.current_frame_id) if state and state.current_frame_id else None
+    if frame is None:
+        raise not_found("Current frame")
+    obj = db.get(StorageObject, frame.object_id)
+    if obj is None or obj.state != "active":
+        raise not_found("Current frame")
+    codes = decode_e6(read_object(db, obj)).codes
+    deg = int(frame.orientation_deg or 0)
+    if deg == 90:
+        codes = np.rot90(codes, k=3)
+    elif deg == 180:
+        codes = np.rot90(codes, k=2)
+    elif deg == 270:
+        codes = np.rot90(codes, k=1)
+    pal_id = (frame.edit or {}).get("palette_id") or "e6_default"
+    png = preview_png_from_codes(codes, palette_id=pal_id)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
 
 
 # ------------------------- push / airdrop / playback / announcements -------------------------

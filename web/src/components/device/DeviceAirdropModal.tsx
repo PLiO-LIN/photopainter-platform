@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Image as ImageIcon, Search, SendHorizontal, X } from 'lucide-react'
-import { Button, ErrorState, Field, InlineNotice, Input, Modal, Select, Textarea } from '../ui'
+import { Button, ErrorState, Field, InlineNotice, Input, Modal, Select } from '../ui'
 import { Thumb } from '../Thumb'
 import { useToast } from '../../context/ToastContext'
 import { api, errorMessage } from '../../lib/api'
@@ -33,7 +33,6 @@ export function DeviceAirdropModal({
   const toast = useToast()
   const [assetId, setAssetId] = useState<string | null>(null)
   const [voiceId, setVoiceId] = useState<string>('')
-  const [message, setMessage] = useState('')
   const [priority, setPriority] = useState('80')
   const [photoQuery, setPhotoQuery] = useState('')
   const [albumFilter, setAlbumFilter] = useState('')
@@ -48,7 +47,6 @@ export function DeviceAirdropModal({
     if (!open) return
     setAssetId(null)
     setVoiceId('')
-    setMessage('')
     setPriority('80')
     setPhotoQuery('')
     setAlbumFilter('')
@@ -107,7 +105,7 @@ export function DeviceAirdropModal({
   }, [photos, photoQuery])
   const selected = photos.find((p) => p.id === assetId) || null
   const selectedClip = clips.find((c) => c.id === voiceId) || null
-  const canSubmit = !!selected || !!selectedClip || message.trim().length > 0
+  const canSubmit = !!selected || !!selectedClip
 
   async function loadMore() {
     if (!nextCursor || loadingMore) return
@@ -135,7 +133,7 @@ export function DeviceAirdropModal({
 
   async function submit() {
     if (!canSubmit) {
-      setError('请至少选择一张照片、一段语音或写一句话。')
+      setError('请选择一张照片或一段语音。')
       return
     }
     if (submitting) return
@@ -145,7 +143,6 @@ export function DeviceAirdropModal({
       const res = await api.post<AirdropResult>(`/devices/${deviceId}/airdrop`, {
         asset_id: assetId || undefined,
         voice_clip_id: voiceId || undefined,
-        message: message.trim() || undefined,
         priority: Number(priority) || 80,
       })
       toast.success(res.delivered_hint ? '已通过实时通道通知相框' : '已排入相框的下一张队列', res.message || '屏幕刷新完成前不会标记为已显示。')
@@ -291,17 +288,6 @@ export function DeviceAirdropModal({
             </div>
           ) : null}
         </div>
-
-        <Field label="留言" htmlFor="airdrop-message">
-          <Textarea
-            id="airdrop-message"
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            maxLength={500}
-            rows={2}
-            placeholder="写一句话…"
-          />
-        </Field>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="附带语音" htmlFor="airdrop-voice">

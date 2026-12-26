@@ -21,6 +21,7 @@ SLEEP_POLL_OPTIONS = [0, 15, 30, 60, 120, 240, 360]
 DITHERS = set(SUPPORTED_DITHERS)
 PALETTES = set(PALETTE_PROFILES.keys())
 ORIENTATIONS = {0, 90, 180, 270}
+ORIENTATION_MODES = ("auto", *sorted(ORIENTATIONS))
 BUTTON_ACTIONS = {
     "next", "previous", "play_voice", "sync_now", "show_battery",
     "start_provisioning", "nothing",
@@ -168,22 +169,22 @@ def default_device_settings(db: Session) -> dict:
         "display": {
             "template": "pure_canvas_v1",
             "template_params": {},
-            "orientation_deg": 0,
+            "orientation_deg": "auto",
             "palette_id": "e6_default",
             "dither": DEFAULT_DITHER,
             "dither_params": {"strength": 1.0},
             "auto_enhance": False,
             "brightness": 0, "contrast": 0, "saturation": 0, "sharpness": 0,
             "widgets": {
-                "date": {"enabled": True, "show_weekday": True},
-                "lunar": {"enabled": True},
-                "weather": {"enabled": True, "city": loc.get("name", "上海"), "dress_advice": True},
+                "date": {"enabled": False, "show_weekday": False},
+                "lunar": {"enabled": False},
+                "weather": {"enabled": False, "city": loc.get("name", "上海"), "dress_advice": False},
                 "indoor": {"enabled": False},
-                "anniversary": {"enabled": True},
-                "battery": {"mode": "low_only"},
-                "caption": {"enabled": True},
-                "voice_badge": True,
-                "airdrop_badge": True,
+                "anniversary": {"enabled": False},
+                "battery": {"mode": "hidden"},
+                "caption": {"enabled": False},
+                "voice_badge": False,
+                "airdrop_badge": False,
             },
         },
         "refresh": {
@@ -246,8 +247,9 @@ def validate_device_settings(db: Session, incoming: dict, device_id: str | None 
         raise _invalid("unknown template", template=display.get("template"), available=list(TEMPLATE_MAP))
     if display.get("dither") not in DITHERS:
         raise _invalid(f"dither must be one of {', '.join(SUPPORTED_DITHERS)}")
-    if display.get("orientation_deg") not in ORIENTATIONS:
-        raise _invalid("orientation_deg must be 0, 90, 180 or 270")
+    orientation = display.get("orientation_deg")
+    if orientation != "auto" and orientation not in ORIENTATIONS:
+        raise _invalid("orientation_deg must be auto, 0, 90, 180 or 270")
     if display.get("palette_id") not in PALETTES:
         raise _invalid(f"palette_id must be one of {', '.join(PALETTE_PROFILES)}")
     if "auto_enhance" in display and not isinstance(display.get("auto_enhance"), bool):

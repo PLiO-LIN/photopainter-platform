@@ -16,13 +16,11 @@ import {
   Mic,
   MoreHorizontal,
   Music2,
-  Palette,
   Plus,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
-  StickyNote,
   Trash2,
   Upload,
   X,
@@ -48,7 +46,6 @@ import {
 import { Thumb } from '../components/Thumb'
 import { ActionSheetRow } from '../components/ActionSheet'
 import { MobilePhotoGrid } from '../components/gallery/MobilePhotoGrid'
-import { PhotoEditorModal } from '../components/gallery/PhotoEditorModal'
 import { AlbumCard, CreateAlbumModal } from './AlbumsPage'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
@@ -67,6 +64,7 @@ import type { Album, MediaAsset, MediaDetail, VoiceClip } from '../lib/types'
 
 type StatusTab = 'active' | 'trashed'
 type TypeFilter = 'image' | 'audio' | 'all'
+type ShapeFilter = 'all' | 'landscape' | 'portrait' | 'square'
 type GalleryView = 'library' | 'albums' | 'public' | 'trash'
 type GalleryMainTab = 'photos' | 'albums'
 
@@ -238,7 +236,6 @@ function UploadModal({
             </span>
             <div>
               <p className="text-[15px] font-medium text-ink">从手机相册选择照片</p>
-              <p className="mt-1 text-[12px] leading-4 text-quiet">一次最多选择 12 张，支持直接多选</p>
             </div>
             <Button type="button" variant="primary" onClick={() => inputRef.current?.click()} disabled={uploading} className="w-full">
               <Images className="size-4" aria-hidden="true" />
@@ -279,7 +276,6 @@ function UploadModal({
               <Plus className="size-4" aria-hidden="true" />
               从设备选择文件
             </button>
-            <p className="text-[12px] text-quiet">可一次选择多个文件（最多 12 个）· 支持图片与音频</p>
           </div>
         )}
         <input
@@ -366,11 +362,7 @@ function UploadModal({
           <Field label="标题" htmlFor="upload-title">
             <Input id="upload-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="标题（可选）" disabled={uploading || files.length > 1} />
           </Field>
-          <Field
-            label="上传到"
-            htmlFor="upload-album"
-            hint="不选相册时直接进入默认图库；选择相册后，照片也会同时保留在图库。"
-          >
+          <Field label="上传到" htmlFor="upload-album">
             <Select id="upload-album" value={albumId} onChange={(e) => setAlbumId(e.target.value)} disabled={uploading || albums.length === 0}>
               <option value="">默认图库</option>
               {albums.map((a) => (
@@ -563,7 +555,6 @@ function DetailContent({
   asset,
   onChanged,
   onClose,
-  onEditPhoto,
   reloadDetail,
   readOnly = false,
   onAddToMyAlbum,
@@ -571,7 +562,6 @@ function DetailContent({
   asset: MediaDetail
   onChanged: () => void
   onClose: () => void
-  onEditPhoto?: (a: MediaAsset) => void
   reloadDetail: () => void
   readOnly?: boolean
   onAddToMyAlbum?: (asset: MediaDetail) => void
@@ -740,19 +730,6 @@ function DetailContent({
             <Heart className={cx('size-4', asset.is_favorite && 'fill-[#b04a3c] text-[#b04a3c]')} aria-hidden="true" />
             {asset.is_favorite ? '取消收藏' : '收藏'}
           </Button> : null}
-          {!isTrashed && !isAudio && onEditPhoto ? (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                onClose()
-                onEditPhoto(asset)
-              }}
-            >
-              <Palette className="size-4" aria-hidden="true" />
-              {readOnly ? '投放 / 导出' : '创作与导出'}
-            </Button>
-          ) : null}
           {!isTrashed && !isAudio && onAddToMyAlbum ? (
             <Button
               variant="secondary"
@@ -949,14 +926,12 @@ function MetaRow({ label, value, breakAll, className }: { label: string; value: 
 export function MediaDetailModal({
   assetId,
   onClose,
-  onEditPhoto,
   onChanged,
   readOnly = false,
   onAddToMyAlbum,
 }: {
   assetId: string
   onClose: () => void
-  onEditPhoto?: (a: MediaAsset) => void
   onChanged: () => void
   readOnly?: boolean
   onAddToMyAlbum?: (asset: MediaDetail) => void
@@ -987,7 +962,6 @@ export function MediaDetailModal({
             asset={asset}
             onChanged={onChanged}
             onClose={onClose}
-            onEditPhoto={onEditPhoto}
             reloadDetail={detailQ.reload}
             readOnly={readOnly}
             onAddToMyAlbum={onAddToMyAlbum}
@@ -1023,14 +997,15 @@ export default function GalleryPage() {
   // The trash holds every media type; active photos keep the photo/voice filter.
   const type: TypeFilter = view === 'trash' ? 'all' : rawType === 'audio' || rawType === 'all' ? rawType : 'image'
   const favOnly = status === 'active' && searchParams.get('fav') === '1'
+  const rawShape = searchParams.get('shape')
+  const shape: ShapeFilter = rawShape === 'landscape' || rawShape === 'portrait' || rawShape === 'square' ? rawShape : 'all'
   const query = searchParams.get('q') || ''
   const debounced = useDebounced(query.trim(), 350)
-  const activeFilterCount = (type !== 'image' ? 1 : 0) + (favOnly ? 1 : 0)
+  const activeFilterCount = (type !== 'image' ? 1 : 0) + (favOnly ? 1 : 0) + (shape !== 'all' ? 1 : 0)
   const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [targetAlbumId, setTargetAlbumId] = useState('')
   const detailId = searchParams.get('asset') || null
-  const [editorTarget, setEditorTarget] = useState<{ asset: MediaAsset | null; mode: 'photo' | 'note' } | null>(null)
   const [manualUpload, setManualUpload] = useState(false)
   const [createAlbumOpen, setCreateAlbumOpen] = useState(false)
   const [albumSelectMode, setAlbumSelectMode] = useState(false)
@@ -1052,7 +1027,7 @@ export default function GalleryPage() {
     }
   }, [view])
 
-  const filterKey = `${status}|${type}|${favOnly ? 'fav' : 'all'}|${debounced}`
+  const filterKey = `${status}|${type}|${favOnly ? 'fav' : 'all'}|${shape}|${debounced}`
   const activeCursors = pageState.key === filterKey ? pageState.cursors : [null]
   const listKey = `gallery:${filterKey}:${activeCursors.map((c) => c ?? 'first').join(',')}`
 
@@ -1066,6 +1041,7 @@ export default function GalleryPage() {
           status,
           media_type: type === 'all' ? undefined : type,
           favorite: status === 'active' && favOnly ? 'true' : undefined,
+          orientation: shape === 'all' ? undefined : shape,
           q: debounced || undefined,
           cursor: cursor ?? undefined,
           limit: 24,
@@ -1093,44 +1069,14 @@ export default function GalleryPage() {
   const items = useMemo(() => listQ.data?.items ?? [], [listQ.data])
   const nextCursor = listQ.data?.nextCursor ?? null
   const loadingFirst = listQ.loading && !listQ.data
-  const isFilteredSearch = debounced.length > 0 || favOnly || type !== 'image'
-
-  // Support deep links (?edit=<assetId> or ?create=note) including legacy /studio redirects.
-  const editParam = searchParams.get('edit')
-  const createParam = searchParams.get('create')
-  useEffect(() => {
-    if (createParam === 'note' && !editorTarget) {
-      setEditorTarget({ asset: null, mode: 'note' })
-      return
-    }
-    if (editParam && !editorTarget) {
-      const found = items.find((i) => i.id === editParam)
-      if (found) {
-        setEditorTarget({ asset: found, mode: 'photo' })
-      } else {
-        api
-          .get<MediaDetail>(`/media/${editParam}`)
-          .then((res) => setEditorTarget({ asset: res, mode: 'photo' }))
-          .catch(() => {})
-      }
-    }
-  }, [editParam, createParam, items, editorTarget])
-
-  function closeEditor() {
-    setEditorTarget(null)
-    if (searchParams.has('edit') || searchParams.has('create')) {
-      const next = new URLSearchParams(searchParams)
-      next.delete('edit')
-      next.delete('create')
-      setSearchParams(next, { replace: true })
-    }
-  }
+  const isFilteredSearch = debounced.length > 0 || favOnly || type !== 'image' || shape !== 'all'
 
   function clearFilters() {
     const next = new URLSearchParams(searchParams)
     next.delete('q')
     next.delete('fav')
     next.delete('type')
+    next.delete('shape')
     setSearchParams(next, { replace: true })
     setSelected(new Set())
     setSelectMode(false)
@@ -1143,6 +1089,7 @@ export default function GalleryPage() {
     params.delete('status')
     params.delete('fav')
     params.delete('type')
+    params.delete('shape')
     params.delete('q')
     if (next === 'albums') params.set('view', 'albums')
     if (next === 'public') params.set('view', 'public')
@@ -1159,6 +1106,7 @@ export default function GalleryPage() {
     const params = new URLSearchParams(searchParams)
     if (next === 'image') params.delete('type')
     else params.set('type', next)
+    if (next === 'audio') params.delete('shape')
     setSearchParams(params, { replace: true })
     setSelected(new Set())
     setSelectMode(false)
@@ -1183,6 +1131,15 @@ export default function GalleryPage() {
       if (value) params.set('fav', '1')
       else params.delete('fav')
     })
+  }
+
+  function setShape(nextShape: ShapeFilter) {
+    const params = new URLSearchParams(searchParams)
+    if (nextShape === 'all') params.delete('shape')
+    else params.set('shape', nextShape)
+    setSearchParams(params, { replace: true })
+    setSelected(new Set())
+    setSelectMode(false)
   }
 
   function removeQueryParam(key: string) {
@@ -1433,10 +1390,6 @@ export default function GalleryPage() {
               </Button>
             ) : view === 'library' ? (
               <>
-                <Button variant="secondary" size="sm" onClick={() => setEditorTarget({ asset: null, mode: 'note' })}>
-                  <StickyNote className="size-4" aria-hidden="true" />
-                  便签卡
-                </Button>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -1520,13 +1473,49 @@ export default function GalleryPage() {
                   ) : null}
                 </button>
               </div>
+              <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-0.5" role="group" aria-label="照片形状与收藏筛选">
+                {([
+                  ['all', '全部'],
+                  ['landscape', '横屏'],
+                  ['portrait', '竖屏'],
+                  ['square', '方形'],
+                ] as const).map(([value, label]) => {
+                  const active = shape === value
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setShape(value)}
+                      className={cx(
+                        'inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[13px] font-medium transition-colors',
+                        active ? 'bg-ink text-white' : 'bg-chip text-muted hover:bg-chip-strong hover:text-ink',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+                <span className="mx-0.5 h-5 w-px shrink-0 bg-chip-strong" aria-hidden="true" />
+                <button
+                  type="button"
+                  aria-pressed={favOnly}
+                  onClick={() => {
+                    setFavOnly(!favOnly)
+                    setSelected(new Set())
+                    setSelectMode(false)
+                  }}
+                  className={cx(
+                    'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition-colors',
+                    favOnly ? 'bg-[#b04a3c] text-white' : 'bg-chip text-muted hover:bg-chip-strong hover:text-ink',
+                  )}
+                >
+                  <Heart className={cx('size-3.5', favOnly && 'fill-white')} aria-hidden="true" />
+                  收藏
+                </button>
+              </div>
               {activeFilterCount > 0 ? (
-                <div className="flex items-center justify-between gap-2 px-1 text-[12px] leading-4 text-quiet">
-                  <span>
-                    {[type === 'audio' ? '仅语音' : type === 'all' ? '照片和语音' : '仅照片', favOnly ? '仅收藏' : '']
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
+                <div className="flex justify-end px-1 text-[12px] leading-4 text-quiet">
                   <button type="button" onClick={clearFilters} className="font-medium text-link">
                     清除筛选
                   </button>
@@ -1577,7 +1566,6 @@ export default function GalleryPage() {
                       <h2 id="my-albums-heading" className="text-[20px] leading-7 font-[500] tracking-[-0.01em] text-ink">
                         我的相册
                       </h2>
-                      <p className="mt-0.5 text-[12px] leading-4 text-quiet">相册只负责分组，照片仍留在图库。</p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {albumSelectMode ? (
@@ -1631,7 +1619,6 @@ export default function GalleryPage() {
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="text-[15px] font-medium text-ink">还没有相册</p>
-                        <p className="mt-0.5 text-[12px] leading-5 text-quiet">新建一本，把想一起轮播的照片收进去。</p>
                       </div>
                     </div>
                   )}
@@ -1645,7 +1632,6 @@ export default function GalleryPage() {
                       <h2 id="public-albums-heading" className="text-[20px] leading-7 font-[500] tracking-[-0.01em] text-ink">
                         公共相册
                       </h2>
-                      <p className="mt-0.5 text-[12px] leading-4 text-quiet">官方整理，可整本保存到我的相册。</p>
                     </div>
                     {view === 'public' ? (
                       <button
@@ -1664,7 +1650,7 @@ export default function GalleryPage() {
                       ))}
                     </div>
                   ) : (
-                    <EmptyState icon={AlbumIcon} title="暂时没有公共相册" description="公共图库更新后会显示在这里。" />
+                    <EmptyState icon={AlbumIcon} title="暂时没有公共相册" />
                   )}
                 </section>
               ) : null}
@@ -1700,13 +1686,11 @@ export default function GalleryPage() {
           <EmptyState
             icon={Trash2}
             title="回收站是空的"
-            description="被移入回收站的照片会先在这里停留一段时间；期间可以恢复，到期后才会被永久清理。"
           />
         ) : type === 'audio' && !debounced && !favOnly ? (
           <EmptyState
             icon={Music2}
             title="还没有语音"
-            description="上传一段录音或语音文件，为照片添上声音；也可以在照片详情里附加语音。"
             action={
               <Button variant="primary" onClick={openUpload}>
                 <Upload className="size-4" aria-hidden="true" />
@@ -1718,7 +1702,7 @@ export default function GalleryPage() {
           <EmptyState
             icon={Search}
             title="没有找到符合条件的照片"
-            description={debounced ? `没有标题、故事、地点或标签包含「${debounced}」的照片。换个关键词，或清除筛选条件再试试。` : '当前筛选条件下没有照片。'}
+            description={debounced ? `没有包含「${debounced}」的照片。` : undefined}
             action={
               <Button variant="secondary" onClick={clearFilters}>
                 清除筛选
@@ -1734,10 +1718,6 @@ export default function GalleryPage() {
                 <Button variant="primary" onClick={openUpload}>
                   <Upload className="size-4" aria-hidden="true" />
                   上传照片
-                </Button>
-                <Button variant="secondary" onClick={() => setEditorTarget({ asset: null, mode: 'note' })}>
-                  <StickyNote className="size-4" aria-hidden="true" />
-                  制作便签卡
                 </Button>
               </>
             }
@@ -1832,17 +1812,6 @@ export default function GalleryPage() {
 
                   {!selectMode && !isTrashed ? (
                     <div className="absolute top-3.5 right-3.5 flex items-center gap-1.5">
-                      {!isAudio ? (
-                        <button
-                          type="button"
-                          onClick={() => setEditorTarget({ asset: a, mode: 'photo' })}
-                          aria-label={`创作 ${a.title || '照片'}`}
-                          title="创作与导出"
-                          className="flex size-8 items-center justify-center rounded-full bg-white/88 text-ink shadow-soft backdrop-blur transition-all duration-200 hover:scale-105 hover:bg-white"
-                        >
-                          <Palette className="size-[15px]" aria-hidden="true" />
-                        </button>
-                      ) : null}
                       <button
                         type="button"
                         onClick={() => void toggleFavorite(a)}
@@ -1877,15 +1846,13 @@ export default function GalleryPage() {
           </div>
           )}
 
-          <div className="flex flex-col items-center gap-2 py-2">
-            {nextCursor ? (
+          {nextCursor ? (
+            <div className="flex justify-center py-2">
               <Button variant="secondary" size="md" onClick={loadMore} loading={listQ.loading}>
-                {listQ.loading ? '正在加载下一页…' : '加载更多'}
+                {listQ.loading ? '正在加载…' : '加载更多'}
               </Button>
-            ) : (
-              <p className="text-[12px] text-quiet">已经到底了 · 共 {items.length} 项</p>
-            )}
-          </div>
+            </div>
+          ) : null}
         </>
       )}
         </>
@@ -1999,17 +1966,8 @@ export default function GalleryPage() {
           {view === 'library' ? (
             <>
               <ActionSheetRow
-                icon={StickyNote}
-                label="制作便签卡"
-                onClick={() => {
-                  setMoreOpen(false)
-                  setEditorTarget({ asset: null, mode: 'note' })
-                }}
-              />
-              <ActionSheetRow
                 icon={ListChecks}
                 label="选择照片"
-                description="长按照片也可以开始多选"
                 disabled={!items.length}
                 onClick={() => {
                   setMoreOpen(false)
@@ -2034,7 +1992,6 @@ export default function GalleryPage() {
         open={filterOpen}
         onClose={() => setFilterOpen(false)}
         title="筛选照片"
-        description="只影响当前照片列表。"
         size="sm"
       >
         <div className="flex flex-col gap-5 pb-1">
@@ -2054,7 +2011,6 @@ export default function GalleryPage() {
           </div>
           <ToggleRow
             label="只看收藏"
-            description="只显示已加心标的照片"
             checked={favOnly}
             onChange={(next) => {
               setFavOnly(next)
@@ -2066,10 +2022,11 @@ export default function GalleryPage() {
             <Button
               variant="secondary"
               className="flex-1"
-              disabled={type === 'image' && !favOnly}
+              disabled={type === 'image' && !favOnly && shape === 'all'}
               onClick={() => {
                 switchType('image')
                 setFavOnly(false)
+                setShape('all')
                 setSelected(new Set())
                 setSelectMode(false)
               }}
@@ -2108,7 +2065,6 @@ export default function GalleryPage() {
         <MediaDetailModal
           assetId={detailId}
           onClose={closeAsset}
-          onEditPhoto={(a) => setEditorTarget({ asset: a, mode: 'photo' })}
           onChanged={() => {
             listQ.reload()
             albumsQ.reload()
@@ -2116,13 +2072,6 @@ export default function GalleryPage() {
         />
       ) : null}
 
-      <PhotoEditorModal
-        open={!!editorTarget}
-        asset={editorTarget?.asset || null}
-        mode={editorTarget?.mode || 'photo'}
-        onClose={closeEditor}
-        onSaved={() => listQ.reload()}
-      />
     </div>
   )
 }

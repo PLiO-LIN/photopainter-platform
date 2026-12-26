@@ -288,9 +288,6 @@ export function DeviceStoragePanel({ deviceId }: { deviceId: string }) {
                 储存卡照片
               </h2>
             </div>
-            <p className="mt-1.5 max-w-[64ch] text-[13px] leading-5 text-quiet text-pretty">
-              平台把六色已成片的画面传入储存卡，不是把原始文件拷进去。这里只管理平台照片库，不扫描或删除卡里的其他文件。
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {canManage ? (
@@ -323,9 +320,7 @@ export function DeviceStoragePanel({ deviceId }: { deviceId: string }) {
         ) : null}
 
         {!canManage ? (
-          <InlineNotice tone="neutral" title="只读查看">
-            当前账号可以查看储存卡状态与照片列表；上传、删除、重试和清空需要设备管理权限。
-          </InlineNotice>
+          <InlineNotice tone="neutral" title="只读查看" />
         ) : null}
       </section>
 
@@ -352,8 +347,7 @@ export function DeviceStoragePanel({ deviceId }: { deviceId: string }) {
               平台照片库
             </h3>
             <p className="mt-0.5 text-[12px] leading-5 text-quiet">
-              共 {items.length} 张{hasActive ? ' · 等待相框下次同步，列表会自动刷新' : ''}
-              。相框写入并上报后才会显示为「已在卡中」。
+              共 {items.length} 张{hasActive ? ' · 等待相框同步' : ''}
             </p>
           </div>
           {showClear ? (
@@ -376,7 +370,6 @@ export function DeviceStoragePanel({ deviceId }: { deviceId: string }) {
             icon={HardDrive}
             compact
             title="平台照片库还是空的"
-            description="从图库选择照片后，平台会把六色已成片传入储存卡。这里只管理平台照片库，不会扫描卡内其他文件，也不等同于离线轮播缓存。"
             action={
               canOpenPicker ? (
                 <Button variant="primary" size="sm" onClick={() => setPickerOpen(true)}>

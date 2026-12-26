@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Clock3,
   Cpu,
-  Frame as FrameIcon,
   HardDrive,
   Heart,
   LayoutDashboard,
@@ -51,6 +50,7 @@ import {
 import { Thumb } from '../components/Thumb'
 import { ActionSheetRow } from '../components/ActionSheet'
 import { DeviceAirdropModal } from '../components/device/DeviceAirdropModal'
+import { DeviceFrame, orientationLabel, photoOrientation } from '../components/device/DeviceFrame'
 import { DeviceGuideModal } from '../components/device/DeviceGuideModal'
 import {
   DeviceAudioModal,
@@ -65,7 +65,7 @@ import { DeviceSharePanel } from '../components/device/DeviceSharePanel'
 import { DeviceStoragePanel } from '../components/device/DeviceStoragePanel'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
-import { api, appUrl, errorMessage } from '../lib/api'
+import { api, errorMessage } from '../lib/api'
 import { cx, fmtDateTime, fromLocalInput, toLocalInput } from '../lib/format'
 import { useAsync, useDocumentTitle, useIsMobile } from '../lib/hooks'
 import type {
@@ -129,7 +129,7 @@ function LaunchRow({
         <Icon className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
       </span>
       <span className="min-w-0 flex-1 text-[14px] font-medium text-ink">{label}</span>
-      <span className="max-w-[44%] truncate text-[12px] text-quiet">{value}</span>
+      {value ? <span className="max-w-[44%] truncate text-[12px] text-quiet">{value}</span> : null}
       <ChevronRight className="size-4 shrink-0 text-icon" aria-hidden="true" />
     </>
   )
@@ -195,8 +195,7 @@ export default function DeviceDetailPage() {
   const confirm = useConfirm()
   const isMobile = useIsMobile()
   const [searchParams, setSearchParams] = useSearchParams()
-  const groupParam = searchParams.get('group')
-  const devicesHref = groupParam && groupParam !== 'all' ? `/devices?group=${encodeURIComponent(groupParam)}` : '/devices'
+  const devicesHref = '/devices'
   const cameFromDevices = (location.state as { fromDevices?: boolean } | null)?.fromDevices === true && location.key !== 'default'
   function returnToDevices() {
     if (cameFromDevices) navigate(-1)
@@ -213,7 +212,6 @@ export default function DeviceDetailPage() {
   const configQ = useAsync((signal) => api.get<DeviceConfigResponse>(`/devices/${deviceId}/config`, { signal }), `device-cfg-${deviceId}`, { enabled: !!deviceId })
   const queueQ = useAsync((signal) => api.get<DeviceQueueResponse>(`/devices/${deviceId}/queue`, { signal, query: { limit: 12 } }), `device-queue-${deviceId}`, { enabled: !!deviceId })
   const annQ = useAsync((signal) => api.get<{ items: Announcement[] }>(`/devices/${deviceId}/announcements`, { signal }), `device-announcements-${deviceId}`, { enabled: !!deviceId })
-  const groupsQ = useAsync((signal) => api.get<{ items: Array<{ id: string; name: string }> }>('/device-groups', { signal }), 'device-detail-groups', { enabled: !!deviceId })
 
   const detail = detailQ.data
   const state = stateQ.data ?? detail?.state ?? null
@@ -230,7 +228,6 @@ export default function DeviceDetailPage() {
   const [airdropOpen, setAirdropOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [editName, setEditName] = useState('')
-  const [editGroupId, setEditGroupId] = useState('')
   const [editSaving, setEditSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
   const [lockOpen, setLockOpen] = useState(false)
@@ -256,7 +253,6 @@ export default function DeviceDetailPage() {
 
   const announcements = useMemo(() => annQ.data?.items ?? [], [annQ.data])
   const pendingAnn = useMemo(() => announcements.filter((a) => a.status === 'pending'), [announcements])
-  const groups = useMemo(() => groupsQ.data?.items ?? [], [groupsQ.data])
   const voiceClips = useMemo(() => (voiceQ.data?.items ?? []).filter((c) => c.status === 'ready'), [voiceQ.data])
 
   const rawTab = searchParams.get('tab')
@@ -324,13 +320,13 @@ export default function DeviceDetailPage() {
   const recentlySynced = state?.recently_synced ?? detail.recently_synced
   const presenceLabel = online ? '在线' : recentlySynced ? '最近同步' : '离线'
   const currentAsset = state?.current_asset ?? detail.current_asset
+  const currentFrame = state?.current_frame ?? detail.current_frame ?? null
   const lockedAsset = state?.locked_asset ?? detail.locked_asset ?? null
   const battery = state?.battery_percent ?? detail.battery_percent
   const charging = state?.charging ?? detail.charging
   const audioOn = config?.settings.audio?.speaker_enabled ?? detail.audio_enabled ?? true
   const volume = config?.settings.audio?.volume ?? detail.volume ?? 55
-  const activeTemplateId = config?.settings.display?.template ?? detail.template ?? 'pure_canvas_v1'
-  const activeTemplateName = config?.options.templates?.find((t) => t.id === activeTemplateId)?.name || (activeTemplateId === 'pure_canvas_v1' ? '无模板' : activeTemplateId)
+  const displaySummary = orientationLabel(currentFrame?.orientation_deg ?? config?.settings.display?.orientation_deg)
   const activeChannel = (state?.power_source || detail.power_source) === 'usb' ? config?.settings.refresh?.usb : config?.settings.refresh?.battery
   const scheduleSummary = formatIntervalLabel(activeChannel || config?.settings.refresh?.battery)
   const playbackSummary = (() => {
@@ -541,11 +537,10 @@ export default function DeviceDetailPage() {
     setEditSaving(true)
     setEditError(null)
     try {
-      await api.patch<DeviceSummary>(`/devices/${deviceId}`, { name, group_id: editGroupId })
+      await api.patch<DeviceSummary>(`/devices/${deviceId}`, { name })
       toast.success('已更新')
       setEditOpen(false)
       detailQ.reload()
-      groupsQ.reload()
     } catch (err) {
       setEditError(errorMessage(err))
     } finally {
@@ -662,7 +657,6 @@ export default function DeviceDetailPage() {
                   type="button"
                   onClick={() => {
                     setEditName(detail.name)
-                    setEditGroupId(detail.group_id || '')
                     setEditError(null)
                     setEditOpen(true)
                   }}
@@ -733,7 +727,6 @@ export default function DeviceDetailPage() {
               onClick={() => {
                 setMoreOpen(false)
                 setEditName(detail.name)
-                setEditGroupId(detail.group_id || '')
                 setEditError(null)
                 setEditOpen(true)
               }}
@@ -751,7 +744,6 @@ export default function DeviceDetailPage() {
           <ActionSheetRow
             icon={HardDrive}
             label="储存卡"
-            description="查看容量，上传与清理平台照片"
             onClick={() => {
               setMoreOpen(false)
               setTab('storage')
@@ -823,15 +815,13 @@ export default function DeviceDetailPage() {
           <div className="flex min-w-0 flex-col gap-5">
             {/* Hero Current Frame */}
             <section className="rounded-[30px] squircle bg-surface p-2 shadow-soft md:rounded-[26px] md:p-4">
-              <div className="relative aspect-[5/3] overflow-hidden rounded-[24px] squircle bg-[#e5e0d8] md:rounded-[18px]">
-                {currentAsset?.preview_url ? (
-                  <img src={appUrl(currentAsset.preview_url)} alt={currentAsset.title || '当前画面'} className="h-full w-full object-cover" />
-                ) : (
-                  <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#5d6b76]">
-                    <FrameIcon className="size-9" strokeWidth={1.3} aria-hidden="true" />
-                    <span className="text-[13px]">等待画面</span>
-                  </div>
-                )}
+              <div className="flex min-h-[260px] items-center justify-center rounded-[24px] squircle bg-[radial-gradient(circle_at_50%_18%,#f5f0e6,#e8e1d5)] px-5 py-6 md:rounded-[18px] md:px-8 md:py-8">
+                <DeviceFrame
+                  src={currentFrame?.preview_url || currentAsset?.preview_url || null}
+                  alt={currentAsset?.title || '当前画面'}
+                  orientation={currentFrame?.orientation_deg ?? photoOrientation(currentAsset?.width, currentAsset?.height)}
+                  className="max-w-[520px]"
+                />
               </div>
 
               <div className="mt-3 flex items-center justify-between gap-2 px-1.5 md:px-1">
@@ -1001,7 +991,7 @@ export default function DeviceDetailPage() {
               ) : queue && queue.total_eligible === 0 && canManage ? (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[16px] squircle bg-canvas px-4 py-3 text-left">
                   <p className="text-[12px] leading-5 text-quiet">
-                    还没有可轮播的照片。点「播放设置」选择内容就能开始。
+                    还没有可轮播的照片
                   </p>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
@@ -1032,22 +1022,22 @@ export default function DeviceDetailPage() {
             <section className="rounded-[24px] squircle bg-surface p-2 shadow-soft">
               <LaunchRow
                 icon={Palette}
-                label="画面与模板"
-                value={activeTemplateName}
+                label="画面与显示"
+                value={displaySummary}
                 onClick={() => setActiveModal('display')}
               />
               <LaunchRow
                 icon={HardDrive}
                 className="hidden md:flex"
                 label="储存卡"
-                value="照片与容量"
+                value=""
                 onClick={() => setTab('storage')}
               />
               <LaunchRow
                 icon={ListMusic}
                 className="hidden md:flex"
                 label="播放内容"
-                value={playbackSummary || '选择照片与播放方式'}
+                value={playbackSummary || ''}
                 onClick={() => setActiveModal('playback')}
               />
               <LaunchRow
@@ -1082,7 +1072,7 @@ export default function DeviceDetailPage() {
               <LaunchRow
                 icon={Bot}
                 label="小智 AI"
-                value={aiEnabled ? '已开启' : '未开启'}
+                value={aiEnabled ? '开' : '关'}
                 to={`/ai?device=${encodeURIComponent(deviceId)}`}
               />
             </section>
@@ -1264,16 +1254,6 @@ export default function DeviceDetailPage() {
           {editError ? <InlineNotice tone="danger">{editError}</InlineNotice> : null}
           <Field label="名称" htmlFor="dev-rename">
             <Input id="dev-rename" value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={80} autoFocus data-autofocus />
-          </Field>
-          <Field label="分组" htmlFor="dev-group">
-            <Select id="dev-group" value={editGroupId} onChange={(e) => setEditGroupId(e.target.value)}>
-              <option value="">未分组</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </Select>
           </Field>
         </form>
       </Modal>

@@ -27,7 +27,7 @@ export function E6ComparePreview({
   portrait = false,
   loading = false,
   colorHistogram,
-  showBezelToggle = true,
+  showBezelToggle = false,
   defaultMode = 'compare',
   className,
 }: {
@@ -199,7 +199,7 @@ export function E6ComparePreview({
               ) : null}
               {showingOriginal && holdingOriginal ? (
                 <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md">
-                  原图 · 松开返回
+                  原图
                 </span>
               ) : null}
             </>
@@ -250,7 +250,6 @@ export function E6ComparePreview({
             <Eye className="size-4" aria-hidden="true" />
             {holdingOriginal ? '正在看原图' : '按住看原图'}
           </button>
-          <span className="text-[11px] leading-4 text-quiet">松开回到六色模拟</span>
         </div>
       ) : null}
 
@@ -266,12 +265,6 @@ export function E6ComparePreview({
           className="range-sky -mt-1 w-full"
           style={{ ['--range-fill' as string]: `${split}%` }}
         />
-      ) : null}
-
-      {previewDataUrl ? (
-        <p className="text-[11px] leading-4 text-quiet">
-          六色墨水在此设备上的屏幕模拟，不等于实体相框的纸张显色或实拍效果；原图对照使用压缩预览。
-        </p>
       ) : null}
 
       {/* Six-color ink histogram bar */}

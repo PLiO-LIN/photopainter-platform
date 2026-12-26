@@ -547,9 +547,39 @@ def render_composition(
             recipe["orientation_deg"] = preset_recipe["orientation_deg"]
         else:
             recipe["orientation_deg"] = display.get("orientation_deg", 0)
-    orient = int(recipe.get("orientation_deg", 0) or 0)
+    orient_raw = recipe.get("orientation_deg", 0)
+    if orient_raw == "auto":
+        # Follow the source photo's upright proportions. The device stays in a
+        # fixed physical mount; choosing 90° here rotates the composed canvas
+        # so the frame can be turned portrait without letterboxing the photo.
+        w, h = (asset.width, asset.height) if asset is not None else (None, None)
+        try:
+            w, h = float(w), float(h)
+        except (TypeError, ValueError):
+            w = h = 0.0
+        if w > 0 and h > 0:
+            rotate = int(recipe.get("rotate", 0) or 0)
+            if rotate in (90, 270):
+                w, h = h, w
+            crop = recipe.get("crop")
+            if isinstance(crop, dict):
+                try:
+                    cw = float(crop.get("w", 1))
+                    ch = float(crop.get("h", 1))
+                    if 0 < cw <= 1 and 0 < ch <= 1:
+                        w, h = w * cw, h * ch
+                except (TypeError, ValueError):
+                    pass
+            orient = 90 if h > w else 0
+        else:
+            orient = 0
+    else:
+        try:
+            orient = int(orient_raw or 0)
+        except (TypeError, ValueError):
+            orient = -1
     if orient not in (0, 90, 180, 270):
-        raise APIError(422, "INVALID_EDIT", "orientation_deg must be 0/90/180/270")
+        raise APIError(422, "INVALID_EDIT", "orientation_deg must be auto/0/90/180/270")
     canvas_size = (480, 800) if orient in (90, 270) else (800, 480)
 
     # Resolve immutable storage identities first.  A missing extra object keeps
@@ -640,6 +670,7 @@ def render_composition(
         original_png = _png_bytes(original_img)
         original_webp = _original_preview_webp(original_img)
     edit_out = {k: recipe.get(k) for k in ("crop", "rotate", "flip_h", "flip_v", "brightness", "contrast", "saturation", "sharpness", "orientation_deg") if k in recipe}
+    edit_out["orientation_deg"] = orient
     edit_out["palette_id"] = pal_id
     edit_out["auto_enhance"] = auto_enh
     edit_out["strength"] = str_value

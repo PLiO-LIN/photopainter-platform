@@ -19,14 +19,6 @@ import PublicDevicePage from './pages/PublicDevicePage'
 import RegisterPage from './pages/RegisterPage'
 import SetupPage from './pages/SetupPage'
 
-/** Backward-compatible redirect: photo creation now lives directly inside Gallery. */
-function StudioRedirect() {
-  const [params] = useSearchParams()
-  const asset = params.get('asset')
-  if (asset) return <Navigate to={`/gallery?edit=${encodeURIComponent(asset)}`} replace />
-  return <Navigate to="/gallery?create=note" replace />
-}
-
 /** Albums now live inside the unified gallery hub. */
 function AlbumsRedirect() {
   const [params] = useSearchParams()
@@ -86,7 +78,7 @@ export default function App() {
           <Route path="/albums" element={<AlbumsRedirect />} />
           <Route path="/albums/:id" element={<AlbumDetailPage />} />
           <Route path="/queues" element={<Navigate to="/devices" replace />} />
-          <Route path="/studio" element={<StudioRedirect />} />
+          <Route path="/studio" element={<Navigate to="/gallery" replace />} />
           <Route path="/devices" element={<DevicesPage />} />
           <Route path="/devices/:id" element={<DeviceDetailPage />} />
           <Route path="/pair" element={<PairPage />} />

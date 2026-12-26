@@ -326,6 +326,13 @@ export interface DeviceCurrentPlan {
   error_code: string | null
 }
 
+export interface DeviceCurrentFrame {
+  id: string
+  template?: string
+  orientation_deg: number
+  preview_url: string
+}
+
 export interface DeviceSummary {
   id: string
   name: string
@@ -351,6 +358,7 @@ export interface DeviceSummary {
   power_source: string | null
   current_asset: DeviceCurrentAsset | null
   current_plan: DeviceCurrentPlan | null
+  current_frame?: DeviceCurrentFrame | null
   last_refresh_at: string | null
   next_sync_at: string | null
   next_sync_reason: string | null
@@ -393,6 +401,7 @@ export interface DeviceState {
   current_plan: DeviceCurrentPlan | null
   current_asset: DeviceCurrentAsset | null
   current_frame_id: string | null
+  current_frame?: DeviceCurrentFrame | null
   current_source: string | null
   last_refresh_at: string | null
   last_refresh_ms: number | null
@@ -501,7 +510,7 @@ export interface DeviceConfigOptions {
   templates: TemplateDef[]
   dithers: string[]
   palettes?: PaletteInfo[]
-  orientations: number[]
+  orientations: Array<number | 'auto'>
   sleep_poll_options: number[]
   button_actions: string[]
   cache_max: number
@@ -537,7 +546,7 @@ export interface DeviceSettings {
   display: {
     template: string
     template_params: Record<string, unknown>
-    orientation_deg: number
+    orientation_deg: number | 'auto'
     palette_id: string
     dither: string
     dither_params: { strength: number }

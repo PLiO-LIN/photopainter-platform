@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import random
+import copy
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -713,10 +714,36 @@ def _make_plan(
         tpl_id = "pure_canvas_v1"
     if asset is None and (tpl_id not in TEMPLATE_MAP or not TEMPLATE_MAP[tpl_id].supports_no_photo):
         tpl_id = "note_card_v1"
+    render_cfg = cfg
+    if asset is not None:
+        # Photos are shown as photos. The former decorative templates and
+        # date/weather/battery overlays are retired from device playback: keep
+        # only the user's fit/matte choice on the clean canvas. The template
+        # engine stays available for API/backward compatibility, but no new
+        # device frame can opt back into an overlay through legacy settings.
+        tpl_id = "pure_canvas_v1"
+        raw_params = template_params if template_params is not None else ((cfg.get("display") or {}).get("template_params") or {})
+        template_params = {k: raw_params[k] for k in ("fit_mode", "matte_color") if k in raw_params}
+        render_cfg = copy.deepcopy(cfg)
+        display = render_cfg.setdefault("display", {})
+        display["template"] = tpl_id
+        display["template_params"] = template_params
+        display["widgets"] = {
+            "date": {"enabled": False, "show_weekday": False},
+            "lunar": {"enabled": False},
+            "weather": {"enabled": False, "city": "", "dress_advice": False},
+            "indoor": {"enabled": False},
+            "anniversary": {"enabled": False},
+            "battery": {"mode": "hidden"},
+            "caption": {"enabled": False},
+            "voice_badge": False,
+            "airdrop_badge": False,
+        }
     try:
         result = render_service.render_composition(
-            db, asset=asset, owner_user_id=owner_uid, config=cfg,
+            db, asset=asset, owner_user_id=owner_uid, config=render_cfg,
             template=tpl_id, template_params=template_params, palette_id=palette_id, extra_assets=extra_assets or [],
+            orientation_deg=(render_cfg.get("display") or {}).get("orientation_deg") if asset is not None else None,
             device_state=state, message_override=message_override,
             content_item=content_item, on_this_day_years=on_this_day_years,
         )
@@ -796,13 +823,18 @@ def enqueue_display_refresh(
     # normal refresh. Do not replace it with a degraded single-photo copy.
     if effective_template == "grid_4_v1" or new_template == "grid_4_v1":
         return {"queued": False, "reason": "multi_photo_waits_for_refresh"}
+    # Photo playback is clean-canvas only. A legacy template frame is not
+    # preserved when the display recipe changes; the same photo is re-rendered
+    # with the user's fit/matte settings and automatic orientation.
+    if asset is not None:
+        effective_template = "pure_canvas_v1"
 
     takeover = None
     if pending and old_plan.takeover_id:
         takeover = db.get(TakeoverEvent, old_plan.takeover_id)
         if takeover is not None and takeover.status not in ("queued", "delivering"):
             takeover = None
-    if takeover is not None:
+    if takeover is not None and asset is None:
         # A takeover may carry its own template (e.g. airdrop note). Preserve
         # that layout while applying the user's new display recipe.
         effective_template = (old_frame.template if old_frame is not None else takeover.template) or effective_template
