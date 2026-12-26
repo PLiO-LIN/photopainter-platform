@@ -17,10 +17,12 @@
 #include "cloud_storage.h"
 #include "cloud_http.h"
 #include "cloud_ota.h"
+#include "cloud_power.h"
 #include "cloud_sound.h"
 #include "cloud_util.h"
 #include "cloud_wifi.h"
 #include "cloud_voice.h"
+#include "cloud_ws.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -71,6 +73,24 @@ bool g_enroll_error_notified = false;
 int64_t g_next_sync_epoch = 0;
 int64_t g_backoff_until = 0;
 int g_failures = 0;
+bool g_voice_runtime_enabled = false;
+bool g_realtime_started = false;
+bool g_ws_was_online = false;
+int64_t g_ws_attempt_us = 0;
+int64_t g_last_ws_heartbeat_us = 0;
+int64_t g_last_power_poll_us = 0;
+int64_t g_last_pm_dump_us = 0;
+
+constexpr int64_t kWsConnectGraceUs = 30LL * 1000000LL;
+constexpr int64_t kStandbyPollUs = 1000000LL;
+constexpr int64_t kPowerPollUs = 5LL * 1000000LL;
+constexpr int64_t kHeartbeatUs = 15LL * 1000000LL;
+
+bool voice_policy_allowed(const cloud_settings_t &s) {
+    /* Both switches are required: disabling native AI or the microphone must
+       release the always-armed wake-word/audio path on the next boot. */
+    return s.ai_enabled && s.audio_mic_enabled;
+}
 
 bool g_trial_pending = false;
 bool g_trial_validated = false;
@@ -100,6 +120,9 @@ void handle_buttons(void);
 bool process_sync_body(const std::string &body);
 void handle_sync_cycle(void);
 bool ota_begin_and_flash(const cJSON *ota);
+void start_realtime_channel(void);
+void service_realtime_channel(void);
+bool realtime_keeps_awake(void);
 void maybe_finish_trial(void);
 void maybe_rollback_trial(bool force);
 
@@ -170,7 +193,7 @@ std::string now_iso(void) {
     return std::string(buf);
 }
 
-bool read_power(void) {
+bool read_power(bool include_environment = true) {
     PmicSafePower p = {};
     int rc = Custom_PmicReadPowerSafe(&p);
     cloud_power_t np = {};
@@ -182,8 +205,16 @@ bool read_power(void) {
                              ? p.battery_percent : -1;
     np.battery_mv = (np.valid && p.battery_present && p.battery_mv >= 2500 && p.battery_mv <= 5000)
                         ? p.battery_mv : -1;
-    /* SHTC3 is on this board and is independent of PMIC validity. */
-    np.env_valid = cloud_environment_read(&np.temperature_c, &np.humidity_rh);
+    /* SHTC3 is on this board and is independent of PMIC validity. Reading it
+     * takes a conversion and an I2C transaction, so the five-second battery
+     * cable poll only refreshes PMIC state; sync snapshots still read env. */
+    if (include_environment) {
+        np.env_valid = cloud_environment_read(&np.temperature_c, &np.humidity_rh);
+    } else {
+        np.env_valid = g_power.env_valid;
+        np.temperature_c = g_power.temperature_c;
+        np.humidity_rh = g_power.humidity_rh;
+    }
     if (!np.valid) {
         snprintf(np.error_code, sizeof(np.error_code), "POWER_READ_FAILED");
     } else if (np.battery_present && (np.battery_percent < 0 || np.battery_mv <= 0)) {
@@ -516,7 +547,11 @@ std::string build_sync_body(const char *request_id, int *acks_added, bool includ
     else cJSON_AddNullToObject(state, "last_refresh_at");
     cJSON_AddStringToObject(state, "display", "idle");
     cJSON_AddNumberToObject(state, "uptime_s", (double)(esp_timer_get_time() / 1000000LL));
+#if CONFIG_CLOUD_POWER_DIAGNOSTICS
+    cJSON_AddNumberToObject(state, "free_heap_bytes", (double)cloud_power_diag_sample());
+#else
     cJSON_AddNumberToObject(state, "free_heap_bytes", (double)esp_get_free_heap_size());
+#endif
     cJSON_AddItemToObject(root, "state", state);
     cJSON *storage = static_cast<cJSON *>(cloud_display_storage_report_json());
     if (storage != nullptr) cJSON_AddItemToObject(root, "storage", storage);
@@ -616,6 +651,13 @@ void apply_config(const cJSON *config) {
         }
         g_settings = ns;
         g_config_version = ver;
+        bool voice_now = voice_policy_allowed(ns);
+        if (voice_now != g_voice_runtime_enabled) {
+            g_voice_runtime_enabled = voice_now;
+            g_request_reboot = true;
+            ESP_LOGI(TAG, "voice policy changed (ai=%d mic=%d); restarting to apply audio power state",
+                     (int)ns.ai_enabled, (int)ns.audio_mic_enabled);
+        }
         cloud_display_set_cache_limit(g_settings.offline_enabled ? g_settings.cache_count : 0);
         queue_config_ack(ver, true, nullptr);
         ESP_LOGI(TAG, "config v%lu applied (cache=%lu)", (unsigned long)ver,
@@ -1311,7 +1353,7 @@ void schedule_after_failure(int retry_after_ms_value) {
     g_next_sync_epoch = now + delay_s;
     g_need_sync = false;
     g_backoff_until = 0;
-    ESP_LOGW(TAG, "sync retry scheduled in %llds (failures=%d)", (long long)delay_s, g_failures);
+    ESP_LOGW(TAG, "sync retry scheduled in %lds (failures=%d)", (long)delay_s, g_failures);
 }
 
 void handle_sync_cycle(void) {
@@ -1386,6 +1428,7 @@ void handle_sync_cycle(void) {
         maybe_finish_trial();
     }
     g_failures = 0;
+    if (!g_request_reboot) start_realtime_channel();
     int64_t now = (int64_t)time(nullptr);
     if (g_next_sync_epoch <= 0) {
         g_next_sync_epoch = now + (int64_t)fallback_minutes(power_is_usb()) * 60;
@@ -1407,6 +1450,12 @@ void handle_sync_cycle(void) {
 /* ---------------- buttons and provisioning ---------------- */
 
 void run_provisioning_portal_and_restart(void) {
+    /* Stop auto-reconnect before switching the radio to SoftAP. Otherwise the
+       old TLS client would fight the provisioning network and keep wakeups. */
+    cloud_ws_stop();
+    g_realtime_started = false;
+    g_ws_was_online = false;
+    g_ws_attempt_us = 0;
     cloud_prov_result_t r = cloud_provisioning_portal(10 * 60 * 1000);
     ESP_LOGI(TAG, "provisioning portal finished result=%d; restarting", (int)r);
     cloud_sound_cue_t cue = CLOUD_SOUND_FAILED;
@@ -1815,13 +1864,93 @@ void enter_deep_sleep(int64_t wake_epoch) {
     esp_sleep_enable_timer_wakeup((uint64_t)secs * 1000000ULL);
     /* KEY (GPIO4), BOOT (GPIO0) and PWR (GPIO5) are active-low RTC inputs on this board. */
     esp_sleep_enable_ext1_wakeup_io((1ULL << 0) | (1ULL << 4) | (1ULL << 5), ESP_EXT1_WAKEUP_ANY_LOW);
-    ESP_LOGI(TAG, "deep sleep for %llds (button wake enabled)", (long long)secs);
+    ESP_LOGI(TAG, "deep sleep for %lds (button wake enabled)", (long)secs);
     vTaskDelay(pdMS_TO_TICKS(150));
     esp_deep_sleep_start();
 }
 
+/* The WebSocket is a wake channel, not a replacement for HTTP sync. Keep its
+ * lifetime independent from sync failures and use a bounded reconnect grace:
+ * a missing server/AP must not hold a battery device awake indefinitely. */
+void start_realtime_channel(void) {
+    if (g_realtime_started) return;
+    if (cloud_ws_start(g_base_url, g_token)) {
+        g_realtime_started = true;
+        g_ws_was_online = false;
+        g_ws_attempt_us = esp_timer_get_time();
+        g_last_ws_heartbeat_us = 0;
+        ESP_LOGI(TAG, "realtime channel starting; battery standby uses light sleep");
+    } else {
+        ESP_LOGW(TAG, "realtime channel unavailable; scheduled sync remains active");
+    }
+}
+
+void service_realtime_channel(void) {
+    if (!g_realtime_started) return;
+    const int64_t now_us = esp_timer_get_time();
+    if (cloud_ws_connected()) {
+        if (!g_ws_was_online) {
+            g_ws_was_online = true;
+            g_last_ws_heartbeat_us = 0;
+            ESP_LOGI(TAG, "realtime channel connected; entering connected standby");
+        }
+        if (g_last_ws_heartbeat_us == 0 || now_us - g_last_ws_heartbeat_us >= kHeartbeatUs) {
+            char heartbeat[64];
+            /* Keep the heartbeat marker in seconds: a 32-bit unsigned
+             * millisecond value would wrap every ~71 minutes on nano-newlib. */
+            int n = snprintf(heartbeat, sizeof(heartbeat), "{\"type\":\"ping\",\"ts\":%lu}",
+                             (unsigned long)(now_us / 1000000));
+            g_last_ws_heartbeat_us = now_us;
+            if (n <= 0 || n >= (int)sizeof(heartbeat) ||
+                cloud_ws_send_text(heartbeat, n, 500) < 0) {
+                ESP_LOGW(TAG, "application heartbeat send failed");
+            }
+        }
+    } else if (g_ws_was_online) {
+        g_ws_was_online = false;
+        g_ws_attempt_us = now_us;
+        ESP_LOGW(TAG, "realtime channel lost; reconnect grace %lds",
+                 (long)(kWsConnectGraceUs / 1000000LL));
+    }
+    if (cloud_ws_take_sync_hint()) {
+        ESP_LOGI(TAG, "realtime hint -> immediate sync");
+        g_sync_requested = true;
+    }
+}
+
+bool realtime_keeps_awake(void) {
+    if (!g_realtime_started) return false;
+    if (cloud_ws_connected()) return true;
+    return esp_timer_get_time() - g_ws_attempt_us < kWsConnectGraceUs;
+}
+
+bool standby_should_stay_awake(void) {
+    if (g_trial_pending) return true;
+    if (cloud_voice_should_stay_awake()) return true;
+    const bool usb = power_is_usb();
+    if (usb && g_settings.usb_realtime) return true;
+    /* Without the USB-always-on preference, charging uses the same bounded
+       persistent channel as battery. It remains a hint path: a failed
+       connection falls back to scheduled sync/deep sleep after the grace. */
+    return realtime_keeps_awake();
+}
+
 void cloud_main_loop(void) {
+    /* Balance the startup guard acquired immediately after cloud_power_init.
+     * It keeps the USB console reliable through boot (and prevents early
+     * light sleep racing driver initialization). The loop below acquires
+     * and releases its own refcount only around active/standby phases. */
+    cloud_power_active_end();
     for (;;) {
+        /* Active work (HTTP, SNTP, e-paper, SD, button-triggered changes)
+         * runs with automatic light sleep held off. The lock is dropped for
+         * the connected-standby wait below, where Wi-Fi modem sleep and CPU
+         * light sleep do the power saving. */
+        cloud_power_active_begin();
+        bool restart = false;
+        do {
+            restart = false;
+            service_realtime_channel();
         if (!g_token_valid) {
             ensure_device_token();
             g_need_sync = true;
@@ -1840,6 +1969,7 @@ void cloud_main_loop(void) {
             prompt_provisioning_confirmation(); /* restarts if confirmed */
         }
         handle_buttons();
+        service_realtime_channel();
         if (g_sync_requested) {
             g_sync_requested = false;
             g_need_sync = true;
@@ -1847,39 +1977,100 @@ void cloud_main_loop(void) {
         }
         int64_t now = (int64_t)time(nullptr);
         if (g_need_sync || g_next_sync_epoch <= 0 || now >= g_next_sync_epoch) {
-            if (!g_token_valid) continue;
+            if (!g_token_valid) {
+                restart = true;
+                break;
+            }
             handle_sync_cycle();
-            if (g_request_reboot) continue;
-            if (g_request_provision_confirm) continue;
+            service_realtime_channel();
+            if (g_request_reboot || g_request_provision_confirm) {
+                restart = true;
+                break;
+            }
             if (g_trial_pending) maybe_rollback_trial(false);
             g_need_sync = false;
         }
-        if (g_request_reboot || g_request_provision_confirm || g_sync_requested) continue;
+        if (g_request_reboot || g_request_provision_confirm || g_sync_requested) {
+            restart = true;
+            break;
+        }
         read_power();
-        cloud_voice_tick();
+        if (g_voice_runtime_enabled) cloud_voice_tick();
+        service_realtime_channel();
+        if (g_sync_requested) {
+            restart = true;
+            break;
+        }
         now = (int64_t)time(nullptr);
         if (g_next_sync_epoch <= 0) g_next_sync_epoch = now + 15;
         if (g_next_sync_epoch <= now) {
             g_need_sync = true;
-            continue;
+            restart = true;
+            break;
         }
-        bool stay_awake = g_trial_pending || (power_is_usb() && g_settings.usb_realtime);
-        if (cloud_voice_should_stay_awake()) stay_awake = true;
-        if (stay_awake) {
+        if (standby_should_stay_awake()) {
             while ((int64_t)time(nullptr) < g_next_sync_epoch) {
                 if (g_trial_pending) maybe_rollback_trial(false);
                 handle_buttons();
-                if (g_request_reboot || g_request_provision_confirm || g_sync_requested) break;
-                cloud_voice_tick();
+                service_realtime_channel();
+                if (g_request_reboot || g_request_provision_confirm || g_sync_requested) {
+                    restart = true;
+                    break;
+                }
+                if (g_voice_runtime_enabled) cloud_voice_tick();
+                int64_t now_us = esp_timer_get_time();
+                if (now_us - g_last_power_poll_us >= kPowerPollUs) {
+                    const bool was_usb = power_is_usb();
+                    read_power(false);
+                    g_last_power_poll_us = now_us;
+                    if (power_is_usb() != was_usb) {
+                        /* Re-evaluate the USB realtime / battery standby mode
+                         * immediately when the cable is attached or removed. */
+                        restart = true;
+                        break;
+                    }
+                }
+                if (!standby_should_stay_awake()) {
+                    restart = true;
+                    break;
+                }
                 int64_t left = g_next_sync_epoch - (int64_t)time(nullptr);
                 if (left <= 0) break;
-                if (left > 1) vTaskDelay(pdMS_TO_TICKS(200));
-                else vTaskDelay(pdMS_TO_TICKS(100));
+                /* USB Serial/JTAG cannot stay connected through automatic
+                 * light sleep. More importantly, usb_realtime=true promises
+                 * continuous hints even while the link is reconnecting, so
+                 * keep the active lock in that mode. Battery and charging
+                 * with the preference off release it for real CPU sleep. */
+                const bool hold_active_for_usb = power_is_usb() && g_settings.usb_realtime;
+                if (!hold_active_for_usb) cloud_power_active_end();
+                if (now_us - g_last_pm_dump_us >= 60LL * 1000000LL) {
+                    g_last_pm_dump_us = now_us;
+                    cloud_power_log_status("connected standby");
+                }
+                const int delay_ms = (power_is_usb() && g_settings.usb_realtime) ? 200 : 1000;
+                vTaskDelay(pdMS_TO_TICKS(delay_ms));
+                if (!hold_active_for_usb) cloud_power_active_begin();
+                service_realtime_channel();
+                if (g_sync_requested) {
+                    g_need_sync = true;
+                    restart = true;
+                    break;
+                }
             }
+            if (restart) break;
             g_need_sync = true;
+            restart = true;
+            break;
         } else {
+            cloud_power_active_end();
             enter_deep_sleep(g_next_sync_epoch);
+            /* esp_deep_sleep_start does not return on success. Keep the
+             * accounting balanced if a platform stub ever does. */
+            cloud_power_active_begin();
+            restart = true;
         }
+        } while (restart);
+        cloud_power_active_end();
     }
 }
 
@@ -1902,6 +2093,7 @@ void cloud_app_start(void) {
     cloud_settings_defaults(&g_settings);
     g_config_version = 0;
     cloud_settings_load(&g_settings, &g_config_version);
+    g_voice_runtime_enabled = voice_policy_allowed(g_settings);
     memset(&g_display_state, 0, sizeof(g_display_state));
     cloud_display_state_load(&g_display_state);
     if (cloud_base_url_load(g_base_url, sizeof(g_base_url)) == false) g_base_url[0] = '\0';
@@ -1914,6 +2106,11 @@ void cloud_app_start(void) {
 #endif
     g_token_valid = cloud_device_token_load(g_token, sizeof(g_token)) && g_token[0];
     if (!cloud_sound_init()) ESP_LOGW(TAG, "sound cue init failed; continuing silent");
+    cloud_power_init();
+    /* Hold automatic light sleep off until initialization is complete. The
+     * first cloud_main_loop iteration takes over with its own balanced
+     * begin/end reference. */
+    cloud_power_active_begin();
     cloud_display_init();
     init_trial_state();
     if (g_trial_pending) {
@@ -1930,6 +2127,15 @@ void cloud_app_start(void) {
     cloud_display_set_cache_limit(g_settings.offline_enabled ? g_settings.cache_count : 0);
     ESP_LOGI(TAG, "cloud app start fw=%s partition=%s token=%d trial=%d", CLOUD_FW_VERSION,
              g_running_partition, (int)g_token_valid, (int)g_trial_pending);
-    cloud_voice_start((uint8_t)(g_settings.audio_volume > 100 ? 100 : g_settings.audio_volume));
+    if (g_voice_runtime_enabled) {
+        ESP_LOGI(TAG, "native voice enabled by platform settings (ai=1 mic=1)");
+        cloud_voice_start((uint8_t)(g_settings.audio_volume > 100 ? 100 : g_settings.audio_volume));
+    } else {
+        /* Do not start the audio service at all: no wake-word model, no
+         * armed microphone, no I2S input clock and no always-awake voice PM
+         * locks. Operational sound cues remain available on demand. */
+        ESP_LOGI(TAG, "native voice off (ai=%d mic=%d); microphone/wake-word path not started",
+                 (int)g_settings.ai_enabled, (int)g_settings.audio_mic_enabled);
+    }
     cloud_main_loop();
 }

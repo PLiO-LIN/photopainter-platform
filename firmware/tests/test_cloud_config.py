@@ -155,6 +155,10 @@ def test_backend_default_config_is_accepted():
     assert r["offline_enabled"] is True and r["cache_count"] == 8
     assert r["audio_speaker_enabled"] is True and r["audio_volume"] == 55
     assert r["audio_auto_play_photo_voice"] is True and r["audio_prompt_tone"] is True
+    assert r["audio_mic_enabled"] is True
+    # A new/default configuration must not start an always-armed mic unless
+    # the platform explicitly enables native AI.
+    assert r["ai_enabled"] is False
 
 
 def test_supported_values_applied():
@@ -170,6 +174,7 @@ def test_supported_values_applied():
     s["offline"] = {"enabled": False, "cache_count": 3, "fallback": "cycle_cached"}
     s["audio"] = {"speaker_enabled": False, "mic_enabled": False, "volume": 0,
                   "prompt_tone": False, "auto_play_photo_voice": False}
+    s["ai"]["enabled"] = True
     s["buttons"]["KEY"] = {"short": "previous", "double": "nothing", "long": "start_provisioning"}
     s["buttons"]["BOOT"] = {"short": "show_battery", "double": "sync_now", "long": "nothing"}
     r = run(config(s, version=9))
@@ -182,6 +187,7 @@ def test_supported_values_applied():
     assert r["offline_enabled"] is False and r["cache_count"] == 3
     assert r["audio_speaker_enabled"] is False and r["audio_volume"] == 0
     assert r["audio_auto_play_photo_voice"] is False and r["audio_prompt_tone"] is False
+    assert r["audio_mic_enabled"] is False and r["ai_enabled"] is True
     assert r["key_short"] == "previous" and r["key_double"] == "nothing"
     assert r["boot_short"] == "show_battery" and r["boot_double"] == "sync_now"
 
@@ -207,6 +213,17 @@ def test_partial_settings_keep_defaults():
     assert r["audio_speaker_enabled"] is True
     assert r["offline_enabled"] is True and r["cache_count"] == 8
     assert r["key_long"] == "start_provisioning" and r["refresh_usb_minutes"] == 60
+    assert r["ai_enabled"] is False and r["audio_mic_enabled"] is True
+
+
+@pytest.mark.parametrize("mic,ai", [(True, True), (True, False), (False, True), (False, False)])
+def test_voice_opt_in_fields_round_trip_independently(mic, ai):
+    s = backend_default_settings()
+    s["audio"]["mic_enabled"] = mic
+    s["ai"]["enabled"] = ai
+    r = run(config(s))
+    assert r["rc"] == OK
+    assert r["audio_mic_enabled"] is mic and r["ai_enabled"] is ai
 
 
 def test_empty_settings_keep_defaults():
@@ -252,6 +269,8 @@ def test_malformed_button_map_is_invalid():
         (lambda c: c["settings"]["audio"].update(volume=101), INVALID, "CONFIG_INVALID"),
         (lambda c: c["settings"]["audio"].update(volume=-1), INVALID, "CONFIG_INVALID"),
         (lambda c: c["settings"]["audio"].update(mic_enabled="yes"), INVALID, "CONFIG_INVALID"),
+        (lambda c: c["settings"]["ai"].update(enabled="yes"), INVALID, "CONFIG_INVALID"),
+        (lambda c: c["settings"].update(ai=[]), INVALID, "CONFIG_INVALID"),
         (lambda c: c["settings"]["delivery"].update(sleep_poll_minutes=45), INVALID, "CONFIG_INVALID"),
         (lambda c: c["settings"]["delivery"].update(usb_realtime=1), INVALID, "CONFIG_INVALID"),
         (lambda c: c["settings"]["refresh"]["battery"].update(interval_minutes=14), INVALID, "CONFIG_INVALID"),

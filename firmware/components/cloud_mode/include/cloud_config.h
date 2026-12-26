@@ -94,6 +94,10 @@ typedef struct {
     bool audio_prompt_tone;
     uint32_t audio_volume;
     char timezone[CLOUD_TZ_MAX];
+    /* Appended in storage v2. Native XiaoZhi voice is opt-in and only runs
+       when BOTH the platform AI switch and microphone switch are on. */
+    bool audio_mic_enabled;
+    bool ai_enabled;
 } cloud_settings_t;
 
 typedef struct {

@@ -11,6 +11,8 @@ idf_component_register(
         "cloud_ui_font.cpp"
         "cloud_ui_screens.cpp"
         "cloud_audio.cpp"
+        "cloud_power.cpp"
+        "cloud_ws.cpp"
         "cloud_environment.cpp"
         "cloud_sound_synth.cpp"
         "cloud_sound.cpp"

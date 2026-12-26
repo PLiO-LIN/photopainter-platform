@@ -43,6 +43,8 @@ int main() {
     cJSON_AddBoolToObject(out, "audio_auto_play_photo_voice", s.audio_auto_play_photo_voice);
     cJSON_AddBoolToObject(out, "audio_prompt_tone", s.audio_prompt_tone);
     cJSON_AddNumberToObject(out, "audio_volume", (double)s.audio_volume);
+    cJSON_AddBoolToObject(out, "audio_mic_enabled", s.audio_mic_enabled);
+    cJSON_AddBoolToObject(out, "ai_enabled", s.ai_enabled);
     cJSON_AddStringToObject(out, "firmware_version", CLOUD_FW_VERSION);
     cJSON_AddStringToObject(out, "firmware_build", CLOUD_FW_BUILD);
     char *printed = cJSON_PrintUnformatted(out);

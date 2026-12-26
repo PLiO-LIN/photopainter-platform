@@ -7,6 +7,7 @@
 
 #include "cloud_crypto.h"
 #include "cloud_http.h"
+#include "cloud_power.h"
 #include "cloud_util.h"
 #include "codec_bsp.h"
 #include "esp_audio_dec_default.h"
@@ -85,6 +86,11 @@ struct CloudVoiceAudioGate {
 };
 #endif
 
+struct AudioActiveGuard {
+    AudioActiveGuard() { cloud_power_active_begin(); }
+    ~AudioActiveGuard() { cloud_power_active_end(); }
+};
+
 bool ensure_decoders() {
     if (g_decoders_registered) return true;
     esp_audio_err_t rc1 = esp_audio_dec_register_default();
@@ -114,6 +120,9 @@ bool decode_and_play(const uint8_t *ogg, size_t len, int volume, char *error_cod
         return false;
     }
 #endif
+    /* Keep I2S clocks/DMA and the amplifier enable timing continuous while
+     * this cue or voice clip is playing. The lock is only for playback. */
+    AudioActiveGuard power_guard;
     if (volume < 0) volume = 0;
     if (volume > 100) volume = 100;
 
@@ -352,6 +361,7 @@ bool cloud_audio_play_pcm(uint32_t sample_rate, uint32_t frame_count,
         return false;
     }
 #endif
+    AudioActiveGuard power_guard;
     if (!cloud_audio_init()) {
         set_err(error_code, error_size, "PCM_LOCK");
         return false;

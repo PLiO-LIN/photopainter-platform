@@ -151,9 +151,9 @@ bool cloud_ota_parse_and_verify(const cJSON *ota, cloud_ota_offer_t *out,
                      "\"version\":\"%s\"}",
                      force ? "true" : "false", format, hardware, min_battery, partition,
                      require_charging ? "true" : "false", sha256, size, version);
-    cJSON_Delete(root);
     if (n <= 0 || (size_t)n >= sizeof(canonical) || (size_t)n != manifest_len ||
         memcmp(canonical, manifest, manifest_len) != 0) {
+        cJSON_Delete(root);
         return fail(err, err_size, "OTA_MANIFEST_NOT_CANONICAL");
     }
 
@@ -187,14 +187,17 @@ bool cloud_ota_parse_and_verify(const cJSON *ota, cloud_ota_offer_t *out,
         w_size != size || strcmp(w_sha, sha256) != 0 ||
         w_min_battery != min_battery || w_require_charging != require_charging ||
         w_force != force) {
+        cJSON_Delete(root);
         return fail(err, err_size, "OTA_WRAPPER_MISMATCH");
     }
     if (!cloud_https_url_valid(w_url, true)) {
+        cJSON_Delete(root);
         return fail(err, err_size, "OTA_URL_INVALID");
     }
     if (w_expires[0] != '\0') {
         int64_t epoch = 0;
         if (!cloud_iso8601_to_epoch(w_expires, &epoch)) {
+            cJSON_Delete(root);
             return fail(err, err_size, "OTA_EXPIRES_INVALID");
         }
     }
@@ -212,6 +215,9 @@ bool cloud_ota_parse_and_verify(const cJSON *ota, cloud_ota_offer_t *out,
     snprintf(out->url, sizeof(out->url), "%s", w_url);
     snprintf(out->expires_at, sizeof(out->expires_at), "%s", w_expires);
     snprintf(out->release_notes, sizeof(out->release_notes), "%s", w_notes);
+    /* The manifest pointers above alias this tree; keep it alive until every
+     * field has been compared and copied into the caller-owned offer. */
+    cJSON_Delete(root);
     return true;
 }
 

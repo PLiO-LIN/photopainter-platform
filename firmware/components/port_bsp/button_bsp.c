@@ -26,6 +26,11 @@ static Button PWRButton;
 
 static void (*s_gp4_long_callback)(void) = NULL;
 
+static bool any_button_at_active_level(void) {
+    return gpio_get_level(BOOT_KEY_PIN) == BOOT_Active ||
+           gpio_get_level(GP4_KEY_PIN) == GP4_Active;
+}
+
 void Custom_SetGP4LongCallback(void (*callback)(void)) {
     s_gp4_long_callback = callback;
 }
@@ -76,11 +81,12 @@ static void on_gp4_press_up(Button *btn_handle) {
 static void button_tick_task(void *arg) {
     (void)arg;
     /*
-     * multi_button expects one button_ticks() call every 5 ms. This project
-     * runs FreeRTOS at 100 Hz, so a single tick is 10 ms. Keep the scanner
-     * asleep between ticks (never spin with vTaskDelay(0)) and run two scans
-     * per 10 ms wakeup, which preserves the 5 ms logical cadence without
-     * moving GUI/Wi-Fi work back into the shared esp_timer task.
+     * multi_button is clocked by button_ticks() calls, not by wall time. While
+     * no key is down, wake only ten times a second and feed it the elapsed
+     * logical 5 ms ticks in one burst. A held key switches back to the exact
+     * fast cadence; bursts continue to age press/release/double-click state.
+     * The previous unconditional 5 ms wakeup prevented automatic light sleep
+     * for almost every idle window on battery.
      */
     TickType_t delay_ticks = pdMS_TO_TICKS(5);
     unsigned scans_per_wakeup = 1;
@@ -89,9 +95,17 @@ static void button_tick_task(void *arg) {
         scans_per_wakeup = (200u + (unsigned)configTICK_RATE_HZ - 1u) / (unsigned)configTICK_RATE_HZ;
         if (scans_per_wakeup == 0) scans_per_wakeup = 1;
     }
+    constexpr unsigned kLogicalTickMs = 5;
+    constexpr unsigned kIdlePeriodMs = 100;
+    TickType_t idle_delay_ticks = pdMS_TO_TICKS(kIdlePeriodMs);
+    if (idle_delay_ticks < delay_ticks) idle_delay_ticks = delay_ticks;
+    unsigned idle_scans = (kIdlePeriodMs / kLogicalTickMs) / scans_per_wakeup;
+    if (idle_scans == 0) idle_scans = 1;
     for (;;) {
-        for (unsigned i = 0; i < scans_per_wakeup; ++i) button_ticks();
-        vTaskDelay(delay_ticks);
+        const bool held = any_button_at_active_level();
+        const unsigned scans = held ? scans_per_wakeup : idle_scans;
+        for (unsigned i = 0; i < scans; ++i) button_ticks();
+        vTaskDelay(held ? delay_ticks : idle_delay_ticks);
     }
 }
 

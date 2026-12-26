@@ -1,0 +1,4 @@
+## Managed dependency for the persistent reconnectable WebSocket wake channel.
+dependencies:
+  idf: ">=5.0"
+  espressif/esp_websocket_client: "~1.9.0"

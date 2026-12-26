@@ -16,7 +16,7 @@ constexpr const char *NS_WIFI = "wifi";
 constexpr const char *NS_STOCK = "PhotoPainter";
 
 constexpr uint32_t SETTINGS_MAGIC = 0x50504346u; /* PPCF */
-constexpr uint16_t SETTINGS_STORAGE_VERSION = 1;
+constexpr uint16_t SETTINGS_STORAGE_VERSION = 2;
 
 struct SettingsBlob {
     uint32_t magic;
@@ -25,6 +25,38 @@ struct SettingsBlob {
     uint32_t applied_version;
     cloud_settings_t settings;
 };
+
+/* Layout written by cloud.2 and earlier. Keep this exact prefix so an OTA
+ * does not discard buttons/display/audio choices before the next sync. */
+struct SettingsV1 {
+    cloud_button_map_t key;
+    cloud_button_map_t boot;
+    cloud_battery_widget_t battery_widget;
+    uint32_t sleep_poll_minutes;
+    bool usb_realtime;
+    cloud_refresh_mode_t refresh_battery_mode;
+    uint32_t refresh_battery_minutes;
+    cloud_refresh_mode_t refresh_usb_mode;
+    uint32_t refresh_usb_minutes;
+    bool offline_enabled;
+    uint32_t cache_count;
+    bool audio_speaker_enabled;
+    bool audio_auto_play_photo_voice;
+    bool audio_prompt_tone;
+    uint32_t audio_volume;
+    char timezone[CLOUD_TZ_MAX];
+};
+struct SettingsBlobV1 {
+    uint32_t magic;
+    uint16_t storage_version;
+    uint16_t reserved;
+    uint32_t applied_version;
+    SettingsV1 settings;
+};
+static_assert(offsetof(cloud_settings_t, audio_mic_enabled) == sizeof(SettingsV1),
+              "v2 appended fields must not change the stored v1 prefix");
+static_assert(offsetof(cloud_settings_t, ai_enabled) == sizeof(SettingsV1) + 1,
+              "voice opt-in flags must stay adjacent");
 
 void copy_str(char *dst, size_t dst_size, const char *src) {
     if (dst == nullptr || dst_size == 0) return;
@@ -241,6 +273,8 @@ void cloud_settings_defaults(cloud_settings_t *out) {
     out->audio_auto_play_photo_voice = true;
     out->audio_prompt_tone = true;
     out->audio_volume = 55;
+    out->audio_mic_enabled = true;
+    out->ai_enabled = false;
     copy_str(out->timezone, sizeof(out->timezone), "Asia/Shanghai");
 }
 
@@ -441,10 +475,24 @@ cloud_config_result_t cloud_config_parse(const cJSON *config, cloud_settings_t *
             return CLOUD_CONFIG_ERR_INVALID;
         }
         if (present) s.audio_volume = (uint32_t)vol;
-        /* mic_enabled is accepted for forward compatibility; this firmware does
-           not implement microphone capture/dictation (documented gap). */
-        bool dummy = false;
-        if (!read_bool(audio, "mic_enabled", &dummy, &present)) {
+        if (!read_bool(audio, "mic_enabled", &s.audio_mic_enabled, &present)) {
+            if (error_code) *error_code = "CONFIG_INVALID";
+            return CLOUD_CONFIG_ERR_INVALID;
+        }
+    }
+    /* Native XiaoZhi is an always-armed microphone service when enabled.
+       Honor the platform master switch so turning AI off also releases the
+       microphone/codec and allows automatic light sleep. The firmware only
+       arms the local wake-word detector, so an enabled service still uses
+       wake_word mode; ai.enabled is the power master switch. */
+    const cJSON *ai = obj_item(settings, "ai");
+    if (ai != nullptr) {
+        if (!cJSON_IsObject(ai)) {
+            if (error_code) *error_code = "CONFIG_INVALID";
+            return CLOUD_CONFIG_ERR_INVALID;
+        }
+        bool present = false;
+        if (!read_bool(ai, "enabled", &s.ai_enabled, &present)) {
             if (error_code) *error_code = "CONFIG_INVALID";
             return CLOUD_CONFIG_ERR_INVALID;
         }
@@ -470,16 +518,38 @@ bool cloud_settings_load(cloud_settings_t *out, uint32_t *applied_version) {
     if (applied_version) *applied_version = 0;
     nvs_handle_t h;
     if (nvs_open(NS_MAIN, NVS_READONLY, &h) != ESP_OK) return false;
-    SettingsBlob blob;
-    memset(&blob, 0, sizeof(blob));
-    size_t len = sizeof(blob);
-    esp_err_t err = nvs_get_blob(h, "settings", &blob, &len);
+    uint8_t raw[sizeof(SettingsBlob)] = {0};
+    size_t len = 0;
+    esp_err_t err = nvs_get_blob(h, "settings", nullptr, &len);
+    if (err == ESP_OK && len <= sizeof(raw)) {
+        size_t actual = sizeof(raw);
+        err = nvs_get_blob(h, "settings", raw, &actual);
+        if (err == ESP_OK) len = actual;
+    } else if (err == ESP_OK) {
+        err = ESP_FAIL;
+    }
     nvs_close(h);
-    if (err != ESP_OK || len != sizeof(blob) || blob.magic != SETTINGS_MAGIC ||
-        blob.storage_version != SETTINGS_STORAGE_VERSION) {
+    if (err != ESP_OK) return false;
+    uint32_t applied = 0;
+    if (len == sizeof(SettingsBlob)) {
+        SettingsBlob blob;
+        memcpy(&blob, raw, sizeof(blob));
+        if (blob.magic != SETTINGS_MAGIC || blob.storage_version != SETTINGS_STORAGE_VERSION) {
+            return false;
+        }
+        *out = blob.settings;
+        applied = blob.applied_version;
+    } else if (len == sizeof(SettingsBlobV1)) {
+        SettingsBlobV1 old;
+        memcpy(&old, raw, sizeof(old));
+        if (old.magic != SETTINGS_MAGIC || old.storage_version != 1) return false;
+        /* Defaults already set the new booleans: keep microphone enabled in
+           settings, but native AI stays off until the platform enables it. */
+        memcpy(out, &old.settings, sizeof(old.settings));
+        applied = old.applied_version;
+    } else {
         return false;
     }
-    *out = blob.settings;
     /* Defensive clamp: a stale/corrupt blob must not produce an unsafe map. */
     cloud_settings_t def;
     cloud_settings_defaults(&def);
@@ -495,7 +565,7 @@ bool cloud_settings_load(cloud_settings_t *out, uint32_t *applied_version) {
     if (out->cache_count < 1 || out->cache_count > 20) out->cache_count = 8;
     if (out->audio_volume > 100) out->audio_volume = 55;
     if (!timezone_text_ok(out->timezone)) copy_str(out->timezone, sizeof(out->timezone), def.timezone);
-    if (applied_version) *applied_version = blob.applied_version;
+    if (applied_version) *applied_version = applied;
     return true;
 }
 

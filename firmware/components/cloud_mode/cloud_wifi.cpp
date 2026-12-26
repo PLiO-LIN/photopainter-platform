@@ -47,6 +47,9 @@ httpd_handle_t s_server = nullptr;
 void event_handler(void *arg, esp_event_base_t base, int32_t id, void *data) {
     (void)arg;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        auto *ev = static_cast<wifi_event_sta_disconnected_t *>(data);
+        ESP_LOGW(TAG, "STA disconnected reason=%d rssi=%d", ev ? (int)ev->reason : -1,
+                 ev ? (int)ev->rssi : 0);
         s_ip[0] = '\0';
         if (s_events) xEventGroupClearBits(s_events, kGotIp);
         if (s_events) xEventGroupSetBits(s_events, kFailed);
@@ -96,6 +99,13 @@ bool net_init_locked() {
     ESP_LOGI(TAG, "net init: before esp_wifi_start");
     rc = esp_wifi_start();
     ESP_LOGI(TAG, "net init: after esp_wifi_start rc=%d", (int)rc);
+    if (rc != ESP_OK) return false;
+    /* ESP32-S3 station modem sleep: RF/PHY sleep between DTIM beacons while
+     * the AP buffers unicast TCP data (including WebSocket frames). This is
+     * compatible with automatic CPU light sleep; WIFI_PS_NONE would keep the
+     * radio continuously on and is deliberately not used. */
+    rc = esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    ESP_LOGI(TAG, "net init: esp_wifi_set_ps(MIN_MODEM) rc=%d", (int)rc);
     if (rc != ESP_OK) return false;
     s_net_inited = true;
     ESP_LOGI(TAG, "net init: done");
@@ -337,6 +347,10 @@ bool cloud_net_init(void) { return net_init_locked(); }
 
 bool cloud_wifi_connect(int timeout_ms) {
     if (!net_init_locked()) return false;
+    /* An established link must survive scheduled syncs and WebSocket
+     * traffic. Re-applying credentials disconnects the AP and tears down
+     * every TLS socket, so only reconnect when the link is really down. */
+    if (cloud_wifi_is_connected()) return true;
     char ssid[CLOUD_WIFI_SSID_MAX] = {0}, pass[CLOUD_WIFI_PASS_MAX] = {0};
     if (!cloud_wifi_load(ssid, sizeof(ssid), pass, sizeof(pass)) || ssid[0] == '\0') return false;
     esp_wifi_disconnect();
@@ -345,7 +359,10 @@ bool cloud_wifi_connect(int timeout_ms) {
     if (!sta_apply_and_connect(ssid, pass)) return false;
     EventBits_t bits = xEventGroupWaitBits(s_events, kGotIp | kFailed, pdFALSE, pdFALSE,
                                            pdMS_TO_TICKS(timeout_ms > 0 ? timeout_ms : 1));
-    if ((bits & kGotIp) && s_ip[0]) return true;
+    if ((bits & kGotIp) && s_ip[0]) {
+        esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+        return true;
+    }
     return false;
 }
 

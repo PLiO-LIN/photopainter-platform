@@ -10,7 +10,7 @@ menu "PhotoPainter Cloud"
 
     config CLOUD_FIRMWARE_VERSION
         string "Semantic version reported by this firmware build"
-        default "2.6.1-cloud.2"
+        default "2.6.1-cloud.4"
         help
             Must exactly equal the version of the matching published OTA
             release manifest when this image is uploaded. The running image
@@ -19,7 +19,17 @@ menu "PhotoPainter Cloud"
 
     config CLOUD_FIRMWARE_BUILD
         string "Human-readable firmware build identifier"
-        default "20261224.1"
+        default "20261226.2"
+
+    config CLOUD_POWER_DIAGNOSTICS
+        bool "Dump ESP-IDF PM lock/sleep counters for battery diagnostics"
+        default n
+        depends on PM_ENABLE && PM_PROFILING
+        help
+            Prints esp_pm_dump_locks() from the connected-standby loop.
+            Used only for validation builds: the dump is verbose and the
+            profiling counters add small run-time overhead. It is software
+            telemetry, not a measurement of electrical current.
 
     config CLOUD_XIAOZHI_VOICE
         bool "Enable the XiaoZhi cloud voice assistant (wake word + TTS) in Cloud mode"

@@ -8,6 +8,7 @@
 #include <esp_event.h>
 #include <esp_log.h>
 #include <esp_websocket_client.h>
+#include <freertos/FreeRTOS.h>
 
 #include "cJSON.h"
 #include "cloud_config.h"
@@ -154,4 +155,9 @@ extern "C" bool cloud_ws_connected(void) {
 
 extern "C" bool cloud_ws_take_sync_hint(void) {
     return s_sync_hint.exchange(false);
+}
+
+extern "C" int cloud_ws_send_text(const char *text, int len, unsigned timeout_ms) {
+    if (s_client == nullptr || !s_connected.load() || text == nullptr || len <= 0) return -1;
+    return esp_websocket_client_send_text(s_client, text, len, pdMS_TO_TICKS(timeout_ms));
 }
