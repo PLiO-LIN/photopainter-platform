@@ -10,10 +10,10 @@ PhotoPainter 云端相框控制台的官方 Android 应用。它不是把网页�
 |---|---|
 | 应用名 | PhotoPainter（云端相框控制台） |
 | 包名 | `com.photopainter.console` |
-| 版本 | `1.1.2`，`versionCode 3`（见 [`version.json`](version.json)） |
+| 版本 | `1.1.3`，`versionCode 4`（见 [`version.json`](version.json)） |
 | 最低系统 | Android 8.0（API 26） |
 | 目标 SDK | 34 |
-| 安装包 | `photopainter-console-1.1.2.apk`（约 105 KB），同目录保留稳定别名 `photopainter-console.apk` |
+| 安装包 | `photopainter-console-1.1.3.apk`（约 105 KB），同目录保留稳定别名 `photopainter-console.apk` |
 | 下载页 | `https://<cred.host>:11400/download/android/` |
 | 更新清单 | `https://<cred.host>:11400/download/android/latest.json` |
 | 签名证书 SHA-256 | 构建输出与 `latest.json` 中的 `signerSha256`；发布密钥不随仓库分发 |
@@ -94,14 +94,14 @@ android/
 {
   "schema": 1,
   "package": "com.photopainter.console",
-  "versionName": "1.1.2",
-  "versionCode": 3,
+  "versionName": "1.1.3",
+  "versionCode": 4,
   "minSdk": 26,
-  "apkUrl": "photopainter-console-1.1.2.apk",
+  "apkUrl": "photopainter-console-1.1.3.apk",
   "size": 107895,
   "sha256": "<64 位十六进制 APK 哈希>",
   "signerSha256": "<签名证书 SHA-256>",
-  "publishedAt": "2026-12-23T06:27:55Z",
+  "publishedAt": "2026-12-26T05:53:15Z",
   "notes": "• 更新说明……"
 }
 ```
@@ -187,7 +187,7 @@ python android/build.py
 
 ```text
 BUILD OK
-  Version: 1.1.2 / versionCode 3 / minSdk 26 / targetSdk 34
+  Version: 1.1.3 / versionCode 4 / minSdk 26 / targetSdk 34
   Signature: v2+v3 verified; zipalign 4-byte verified
   permissions = ACCESS_NETWORK_STATE, INTERNET, REQUEST_INSTALL_PACKAGES
 ```
@@ -222,7 +222,7 @@ BUILD OK
 
 **已完成（可复现的静态/构建/服务验证）**
 
-- 使用 JDK 17 + Android build-tools 34.0.0 从源码完整构建并签名；`apksigner verify --verbose --print-certs` 报告 v2、v3 方案均验证通过，`zipalign -c -p 4` 通过；`aapt2 dump badging/permissions` 与清单一致（包名、`versionCode 3`/`versionName 1.1.2`、minSdk 26、targetSdk 34、启动 Activity、仅三项权限）；APK 内含 `classes.dex`、`resources.arsc`、Manifest、全部图标/布局/字符串资源，无源码文件。
+- 使用 JDK 17 + Android build-tools 34.0.0 从源码完整构建并签名；`apksigner verify --verbose --print-certs` 报告 v2、v3 方案均验证通过，`zipalign -c -p 4` 通过；`aapt2 dump badging/permissions` 与清单一致（包名、`versionCode 4`/`versionName 1.1.3`、minSdk 26、targetSdk 34、启动 Activity、仅三项权限）；APK 内含 `classes.dex`、`resources.arsc`、Manifest、全部图标/布局/字符串资源，无源码文件。
 - 构建脚本的版本/权限/包名/哈希断言通过；`latest.json` 的 `size`、`sha256`、`signerSha256` 与签名 APK 实测一致；稳定别名与带版本 APK 字节一致。
 - 生产入口 HTTPS 证书由公开受信 Let's Encrypt CA 签发（含当前 IP SAN，TLS 1.3），Android 默认系统信任即可访问；应用不绕过 TLS 错误。
 - 下载页通过无头 Chromium 在桌面 1440px 与手机 390px 检查：无控制台错误/失败请求、无横向溢出、无未替换占位符、APK 链接指向版本文件、`latest.json` 更新页面信息正确；视觉 QA 截图在 `docs/evidence/android/`。
