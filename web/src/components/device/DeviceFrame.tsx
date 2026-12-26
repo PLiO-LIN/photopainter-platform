@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { Frame as FrameIcon } from 'lucide-react'
 import { appUrl } from '../../lib/api'
 import { cx } from '../../lib/format'
+import { frameMatInsets, frameOuterAspect, screenInsetsInMat } from '../../lib/frameGeometry'
 
 type FrameShape = 'landscape' | 'portrait' | 'auto'
 
@@ -30,7 +31,7 @@ export function DeviceFrame({ src, alt = '相框当前画面', orientation = 0, 
   const shape = shapeOf(orientation)
   const portrait = shape === 'portrait'
   const outer: CSSProperties = {
-    aspectRatio: portrait ? '4 / 5' : '5 / 4',
+    aspectRatio: frameOuterAspect(portrait),
     background: 'linear-gradient(135deg,#d8aa74 0%,#c28a52 18%,#e3b889 43%,#bd8350 68%,#d5a570 86%,#b97d48 100%)',
     boxShadow:
       '0 18px 32px -18px rgba(64,38,18,0.55), 0 3px 0 rgba(110,70,37,0.45), inset 0 2px 1px rgba(255,240,213,0.55), inset 0 -3px 2px rgba(96,58,28,0.5)',
@@ -41,20 +42,19 @@ export function DeviceFrame({ src, alt = '相框当前画面', orientation = 0, 
   }
   return (
     <div className={cx('relative w-full select-none', className)}>
-      <div className="relative rounded-[7%] p-[5.5%]" style={outer} role="img" aria-label={alt}>
+      <div className="relative rounded-[7%]" style={outer} role="img" aria-label={alt}>
         <div className="pointer-events-none absolute inset-0 rounded-[7%] opacity-80 mix-blend-soft-light" style={grain} aria-hidden="true" />
         <div
-          className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[2.4%] bg-[#f2eee5]"
+          className="absolute flex items-center justify-center overflow-hidden rounded-[2.4%] bg-[#f2eee5]"
           style={{
+            ...frameMatInsets(portrait),
             boxShadow: 'inset 0 3px 7px rgba(70,45,22,0.35), inset 0 -2px 3px rgba(255,255,255,0.65), 0 1px 1px rgba(255,244,225,0.35)',
-            padding: portrait ? '8% 13%' : '7% 7%',
           }}
         >
           <div
-            className="relative overflow-hidden rounded-[2%] bg-[#222725]"
+            className="absolute overflow-hidden rounded-[2%] bg-[#222725]"
             style={{
-              aspectRatio: portrait ? '3 / 5' : '5 / 3',
-              width: portrait ? '74%' : '86%',
+              ...screenInsetsInMat(portrait),
               boxShadow: '0 0 0 1px rgba(25,22,18,0.9), 0 0 0 3px rgba(0,0,0,0.12), 0 3px 8px rgba(30,20,10,0.28)',
             }}
           >

@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { Columns2, Eye, LoaderCircle, MoveHorizontal } from 'lucide-react'
 import { cx } from '../lib/format'
+import { frameMatInsets, frameOuterAspect, screenAspect, screenInsetsInMat } from '../lib/frameGeometry'
 
 export type FrameFinish = 'none' | 'walnut' | 'oak' | 'white' | 'charcoal'
 
 const FINISHES: Array<{ id: FrameFinish; label: string; dot: string; bezel: string }> = [
-  { id: 'none', label: '无框', dot: '#d8d5d0', bezel: 'bg-[#ede9e4] p-0' },
-  { id: 'walnut', label: '胡桃', dot: '#4d3224', bezel: 'frame-bezel-walnut p-3 sm:p-4' },
-  { id: 'oak', label: '白橡', dot: '#c8a37a', bezel: 'frame-bezel-oak p-3 sm:p-4' },
-  { id: 'white', label: '哑白', dot: '#f3f1ed', bezel: 'frame-bezel-white p-3 sm:p-4' },
-  { id: 'charcoal', label: '炭黑', dot: '#232426', bezel: 'frame-bezel-charcoal p-3 sm:p-4' },
+  { id: 'none', label: '无框', dot: '#d8d5d0', bezel: '' },
+  { id: 'walnut', label: '胡桃', dot: '#4d3224', bezel: 'frame-bezel-walnut' },
+  { id: 'oak', label: '白橡', dot: '#c8a37a', bezel: 'frame-bezel-oak' },
+  { id: 'white', label: '哑白', dot: '#f3f1ed', bezel: 'frame-bezel-white' },
+  { id: 'charcoal', label: '炭黑', dot: '#232426', bezel: 'frame-bezel-charcoal' },
 ]
 
 const E6_SWATCH: Record<string, { label: string; hex: string; border?: boolean }> = {
@@ -76,6 +77,66 @@ export function E6ComparePreview({
           .map(([k, meta]) => ({ key: k, pct: (Math.max(0, Number(colorHistogram[k] || 0)) / total) * 100, ...meta }))
           .filter((x) => x.pct > 0.2)
       : []
+  const framed = finish !== 'none'
+
+  const screenBody = (
+    <>
+      {previewDataUrl ? (
+        <>
+      {/* Base layer: E6 rendered image (or Original when original mode) */}
+      <img
+        src={showingOriginal && originalDataUrl ? originalDataUrl : previewDataUrl}
+        alt={showingOriginal ? '原图预览' : 'E6 六色预览'}
+        draggable={false}
+        className="h-full w-full object-cover"
+      />
+
+      {/* Split overlay: Original clipped to left `split%` */}
+      {activeMode === 'compare' && originalDataUrl && !holdingOriginal ? (
+        <>
+          <img
+            src={originalDataUrl}
+            alt="原图对比"
+            draggable={false}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
+          />
+          {/* Divider line & knob */}
+          <div
+            className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-white/95 shadow-[0_0_10px_rgba(0,0,0,0.45)]"
+            style={{ left: `${split}%` }}
+          >
+            <span className="absolute top-1/2 left-1/2 flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink shadow-[0_2px_10px_rgba(0,0,0,0.28)]">
+              <MoveHorizontal className="size-4" aria-hidden="true" />
+            </span>
+          </div>
+          <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-full bg-black/50 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md">
+            原图
+          </span>
+          <span className="pointer-events-none absolute top-2.5 right-2.5 rounded-full bg-black/50 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md">
+            E6 六色
+          </span>
+        </>
+      ) : null}
+      {showingOriginal && holdingOriginal ? (
+        <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md">
+          原图
+        </span>
+      ) : null}
+        </>
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-[13px] text-quiet">
+          {loading ? '正在渲染…' : '暂无预览'}
+        </div>
+      )}
+      {loading ? (
+        <div className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white backdrop-blur-md">
+          <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+          渲染中
+        </div>
+      ) : null}
+    </>
+  )
 
   return (
     <div className={cx('flex flex-col gap-3', className)}>
@@ -129,95 +190,81 @@ export function E6ComparePreview({
         ) : null}
       </div>
 
-      {/* Stage */}
+      {/* Stage: measured 214×154 mm outer frame, 174×114 mm paper mat, 160×96 mm display. */}
       <div
         className={cx(
           'relative mx-auto w-full overflow-hidden rounded-[20px] squircle transition-all duration-300',
           portrait ? 'max-w-[300px]' : 'max-w-full',
           finishObj.bezel,
         )}
+        style={{ aspectRatio: framed ? frameOuterAspect(portrait) : screenAspect(portrait) }}
       >
-        <div
-          ref={stageRef}
-          className={cx(
-            'relative w-full select-none overflow-hidden bg-[#ede9e4]',
-            finish === 'none' ? 'rounded-[20px] squircle' : 'rounded-[10px] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)]',
-            portrait ? 'frame-ratio-portrait' : 'frame-ratio',
-            activeMode === 'compare' && canCompare && 'cursor-ew-resize touch-none',
-          )}
-          onPointerDown={(e) => {
-            if (activeMode !== 'compare' || !canCompare) return
-            draggingRef.current = true
-            ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
-            updateSplitFromClientX(e.clientX)
-          }}
-          onPointerMove={(e) => {
-            if (!draggingRef.current) return
-            updateSplitFromClientX(e.clientX)
-          }}
-          onPointerUp={() => {
-            draggingRef.current = false
-          }}
-          onPointerCancel={() => {
-            draggingRef.current = false
-          }}
-        >
-          {previewDataUrl ? (
-            <>
-              {/* Base layer: E6 rendered image (or Original when original mode) */}
-              <img
-                src={showingOriginal && originalDataUrl ? originalDataUrl : previewDataUrl}
-                alt={showingOriginal ? '原图预览' : 'E6 六色预览'}
-                draggable={false}
-                className="h-full w-full object-cover"
-              />
-
-              {/* Split overlay: Original clipped to left `split%` */}
-              {activeMode === 'compare' && originalDataUrl && !holdingOriginal ? (
-                <>
-                  <img
-                    src={originalDataUrl}
-                    alt="原图对比"
-                    draggable={false}
-                    className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-                    style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
-                  />
-                  {/* Divider line & knob */}
-                  <div
-                    className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-white/95 shadow-[0_0_10px_rgba(0,0,0,0.45)]"
-                    style={{ left: `${split}%` }}
-                  >
-                    <span className="absolute top-1/2 left-1/2 flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink shadow-[0_2px_10px_rgba(0,0,0,0.28)]">
-                      <MoveHorizontal className="size-4" aria-hidden="true" />
-                    </span>
-                  </div>
-                  <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-full bg-black/50 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md">
-                    原图
-                  </span>
-                  <span className="pointer-events-none absolute top-2.5 right-2.5 rounded-full bg-black/50 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md">
-                    E6 六色
-                  </span>
-                </>
-              ) : null}
-              {showingOriginal && holdingOriginal ? (
-                <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md">
-                  原图
-                </span>
-              ) : null}
-            </>
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-[13px] text-quiet">
-              {loading ? '正在渲染…' : '暂无预览'}
+        {framed ? (
+          <div
+            className="absolute overflow-hidden rounded-[2.4%] bg-[#f2eee5]"
+            style={{
+              ...frameMatInsets(portrait),
+              boxShadow: 'inset 0 2px 5px rgba(70,45,22,0.18), inset 0 -1px 2px rgba(255,255,255,0.55)',
+            }}
+          >
+            <div
+              ref={stageRef}
+              className={cx(
+                'absolute overflow-hidden rounded-[2%] bg-[#ede9e4] select-none',
+                activeMode === 'compare' && canCompare && 'cursor-ew-resize touch-none',
+              )}
+              style={{
+                ...screenInsetsInMat(portrait),
+                boxShadow: '0 0 0 1px rgba(25,22,18,0.9), 0 0 0 3px rgba(0,0,0,0.12), 0 2px 6px rgba(30,20,10,0.22)',
+              }}
+              onPointerDown={(e) => {
+                if (activeMode !== 'compare' || !canCompare) return
+                draggingRef.current = true
+                ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
+                updateSplitFromClientX(e.clientX)
+              }}
+              onPointerMove={(e) => {
+                if (!draggingRef.current) return
+                updateSplitFromClientX(e.clientX)
+              }}
+              onPointerUp={() => {
+                draggingRef.current = false
+              }}
+              onPointerCancel={() => {
+                draggingRef.current = false
+              }}
+            >
+              {screenBody}
             </div>
-          )}
+          </div>
+        ) : (
+          <div
+            ref={stageRef}
+            className={cx(
+              'relative h-full w-full overflow-hidden rounded-[20px] squircle bg-[#ede9e4] select-none',
+              activeMode === 'compare' && canCompare && 'cursor-ew-resize touch-none',
+            )}
+            onPointerDown={(e) => {
+              if (activeMode !== 'compare' || !canCompare) return
+              draggingRef.current = true
+              ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
+              updateSplitFromClientX(e.clientX)
+            }}
+            onPointerMove={(e) => {
+              if (!draggingRef.current) return
+              updateSplitFromClientX(e.clientX)
+            }}
+            onPointerUp={() => {
+              draggingRef.current = false
+            }}
+            onPointerCancel={() => {
+              draggingRef.current = false
+            }}
+          >
+            {screenBody}
+          </div>
+        )}
 
-          {loading ? (
-            <div className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white backdrop-blur-md">
-              <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
-              渲染中
-            </div>
-          ) : null}
-        </div>
       </div>
 
       {canCompare && activeMode !== 'original' ? (

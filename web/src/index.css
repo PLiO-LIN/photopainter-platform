@@ -300,13 +300,13 @@
     text-wrap: balance;
   }
 
-  /* 800x480 landscape & 480x800 portrait E6 canvas ratios */
+  /* Measured gift frame outer proportions: 214x154 mm landscape, rotated 154x214 mm portrait. */
   .frame-ratio {
-    aspect-ratio: 5 / 3;
+    aspect-ratio: 214 / 154;
   }
 
   .frame-ratio-portrait {
-    aspect-ratio: 3 / 5;
+    aspect-ratio: 154 / 214;
   }
 
   /* Virtual physical frame finishes for Studio mockup preview */
