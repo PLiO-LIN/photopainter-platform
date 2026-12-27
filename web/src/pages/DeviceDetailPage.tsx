@@ -275,19 +275,24 @@ export default function DeviceDetailPage() {
     }
   }, [rawTab, searchParams, setSearchParams])
 
-  // Periodic background refresh
+  // Periodic background refresh — poll faster (4s) while an airdrop/push is in flight
   const reloadState = stateQ.reload
   const reloadDetail = detailQ.reload
   const reloadQueue = queueQ.reload
+  const hasInFlightDisplay = Boolean(
+    (queue && queue.pending_takeovers.length > 0) ||
+      (state?.current_plan && ['planned', 'delivered'].includes(state.current_plan.status)),
+  )
   useEffect(() => {
     if (!deviceId) return
+    const ms = hasInFlightDisplay ? 4000 : 25000
     const timer = window.setInterval(() => {
       reloadState()
       reloadDetail()
       reloadQueue()
-    }, 25000)
+    }, ms)
     return () => window.clearInterval(timer)
-  }, [deviceId, reloadState, reloadDetail, reloadQueue])
+  }, [deviceId, hasInFlightDisplay, reloadState, reloadDetail, reloadQueue])
 
   useDocumentTitle(detail?.name || '设备')
 
@@ -825,9 +830,16 @@ export default function DeviceDetailPage() {
               <div className="flex min-h-[260px] items-center justify-center rounded-[24px] squircle bg-[radial-gradient(circle_at_50%_18%,#f5f0e6,#e8e1d5)] px-5 py-6 md:rounded-[18px] md:px-8 md:py-8">
                 <DeviceFrame
                   src={currentFrame?.preview_url || currentAsset?.preview_url || null}
+                  fallbackSrc={currentAsset?.preview_url || null}
+                  rendered={Boolean(currentFrame?.preview_url)}
                   alt={currentAsset?.title || '当前画面'}
                   orientation={currentFrame?.orientation_deg ?? photoOrientation(currentAsset?.width, currentAsset?.height)}
-                  className="max-w-[520px]"
+                  className={
+                    (currentFrame?.orientation_deg ?? photoOrientation(currentAsset?.width, currentAsset?.height)) === 90 ||
+                    (currentFrame?.orientation_deg ?? photoOrientation(currentAsset?.width, currentAsset?.height)) === 270
+                      ? 'max-w-[340px]'
+                      : 'max-w-[520px]'
+                  }
                 />
               </div>
 

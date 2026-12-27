@@ -110,12 +110,24 @@ def _device_state_dict(db: Session, device: Device, state: DeviceState | None, c
     # Legacy template frames are retired. Until the device refreshes its
     # current photo, hide that old rendered frame and let the UI show the
     # original photo cleanly rather than continuing to advertise a template.
+    # Also guard against a stale frame pointing at a different asset than
+    # state.current_asset_id, and include ?v=<frame_id> so browsers/WebViews
+    # never keep displaying the previous image after a new push.
+    frame_matches_asset = (
+        current_frame is not None
+        and (
+            state is None
+            or not state.current_asset_id
+            or not current_frame.media_id
+            or current_frame.media_id == state.current_asset_id
+        )
+    )
     current_frame_out = {
         "id": current_frame.id,
         "template": current_frame.template,
         "orientation_deg": int(current_frame.orientation_deg or 0),
-        "preview_url": f"/api/v1/devices/{device.id}/frame-preview.png",
-    } if current_frame is not None and current_frame.template in ("pure_canvas_v1", "none") else None
+        "preview_url": f"/api/v1/devices/{device.id}/frame-preview.png?v={current_frame.id}",
+    } if frame_matches_asset and current_frame.template in ("pure_canvas_v1", "none") else None
     out = {
         "connection_state": state.connection_state if state else "unknown",
         "presence": presence,
@@ -788,7 +800,12 @@ def device_asset_proxy(device_id: str, asset_id: str, variant: str, actor: Actor
 
 
 @router.get("/devices/{device_id}/frame-preview.png")
-def device_current_frame_preview(device_id: str, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+def device_current_frame_preview(
+    device_id: str,
+    v: str | None = Query(default=None),
+    actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
     """Upright preview of the frame the device is actually showing.
 
     Unlike the asset preview proxy, this reflects the rendered canvas: clean
@@ -816,7 +833,11 @@ def device_current_frame_preview(device_id: str, actor: Actor = Depends(get_curr
         codes = np.rot90(codes, k=1)
     pal_id = (frame.edit or {}).get("palette_id") or "e6_default"
     png = preview_png_from_codes(codes, palette_id=pal_id)
-    return Response(content=png, media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
+    # Frame IDs are immutable UUIDs: versioned requests (?v=<current_frame.id>)
+    # can be safely cached forever, while unversioned or stale URLs must never
+    # stick in browser/WebView cache.
+    cache_hdr = "private, max-age=31536000, immutable" if (v and v == frame.id) else "private, no-store"
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": cache_hdr, "X-Content-Type-Options": "nosniff"})
 
 
 # ------------------------- push / airdrop / playback / announcements -------------------------

@@ -205,9 +205,16 @@ export default function HomePage() {
                 <Link to={`/devices/${primary.id}`} className="block rounded-[20px] bg-[radial-gradient(circle_at_50%_20%,#f5f0e6,#e8e1d5)] px-6 py-6">
                   <DeviceFrame
                     src={primary.current_frame?.preview_url || primary.current_asset?.preview_url || null}
+                    fallbackSrc={primary.current_asset?.preview_url || null}
+                    rendered={Boolean(primary.current_frame?.preview_url)}
                     alt={primary.current_asset?.title || primary.name}
                     orientation={primary.current_frame?.orientation_deg ?? photoOrientation(primary.current_asset?.width, primary.current_asset?.height)}
-                    className="mx-auto max-w-[360px]"
+                    className={
+                      (primary.current_frame?.orientation_deg ?? photoOrientation(primary.current_asset?.width, primary.current_asset?.height)) === 90 ||
+                      (primary.current_frame?.orientation_deg ?? photoOrientation(primary.current_asset?.width, primary.current_asset?.height)) === 270
+                        ? 'mx-auto max-w-[240px]'
+                        : 'mx-auto max-w-[360px]'
+                    }
                   />
                 </Link>
                 <div className="flex items-center justify-between gap-2 px-1.5 pt-3 pb-0.5">
@@ -316,6 +323,8 @@ export default function HomePage() {
                     <span className="block w-[64px] shrink-0">
                       <DeviceFrame
                         src={d.current_frame?.preview_url || d.current_asset?.preview_url || null}
+                        fallbackSrc={d.current_asset?.preview_url || null}
+                        rendered={Boolean(d.current_frame?.preview_url)}
                         alt={d.name}
                         orientation={d.current_frame?.orientation_deg ?? photoOrientation(d.current_asset?.width, d.current_asset?.height)}
                       />

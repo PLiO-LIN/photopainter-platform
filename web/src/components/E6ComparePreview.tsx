@@ -7,8 +7,8 @@ export type FrameFinish = 'none' | 'walnut' | 'oak' | 'white' | 'charcoal'
 
 const FINISHES: Array<{ id: FrameFinish; label: string; dot: string; bezel: string }> = [
   { id: 'none', label: '无框', dot: '#d8d5d0', bezel: '' },
+  { id: 'oak', label: '原木', dot: '#d68954', bezel: 'frame-bezel-oak' },
   { id: 'walnut', label: '胡桃', dot: '#4d3224', bezel: 'frame-bezel-walnut' },
-  { id: 'oak', label: '白橡', dot: '#c8a37a', bezel: 'frame-bezel-oak' },
   { id: 'white', label: '哑白', dot: '#f3f1ed', bezel: 'frame-bezel-white' },
   { id: 'charcoal', label: '炭黑', dot: '#232426', bezel: 'frame-bezel-charcoal' },
 ]
@@ -193,50 +193,65 @@ export function E6ComparePreview({
       {/* Stage: measured 214×154 mm outer frame, 174×114 mm paper mat, 160×96 mm display. */}
       <div
         className={cx(
-          'relative mx-auto w-full overflow-hidden rounded-[20px] squircle transition-all duration-300',
+          'relative mx-auto w-full overflow-hidden transition-all duration-300',
+          framed ? 'rounded-[2px]' : 'rounded-[16px] squircle',
           portrait ? 'max-w-[300px]' : 'max-w-full',
           finishObj.bezel,
         )}
         style={{ aspectRatio: framed ? frameOuterAspect(portrait) : screenAspect(portrait) }}
       >
         {framed ? (
-          <div
-            className="absolute overflow-hidden rounded-[2.4%] bg-[#f2eee5]"
-            style={{
-              ...frameMatInsets(portrait),
-              boxShadow: 'inset 0 2px 5px rgba(70,45,22,0.18), inset 0 -1px 2px rgba(255,255,255,0.55)',
-            }}
-          >
+          <>
+            <svg
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <line x1="0" y1="0" x2={portrait ? '12.987' : '9.346'} y2={portrait ? '9.346' : '12.987'} stroke="rgba(90,45,16,0.26)" strokeWidth="0.45" vectorEffect="non-scaling-stroke" />
+              <line x1="100" y1="0" x2={portrait ? '87.013' : '90.654'} y2={portrait ? '9.346' : '12.987'} stroke="rgba(90,45,16,0.26)" strokeWidth="0.45" vectorEffect="non-scaling-stroke" />
+              <line x1="0" y1="100" x2={portrait ? '12.987' : '9.346'} y2={portrait ? '90.654' : '87.013'} stroke="rgba(90,45,16,0.32)" strokeWidth="0.45" vectorEffect="non-scaling-stroke" />
+              <line x1="100" y1="100" x2={portrait ? '87.013' : '90.654'} y2={portrait ? '90.654' : '87.013'} stroke="rgba(90,45,16,0.32)" strokeWidth="0.45" vectorEffect="non-scaling-stroke" />
+            </svg>
             <div
-              ref={stageRef}
-              className={cx(
-                'absolute overflow-hidden rounded-[2%] bg-[#ede9e4] select-none',
-                activeMode === 'compare' && canCompare && 'cursor-ew-resize touch-none',
-              )}
+              className="absolute overflow-hidden bg-[#ffffff]"
               style={{
-                ...screenInsetsInMat(portrait),
-                boxShadow: '0 0 0 1px rgba(25,22,18,0.9), 0 0 0 3px rgba(0,0,0,0.12), 0 2px 6px rgba(30,20,10,0.22)',
-              }}
-              onPointerDown={(e) => {
-                if (activeMode !== 'compare' || !canCompare) return
-                draggingRef.current = true
-                ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
-                updateSplitFromClientX(e.clientX)
-              }}
-              onPointerMove={(e) => {
-                if (!draggingRef.current) return
-                updateSplitFromClientX(e.clientX)
-              }}
-              onPointerUp={() => {
-                draggingRef.current = false
-              }}
-              onPointerCancel={() => {
-                draggingRef.current = false
+                ...frameMatInsets(portrait),
+                boxShadow:
+                  'inset 0 2.5px 6px rgba(68,36,14,0.26), inset 2px 0 5px rgba(68,36,14,0.14), inset -1px -1px 3px rgba(68,36,14,0.1)',
               }}
             >
-              {screenBody}
+              <div
+                ref={stageRef}
+                className={cx(
+                  'absolute overflow-hidden bg-[#eae9e6] select-none',
+                  activeMode === 'compare' && canCompare && 'cursor-ew-resize touch-none',
+                )}
+                style={{
+                  ...screenInsetsInMat(portrait),
+                  boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.08), inset 0 1px 2px rgba(0,0,0,0.07)',
+                }}
+                onPointerDown={(e) => {
+                  if (activeMode !== 'compare' || !canCompare) return
+                  draggingRef.current = true
+                  ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
+                  updateSplitFromClientX(e.clientX)
+                }}
+                onPointerMove={(e) => {
+                  if (!draggingRef.current) return
+                  updateSplitFromClientX(e.clientX)
+                }}
+                onPointerUp={() => {
+                  draggingRef.current = false
+                }}
+                onPointerCancel={() => {
+                  draggingRef.current = false
+                }}
+              >
+                {screenBody}
+              </div>
             </div>
-          </div>
+          </>
         ) : (
           <div
             ref={stageRef}

@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Frame as FrameIcon } from 'lucide-react'
 import { appUrl } from '../../lib/api'
 import { cx } from '../../lib/format'
@@ -8,6 +8,10 @@ type FrameShape = 'landscape' | 'portrait' | 'auto'
 
 interface DeviceFrameProps {
   src?: string | null
+  /** Fallback image URL (e.g. original asset preview) if the rendered frame URL fails. */
+  fallbackSrc?: string | null
+  /** True when src is already an upright 800x480 / 480x800 rendered E6 frame. */
+  rendered?: boolean
   alt?: string
   /** 90 / 270 means the frame is mounted upright in portrait. */
   orientation?: number | string | null
@@ -22,46 +26,128 @@ function shapeOf(orientation: DeviceFrameProps['orientation']): 'landscape' | 'p
 }
 
 /**
- * The physical gift: warm oak outer frame, a wide paper-white mat and the
- * recessed 800×480 six-colour display. It intentionally renders at the real
- * outer proportions so a portrait frame looks tall and a landscape frame wide,
- * instead of cropping every photo into one generic 5:3 card.
+ * Physical PhotoPainter wooden gift frame (measured 214 x 154 x 31 mm):
+ * - Sharp rectangular 4-piece 45-degree mitered warm honey-cherry wood rails (20 mm)
+ * - Crisp pure-white recessed paper mat (174 x 114 mm)
+ * - Flush bezel-less 7.3" E-Ink canvas (160 x 96 mm, 5:3 / 3:5)
  */
-export function DeviceFrame({ src, alt = '相框当前画面', orientation = 0, className, children, fallback }: DeviceFrameProps) {
+export function DeviceFrame({
+  src,
+  fallbackSrc,
+  rendered = false,
+  alt = '相框当前画面',
+  orientation = 0,
+  className,
+  children,
+  fallback,
+}: DeviceFrameProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const shape = shapeOf(orientation)
   const portrait = shape === 'portrait'
+  const mat = frameMatInsets(portrait)
+  const screen = screenInsetsInMat(portrait)
+
+  const primaryUrl = src ? appUrl(src) : ''
+  const backupUrl = fallbackSrc ? appUrl(fallbackSrc) : ''
+  const useBackup = !!primaryUrl && failedUrl === primaryUrl && !!backupUrl
+  const activeUrl = useBackup ? backupUrl : primaryUrl || backupUrl
+  const isRenderedFrame = rendered && !useBackup && !!primaryUrl
+
+  const mx = mat.left
+  const my = mat.top
+  const rx = `calc(100% - ${mx})`
+  const by = `calc(100% - ${my})`
+
   const outer: CSSProperties = {
     aspectRatio: frameOuterAspect(portrait),
-    background: 'linear-gradient(135deg,#d8aa74 0%,#c28a52 18%,#e3b889 43%,#bd8350 68%,#d5a570 86%,#b97d48 100%)',
+    background: '#d58a55',
     boxShadow:
-      '0 18px 32px -18px rgba(64,38,18,0.55), 0 3px 0 rgba(110,70,37,0.45), inset 0 2px 1px rgba(255,240,213,0.55), inset 0 -3px 2px rgba(96,58,28,0.5)',
+      '0 18px 34px -18px rgba(58,31,12,0.48), 0 4px 10px -4px rgba(58,31,12,0.22), 0 0 0 1px rgba(138,79,39,0.28)',
   }
-  const grain: CSSProperties = {
-    backgroundImage:
-      'repeating-linear-gradient(96deg, rgba(255,255,255,0.07) 0 2px, transparent 2px 7px, rgba(85,48,20,0.06) 7px 8px, transparent 8px 15px)',
+
+  const hGrain =
+    'repeating-linear-gradient(180deg, rgba(255,244,230,0.08) 0 1.5px, transparent 1.5px 5px, rgba(110,56,22,0.06) 5px 6.5px, transparent 6.5px 12px)'
+  const vGrain =
+    'repeating-linear-gradient(90deg, rgba(255,244,230,0.08) 0 1.5px, transparent 1.5px 5px, rgba(110,56,22,0.06) 5px 6.5px, transparent 6.5px 12px)'
+
+  const topRail: CSSProperties = {
+    clipPath: `polygon(0 0, 100% 0, ${rx} ${my}, ${mx} ${my})`,
+    backgroundImage: `${hGrain}, linear-gradient(180deg, #e7a471 0%, #da8e59 42%, #cd7f4a 85%, #bc6e3b 100%)`,
   }
+  const bottomRail: CSSProperties = {
+    clipPath: `polygon(${mx} ${by}, ${rx} ${by}, 100% 100%, 0 100%)`,
+    backgroundImage: `${hGrain}, linear-gradient(0deg, #bf713e 0%, #d48651 45%, #df9460 88%, #c97b47 100%)`,
+  }
+  const leftRail: CSSProperties = {
+    clipPath: `polygon(0 0, ${mx} ${my}, ${mx} ${by}, 0 100%)`,
+    backgroundImage: `${vGrain}, linear-gradient(90deg, #df9662 0%, #d48753 50%, #c67744 90%, #b56837 100%)`,
+  }
+  const rightRail: CSSProperties = {
+    clipPath: `polygon(100% 0, 100% 100%, ${rx} ${by}, ${rx} ${my})`,
+    backgroundImage: `${vGrain}, linear-gradient(270deg, #c77946 0%, #d88b56 50%, #e19966 90%, #cb7d4a 100%)`,
+  }
+
   return (
     <div className={cx('relative w-full select-none', className)}>
-      <div className="relative rounded-[7%]" style={outer} role="img" aria-label={alt}>
-        <div className="pointer-events-none absolute inset-0 rounded-[7%] opacity-80 mix-blend-soft-light" style={grain} aria-hidden="true" />
+      <div className="relative overflow-hidden rounded-[2px]" style={outer} role="img" aria-label={alt}>
+        {/* 4-piece 45° mitered natural wood rails */}
+        <div className="pointer-events-none absolute inset-0" style={topRail} aria-hidden="true" />
+        <div className="pointer-events-none absolute inset-0" style={bottomRail} aria-hidden="true" />
+        <div className="pointer-events-none absolute inset-0" style={leftRail} aria-hidden="true" />
+        <div className="pointer-events-none absolute inset-0" style={rightRail} aria-hidden="true" />
+
+        {/* Subtle 45° miter seam hairlines & outer wood highlight */}
+        <svg
+          className="pointer-events-none absolute inset-0 h-full w-full"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <line x1="0" y1="0" x2={portrait ? '12.987' : '9.346'} y2={portrait ? '9.346' : '12.987'} stroke="rgba(105,53,20,0.28)" strokeWidth="0.45" vectorEffect="non-scaling-stroke" />
+          <line x1="100" y1="0" x2={portrait ? '87.013' : '90.654'} y2={portrait ? '9.346' : '12.987'} stroke="rgba(105,53,20,0.28)" strokeWidth="0.45" vectorEffect="non-scaling-stroke" />
+          <line x1="0" y1="100" x2={portrait ? '12.987' : '9.346'} y2={portrait ? '90.654' : '87.013'} stroke="rgba(105,53,20,0.34)" strokeWidth="0.45" vectorEffect="non-scaling-stroke" />
+          <line x1="100" y1="100" x2={portrait ? '87.013' : '90.654'} y2={portrait ? '90.654' : '87.013'} stroke="rgba(105,53,20,0.34)" strokeWidth="0.45" vectorEffect="non-scaling-stroke" />
+        </svg>
         <div
-          className="absolute flex items-center justify-center overflow-hidden rounded-[2.4%] bg-[#f2eee5]"
+          className="pointer-events-none absolute inset-0"
           style={{
-            ...frameMatInsets(portrait),
-            boxShadow: 'inset 0 3px 7px rgba(70,45,22,0.35), inset 0 -2px 3px rgba(255,255,255,0.65), 0 1px 1px rgba(255,244,225,0.35)',
+            boxShadow: 'inset 0 1px 0 rgba(255,240,224,0.45), inset 0 -1px 0 rgba(95,48,18,0.35), inset 1px 0 0 rgba(255,235,215,0.22), inset -1px 0 0 rgba(95,48,18,0.25)',
+          }}
+          aria-hidden="true"
+        />
+
+        {/* Crisp pure-white recessed paper mat (174 x 114 mm) */}
+        <div
+          className="absolute flex items-center justify-center overflow-hidden bg-[#ffffff]"
+          style={{
+            ...mat,
+            boxShadow:
+              'inset 0 2.5px 6px rgba(68,36,14,0.28), inset 2px 0 5px rgba(68,36,14,0.16), inset -1.5px -1.5px 4px rgba(68,36,14,0.12), 0 0 0 0.5px rgba(105,54,22,0.32)',
           }}
         >
+          {/* Flush matte E-Ink active canvas (160 x 96 mm, zero black TV bezel) */}
           <div
-            className="absolute overflow-hidden rounded-[2%] bg-[#222725]"
+            className="absolute overflow-hidden bg-[#eae9e6]"
             style={{
-              ...screenInsetsInMat(portrait),
-              boxShadow: '0 0 0 1px rgba(25,22,18,0.9), 0 0 0 3px rgba(0,0,0,0.12), 0 3px 8px rgba(30,20,10,0.28)',
+              ...screen,
+              boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.08), inset 0 1px 2px rgba(0,0,0,0.07)',
             }}
           >
-            {children ?? (src ? (
-              <img src={appUrl(src)} alt={alt} className="h-full w-full object-contain" draggable={false} />
+            {children ?? (activeUrl ? (
+              <img
+                key={activeUrl}
+                src={activeUrl}
+                alt={alt}
+                onError={() => {
+                  if (activeUrl === primaryUrl && backupUrl && failedUrl !== primaryUrl) {
+                    setFailedUrl(primaryUrl)
+                  }
+                }}
+                className={cx('h-full w-full', isRenderedFrame ? 'object-cover' : 'object-contain')}
+                draggable={false}
+              />
             ) : (
-              <span className="flex h-full w-full items-center justify-center bg-[#e9e4d9] text-[#81786a]">
+              <span className="flex h-full w-full items-center justify-center bg-[#e5e5e4] text-[#8d8a84]">
                 {fallback ?? <FrameIcon className="size-8" strokeWidth={1.3} aria-hidden="true" />}
               </span>
             ))}

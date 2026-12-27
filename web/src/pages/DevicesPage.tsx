@@ -131,9 +131,17 @@ export default function DevicesPage() {
                 >
                   <DeviceFrame
                     src={preview}
+                    fallbackSrc={d.current_asset?.preview_url || null}
+                    rendered={Boolean(d.current_frame?.preview_url)}
                     alt={d.current_asset?.title || d.name}
                     orientation={d.current_frame?.orientation_deg ?? photoOrientation(d.current_asset?.width, d.current_asset?.height)}
-                    className="mx-auto max-w-[340px] transition-transform duration-500 group-hover:scale-[1.015]"
+                    className={cx(
+                      'mx-auto transition-transform duration-500 group-hover:scale-[1.015]',
+                      (d.current_frame?.orientation_deg ?? photoOrientation(d.current_asset?.width, d.current_asset?.height)) === 90 ||
+                        (d.current_frame?.orientation_deg ?? photoOrientation(d.current_asset?.width, d.current_asset?.height)) === 270
+                        ? 'max-w-[220px]'
+                        : 'max-w-[340px]',
+                    )}
                   />
                   <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-white/92 px-2.5 py-1 text-[11px] font-medium text-ink shadow-soft backdrop-blur" title={devicePresence(d) === 'sleeping' ? nextWakeLabel(d.next_sync_at) : undefined}>
                     {devicePresence(d) === 'online' ? (

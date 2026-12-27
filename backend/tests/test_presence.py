@@ -193,3 +193,40 @@ def test_mcp_status_distinguishes_live_channel_from_recent_poll():
         assert out["device"]["recently_synced"] is True
     finally:
         _clear_live(device_id)
+
+
+def test_current_frame_preview_url_includes_version_and_guards_asset_mismatch():
+    from app.models import Frame, MediaAsset
+
+    device = SimpleNamespace(id="dev-frame-v", owner_user_id="owner-1", firmware_version="2.6.1-cloud.7")
+    asset = SimpleNamespace(
+        id="asset-new", owner_user_id="owner-1", status="active", title="新图",
+        original_filename="new.jpg", story_text=None, media_type="image", width=1552, height=1552,
+    )
+    frame_ok = SimpleNamespace(id="frame-new", template="pure_canvas_v1", orientation_deg=90, media_id="asset-new")
+    frame_stale = SimpleNamespace(id="frame-old", template="pure_canvas_v1", orientation_deg=90, media_id="asset-old")
+
+    class _FakeDB:
+        def __init__(self, frame):
+            self.frame = frame
+
+        def get(self, model, ident=None):
+            if model is MediaAsset and ident == "asset-new":
+                return asset
+            if model is Frame and ident == self.frame.id:
+                return self.frame
+            return None
+
+        def scalar(self, *_args, **_kwargs):
+            return None
+
+    out_ok = devices_router._device_state_dict(
+        _FakeDB(frame_ok), device, _state(current_asset_id="asset-new", current_frame_id="frame-new"), None
+    )
+    assert out_ok["current_frame"]["preview_url"] == "/api/v1/devices/dev-frame-v/frame-preview.png?v=frame-new"
+
+    out_stale = devices_router._device_state_dict(
+        _FakeDB(frame_stale), device, _state(current_asset_id="asset-new", current_frame_id="frame-old"), None
+    )
+    assert out_stale["current_frame"] is None
+    assert out_stale["current_asset"]["id"] == "asset-new"
