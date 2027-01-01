@@ -83,12 +83,12 @@ def _album_payloads(
     if not albums:
         return []
     album_by_id = {album.id: album for album in albums}
-    items = list(db.scalars(
-        select(AlbumItem)
+    item_rows = list(db.execute(
+        select(AlbumItem.album_id, AlbumItem.asset_id)
         .where(AlbumItem.album_id.in_(list(album_by_id)))
         .order_by(AlbumItem.album_id, AlbumItem.position, AlbumItem.added_at)
     ))
-    asset_ids = {item.asset_id for item in items}
+    asset_ids = {row.asset_id for row in item_rows}
     asset_ids.update(album.cover_asset_id for album in albums if album.cover_asset_id)
     assets: dict = {}
     if asset_ids:
@@ -113,12 +113,12 @@ def _album_payloads(
                 )
             }
 
-    grouped: dict[str, list[AlbumItem]] = {}
+    grouped: dict[str, list[str]] = {}
     membership_candidates: set[str] = set()
-    for item in items:
-        grouped.setdefault(item.album_id, []).append(item)
-        asset = assets.get(item.asset_id)
-        if asset is not None and _needs_system_membership(album_by_id[item.album_id], actor, asset):
+    for row in item_rows:
+        grouped.setdefault(row.album_id, []).append(row.asset_id)
+        asset = assets.get(row.asset_id)
+        if asset is not None and _needs_system_membership(album_by_id[row.album_id], actor, asset):
             membership_candidates.add(asset.id)
     for album in albums:
         asset = assets.get(album.cover_asset_id) if album.cover_asset_id else None
@@ -135,8 +135,8 @@ def _album_payloads(
         visible: list[MediaAsset] = []
         visible_count = 0
         first_visible: MediaAsset | None = None
-        for item in grouped.get(album.id, ()):
-            asset = assets.get(item.asset_id)
+        for item_asset_id in grouped.get(album.id, ()):
+            asset = assets.get(item_asset_id)
             if asset is None or not _asset_visible_in_album(
                 db, album, actor, asset, system_asset_ids=system_asset_ids,
             ):

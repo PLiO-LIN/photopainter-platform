@@ -67,6 +67,9 @@ class _AlbumDB:
     def scalars(self, _stmt):
         return iter(self.items)
 
+    def execute(self, _stmt):
+        return []
+
 
 def test_album_public_marks_owner_editor_and_everyone_else_read_only():
     album = _album()
