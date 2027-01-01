@@ -1531,7 +1531,25 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
     db.add(DeviceSyncLog(device_id=device.id, request_id=str(req_id)[:64], http_status=200, result="ok", action=display["action"],
                          plan_id=display.get("plan_id"), config_version=(config_out or {}).get("version"), latency_ms=latency_ms,
                          next_sync_at=next_at, client_ip=request_ip))
-    cache = DeviceSyncCache(device_id=device.id, request_id=str(req_id)[:64], response_json=response, expires_at=now + timedelta(minutes=10))
-    db.add(cache)
+    cache_request_id = str(req_id)[:64]
+    cache = db.scalar(select(DeviceSyncCache).where(
+        DeviceSyncCache.device_id == device.id,
+        DeviceSyncCache.request_id == cache_request_id,
+    ))
+    if cache is None:
+        cache = DeviceSyncCache(
+            device_id=device.id, request_id=cache_request_id,
+            response_json=response, expires_at=now + timedelta(minutes=10),
+        )
+        db.add(cache)
+    else:
+        # The route only falls through to this slow path when the cached
+        # response is missing or expired. (device_id, request_id) is unique, so
+        # inserting another row for an expired retry would violate
+        # uq_device_sync_request and turn the retry into a 500. Refresh the
+        # existing row in place: one row, fresh response, fresh 10-minute lease.
+        cache.response_json = response
+        cache.expires_at = now + timedelta(minutes=10)
+        cache.created_at = now
     db.flush()
     return response
