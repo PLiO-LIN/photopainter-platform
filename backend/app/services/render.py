@@ -667,6 +667,22 @@ def render_composition(
     # voice caption, author, content item, ...), not just the obvious knobs.
     # `include_original` is deliberately absent: it only controls the optional
     # undithered PNG, which lives beside the same cached base result.
+    # Pure Canvas never reads the wall-clock value from the context. Keep its
+    # other context inputs (caption switch, QR URL, asset metadata, etc.) in
+    # the key, but do not evict an otherwise identical preview just because
+    # the minute stamp ticked. Date-bearing templates still include it.
+    cache_ctx = ctx
+    if tpl_id == "pure_canvas_v1":
+        cache_ctx = dict(ctx)
+        # These are render-call clock stamps, not user data. Temperature,
+        # humidity, caption switch and the other meaningful context fields
+        # still invalidate normally.
+        cache_ctx.pop("now", None)
+        cache_ctx.pop("time_label", None)
+        for key in ("environment", "indoor"):
+            value = cache_ctx.get(key)
+            if isinstance(value, dict):
+                cache_ctx[key] = {k: v for k, v in value.items() if k != "fetched_at"}
     cache_payload = {
         "use_photo_preset": use_photo_preset,
         "preset_version": getattr(preset, "version", None),
@@ -681,7 +697,7 @@ def render_composition(
         "canvas": list(canvas_size),
         "render_size": list(render_size),
         "draft": bool(draft),
-        "context": render_cache.canonical_context(ctx),
+        "context": render_cache.canonical_context(cache_ctx),
         "asset": render_cache.asset_fingerprint(asset, asset_obj) if asset is not None else None,
         "extras": [render_cache.asset_fingerprint(ex, obj) for ex, obj in extra_sources],
         "extra_asset_ids": [a.id for a in (extra_assets or [])],

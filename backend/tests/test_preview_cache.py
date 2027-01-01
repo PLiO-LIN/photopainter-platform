@@ -169,6 +169,25 @@ def test_every_render_parameter_change_misses_and_hits_again(db):
     assert stats["hits"] == len(changes) + 1, stats  # +1: baseline _render after the loop
 
 
+def test_pure_canvas_ignores_time_only_changes_but_time_template_invalidates(db):
+    first = _render(db)
+    later = datetime(2026, 12, 23, 8, 31, tzinfo=timezone.utc)
+    again = _render(db, now_utc=later)
+    assert first["frame_bytes"] == again["frame_bytes"]
+    assert _results()["misses"] == 1 and _results()["hits"] == 1
+    # Context changes that Pure Canvas really consumes still invalidate.
+    authored = _render(db, template_params={"texts": {"corner_sign": "2027 · SHANGHAI"}})
+    changed = _render(db, now_utc=later, template_params={"texts": {"corner_sign": "2027 · SHANGHAI"}})
+    assert authored["frame_bytes"] == changed["frame_bytes"]
+    assert _results()["misses"] == 2 and _results()["hits"] == 2
+    # The date-bearing templates must still recompute after the minute rolls.
+    render_cache.clear()
+    morning = _render(db, template="museum_v1")
+    evening = _render(db, template="museum_v1", now_utc=datetime(2026, 12, 23, 9, 31, tzinfo=timezone.utc))
+    assert morning["frame_bytes"]  # both usable frames; the time key is what differs
+    assert _results()["misses"] == 2
+
+
 def test_template_params_change_invalidates(db):
     base = _render(db, template="info_panel_v1", template_params={"texts": {"masthead": "EDITION A"}})
     changed = _render(db, template="info_panel_v1", template_params={"texts": {"masthead": "EDITION B"}})

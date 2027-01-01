@@ -28,6 +28,7 @@ from ..models import (
 from ..ratelimit import clear as rl_clear
 from ..security import decrypt_json, decrypt_secret, encrypt_secret, hash_token, new_token
 from ..services import quota as quota_service
+from ..services import render_cache
 from ..services.ota import HARDWARE_MODEL, PARTITIONS, build_manifest, semver_tuple, sha256_bytes, sign_manifest, validate_firmware_binary, verify_manifest
 from ..services.netguard import URISafetyError, validate_public_url
 from ..services.settings import SYSTEM_SETTINGS_DEFAULTS, get_all_system_settings, get_setting, set_setting, validate_system_settings_patch
@@ -124,6 +125,7 @@ def system_health(admin: User = Depends(require_session_admin), db: Session = De
     return {"service": "photopainter-api", "version": settings.app_version, "env": settings.app_env, "db": "ok" if db_ok else "error", "redis": redis_state,
             "disk": {"total_bytes": disk.total, "used_bytes": disk.used, "free_bytes": disk.free, "percent_used": round(disk.used / max(1, disk.total) * 100, 1)},
             "memory": {"total_kb": mem.get("MemTotal"), "available_kb": mem.get("MemAvailable")},
+            "render_cache": render_cache.stats(),
             "tls": tls, "active_rollouts": active_rollouts, "open_alerts": open_alerts, "time": iso(utcnow()),
             "notes": ["memory limits enforced by systemd: api 700M, worker 360M, beat 160M", "storage soft limit and disk safety margin are enforced at upload time"]}
 
