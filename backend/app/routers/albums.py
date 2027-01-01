@@ -12,7 +12,11 @@ from ..db import get_db
 from ..deps import Actor, client_ip, get_current_actor, iso
 from ..errors import APIError, not_found
 from ..models import Album, AlbumItem, DeviceAlbum, DeviceConfig, DeviceConfigRevision, MediaAsset, utcnow
-from ..services.public_albums import asset_can_be_referenced_in_album, asset_in_system_album
+from ..services.public_albums import (
+    asset_can_be_referenced_in_album,
+    asset_ids_in_system_albums_many,
+    asset_in_system_album,
+)
 from ..services.settings import validate_device_settings
 from .media import asset_summary
 
@@ -26,11 +30,20 @@ def _owned_album(db: Session, actor: Actor, album_id: str) -> Album:
     return album
 
 
-def _asset_visible_in_album(db: Session, album: Album, actor: Actor, asset: MediaAsset) -> bool:
+def _asset_visible_in_album(
+    db: Session,
+    album: Album,
+    actor: Actor,
+    asset: MediaAsset,
+    *,
+    system_asset_ids: set[str] | None = None,
+) -> bool:
     """Mirror the album read rules, including saved public-photo references.
 
     Own photos remain visible in a shared/linked album, and public photos saved
     by reference stay visible only while they are active in a system album.
+    ``system_asset_ids`` is the optional batched result for many-asset callers;
+    when omitted the single-asset lookup is kept for direct callers.
     """
     if asset.status != "active":
         return False
@@ -38,31 +51,136 @@ def _asset_visible_in_album(db: Session, album: Album, actor: Actor, asset: Medi
         return True
     if asset.owner_user_id in (actor.user.id, album.owner_user_id):
         return True
+    if system_asset_ids is not None:
+        return asset.id in system_asset_ids
     return asset_in_system_album(db, asset.id)
 
 
+def _needs_system_membership(album: Album, actor: Actor, asset: MediaAsset) -> bool:
+    """Whether this asset's album visibility depends on public-album membership."""
+    if asset.status != "active":
+        return False
+    if actor.user.role == "super_admin" or album.is_system:
+        return False
+    return asset.owner_user_id not in (actor.user.id, album.owner_user_id)
+
+
+def _album_payloads(
+    db: Session,
+    albums: list[Album],
+    actor: Actor,
+    include_items: bool = False,
+    gallery_covers: bool = False,
+) -> list[dict]:
+    """Serialize one or many albums using a number of queries independent of items.
+
+    All album items, their assets (plus explicit cover assets) and the public
+    album membership needed by the visibility rule are fetched in bulk.  The
+    result is identical to calling the old per-album serializer: same order
+    (position, added_at), active-only counts, explicit-cover validation with
+    first-visible fallback, and the owner/admin edit flag.
+    """
+    if not albums:
+        return []
+    album_by_id = {album.id: album for album in albums}
+    items = list(db.scalars(
+        select(AlbumItem)
+        .where(AlbumItem.album_id.in_(list(album_by_id)))
+        .order_by(AlbumItem.album_id, AlbumItem.position, AlbumItem.added_at)
+    ))
+    asset_ids = {item.asset_id for item in items}
+    asset_ids.update(album.cover_asset_id for album in albums if album.cover_asset_id)
+    assets: dict = {}
+    if asset_ids:
+        if include_items:
+            assets = {
+                asset.id: asset
+                for asset in db.scalars(select(MediaAsset).where(MediaAsset.id.in_(asset_ids)))
+            }
+        else:
+            # List payloads only need identity/visibility plus the cover's type;
+            # avoid hydrating full ORM rows (tags/story/JSONB) for every item.
+            assets = {
+                row.id: row
+                for row in db.execute(
+                    select(
+                        MediaAsset.id,
+                        MediaAsset.owner_user_id,
+                        MediaAsset.status,
+                        MediaAsset.media_type,
+                        MediaAsset.preview_object_id,
+                    ).where(MediaAsset.id.in_(asset_ids))
+                )
+            }
+
+    grouped: dict[str, list[AlbumItem]] = {}
+    membership_candidates: set[str] = set()
+    for item in items:
+        grouped.setdefault(item.album_id, []).append(item)
+        asset = assets.get(item.asset_id)
+        if asset is not None and _needs_system_membership(album_by_id[item.album_id], actor, asset):
+            membership_candidates.add(asset.id)
+    for album in albums:
+        asset = assets.get(album.cover_asset_id) if album.cover_asset_id else None
+        if asset is not None and _needs_system_membership(album, actor, asset):
+            membership_candidates.add(asset.id)
+    system_asset_ids = (
+        asset_ids_in_system_albums_many(db, membership_candidates)
+        if membership_candidates
+        else set()
+    )
+
+    out: list[dict] = []
+    for album in albums:
+        visible: list[MediaAsset] = []
+        visible_count = 0
+        first_visible: MediaAsset | None = None
+        for item in grouped.get(album.id, ()):
+            asset = assets.get(item.asset_id)
+            if asset is None or not _asset_visible_in_album(
+                db, album, actor, asset, system_asset_ids=system_asset_ids,
+            ):
+                continue
+            visible_count += 1
+            if first_visible is None:
+                first_visible = asset
+            if include_items:
+                visible.append(asset)
+        cover_id = album.cover_asset_id or (first_visible.id if first_visible else None)
+        if cover_id:
+            cover_asset = assets.get(cover_id)
+            if cover_asset is None or not _asset_visible_in_album(
+                db, album, actor, cover_asset, system_asset_ids=system_asset_ids,
+            ):
+                cover_id = first_visible.id if first_visible else None
+        cover_asset = assets.get(cover_id) if cover_id else None
+        if (
+            cover_id
+            and gallery_covers
+            and getattr(cover_asset, "media_type", None) == "image"
+            and getattr(cover_asset, "preview_object_id", None)
+        ):
+            # Album cards only need a wall-sized cover; the 960px WebP gallery
+            # variant is ~2-4x smaller than the 1400px preview.  Audio covers
+            # (and assets without a stored preview) keep the previous URL.
+            cover_url = f"/api/v1/media/{cover_id}/gallery"
+        else:
+            cover_url = f"/api/v1/media/{cover_id}/preview" if cover_id else None
+        data = {
+            "id": album.id, "name": album.name, "description": album.description,
+            "cover_asset_id": cover_id, "is_system": album.is_system,
+            "can_edit": album.owner_user_id == actor.user.id or actor.user.role == "super_admin",
+            "item_count": visible_count, "created_at": iso(album.created_at), "updated_at": iso(album.updated_at),
+            "cover_url": cover_url,
+        }
+        if include_items:
+            data["items"] = [asset_summary(asset) for asset in visible]
+        out.append(data)
+    return out
+
+
 def album_public(db: Session, album: Album, actor: Actor, include_items: bool = False) -> dict:
-    items = list(db.scalars(select(AlbumItem).where(AlbumItem.album_id == album.id).order_by(AlbumItem.position, AlbumItem.added_at)))
-    assets = []
-    for it in items:
-        a = db.get(MediaAsset, it.asset_id)
-        if a is not None and _asset_visible_in_album(db, album, actor, a):
-            assets.append(a)
-    cover_id = album.cover_asset_id or (assets[0].id if assets else None)
-    if cover_id:
-        cover_asset = db.get(MediaAsset, cover_id)
-        if cover_asset is None or not _asset_visible_in_album(db, album, actor, cover_asset):
-            cover_id = assets[0].id if assets else None
-    data = {
-        "id": album.id, "name": album.name, "description": album.description,
-        "cover_asset_id": cover_id, "is_system": album.is_system,
-        "can_edit": album.owner_user_id == actor.user.id or actor.user.role == "super_admin",
-        "item_count": len(assets), "created_at": iso(album.created_at), "updated_at": iso(album.updated_at),
-        "cover_url": f"/api/v1/media/{cover_id}/preview" if cover_id else None,
-    }
-    if include_items:
-        data["items"] = [asset_summary(a) for a in assets]
-    return data
+    return _album_payloads(db, [album], actor, include_items=include_items)[0]
 
 
 class AlbumIn(BaseModel):
@@ -99,7 +217,7 @@ def list_albums(actor: Actor = Depends(get_current_actor), db: Session = Depends
     # numbered category titles sort reliably); personal albums stay newest first.
     system_rows = sorted((a for a in rows if a.is_system), key=lambda a: a.name)
     own_rows = sorted((a for a in rows if not a.is_system), key=lambda a: a.created_at, reverse=True)
-    return {"items": [album_public(db, a, actor) for a in system_rows + own_rows]}
+    return {"items": _album_payloads(db, system_rows + own_rows, actor, gallery_covers=True)}
 
 
 @router.post("", status_code=201)

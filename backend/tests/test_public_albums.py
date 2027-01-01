@@ -5,12 +5,34 @@ against the deployed service (admin editor / ordinary-user read-only viewer).
 """
 from __future__ import annotations
 
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
+from app.db import Base, get_db
+from app.deps import Actor, get_current_actor
 from app.errors import APIError
-from app.models import utcnow
+from app.errors import install_error_handlers
+from app.models import (
+    Album,
+    AlbumItem,
+    Device,
+    DeviceAlbum,
+    DeviceCollaborator,
+    MediaAsset,
+    User,
+    utcnow,
+)
 from app.routers import albums as albums_router
 from app.routers import devices as devices_router
 from app.routers import media as media_router
@@ -400,3 +422,451 @@ def test_media_picker_public_album_filter_is_limited_to_system_album():
     with pytest.raises(APIError) as raised:
         media_router.list_media(**common, album_id="pub", include_public=False, db=DB(public))
     assert raised.value.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Batched album serialization regression coverage (SQLite, no network/PG).
+# ---------------------------------------------------------------------------
+
+
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_for_sqlite(element, compiler, **kw):  # pragma: no cover - dialect glue
+    return "JSON"
+
+
+ALBUM_BASE_TIME = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
+
+def _aw_time(day: int = 0, hours: int = 0) -> datetime:
+    return ALBUM_BASE_TIME + timedelta(days=day, hours=hours)
+
+
+def _aw_user(db: Session, email: str, *, role: str = "user") -> User:
+    row = User(email=email, password_hash="x", display_name=email.split("@")[0], role=role)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _aw_asset(
+    db: Session,
+    owner: User,
+    title: str,
+    *,
+    day: int,
+    status: str = "active",
+    media_type: str = "image",
+) -> MediaAsset:
+    row = MediaAsset(
+        owner_user_id=owner.id,
+        original_object_id=uuid.uuid4().hex,
+        preview_object_id=("preview-" + uuid.uuid4().hex) if media_type == "image" else None,
+        original_filename=f"{title}.jpg",
+        mime_original="image/jpeg",
+        original_bytes=100,
+        sha256_original=uuid.uuid4().hex,
+        title=title,
+        status=status,
+        media_type=media_type,
+        created_at=_aw_time(day=day),
+        updated_at=_aw_time(day=day),
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _aw_album(
+    db: Session,
+    owner: User,
+    name: str,
+    *,
+    day: int,
+    is_system: bool = False,
+    cover_asset_id: str | None = None,
+) -> Album:
+    row = Album(
+        owner_user_id=owner.id,
+        name=name,
+        is_system=is_system,
+        cover_asset_id=cover_asset_id,
+        created_at=_aw_time(day=day),
+        updated_at=_aw_time(day=day),
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _aw_item(
+    db: Session,
+    album: Album,
+    asset_id: str,
+    position: int,
+    *,
+    added_hours: int = 0,
+) -> AlbumItem:
+    row = AlbumItem(
+        album_id=album.id,
+        asset_id=asset_id,
+        position=position,
+        added_at=_aw_time(hours=added_hours),
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _aw_device(db: Session, owner: User, name: str, hardware_id: str) -> Device:
+    row = Device(
+        owner_user_id=owner.id,
+        created_by_user_id=owner.id,
+        name=name,
+        hardware_id=hardware_id,
+        status="active",
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+@pytest.fixture()
+def album_world():
+    """Mixed system / owned / shared albums over an isolated in-memory SQLite DB."""
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    db = Session(engine, autoflush=False, expire_on_commit=False)
+
+    admin = _aw_user(db, "admin@albums.test", role="super_admin")
+    owner = _aw_user(db, "owner@albums.test")
+    other = _aw_user(db, "other@albums.test")
+    sharer = _aw_user(db, "sharer@albums.test")
+
+    p_owner1 = _aw_asset(db, owner, "owner-1", day=1)
+    p_owner2 = _aw_asset(db, owner, "owner-2", day=2)
+    p_owner3 = _aw_asset(db, owner, "owner-3", day=3)
+    p_trashed = _aw_asset(db, owner, "trashed", day=4, status="trashed")
+    p_audio = _aw_asset(db, owner, "voice", day=5, media_type="audio")
+    p_public_ref = _aw_asset(db, other, "public-ref", day=5)
+    p_other_private = _aw_asset(db, other, "other-private", day=6)
+    p_sharer = _aw_asset(db, sharer, "sharer-photo", day=7)
+    p_admin = _aw_asset(db, admin, "admin-photo", day=8)
+
+    sys_a = _aw_album(db, admin, "A · 公共精选", day=1, is_system=True)
+    sys_b = _aw_album(db, admin, "B · 公共精选", day=2, is_system=True)
+    owner_system = _aw_album(db, owner, "C · 自建公共", day=3, is_system=True)
+    shared_album = _aw_album(db, sharer, "共享相册", day=5)
+    other_shared_album = _aw_album(db, other, "他人的共享相册", day=4)
+    not_shared_album = _aw_album(db, other, "未共享给当前用户", day=6)
+    mine_new = _aw_album(db, owner, "我的新相册", day=3, cover_asset_id=p_owner3.id)
+    mine_audio = _aw_album(db, owner, "含语音封面", day=2, cover_asset_id=p_audio.id)
+    mine_old = _aw_album(db, owner, "我的旧相册", day=1, cover_asset_id=p_trashed.id)
+    other_private = _aw_album(db, other, "他人的私密相册", day=7)
+    removed_album = _aw_album(db, sharer, "已移除协作者相册", day=8)
+
+    # System albums: all active assets are visible; trashed and orphan items are not.
+    _aw_item(db, sys_a, p_public_ref.id, 0)
+    _aw_item(db, sys_a, p_admin.id, 1)
+    _aw_item(db, sys_a, p_trashed.id, 2)
+    _aw_item(db, sys_a, "missing-asset", 3)
+    _aw_item(db, sys_b, p_admin.id, 0)
+    _aw_item(db, sys_b, p_trashed.id, 1)
+    _aw_item(db, owner_system, p_owner3.id, 0)
+    _aw_item(db, owner_system, p_trashed.id, 1)
+
+    # Owner album: owned + public reference + other's private + trashed + orphan.
+    _aw_item(db, mine_old, p_owner2.id, 2)
+    _aw_item(db, mine_old, p_owner1.id, 0)
+    _aw_item(db, mine_old, p_public_ref.id, 1)
+    _aw_item(db, mine_old, p_other_private.id, 3)
+    _aw_item(db, mine_old, p_trashed.id, 4)
+    _aw_item(db, mine_old, "missing-asset", 5)
+    # Explicit cover is valid and visible but is not one of the album's items.
+    _aw_item(db, mine_new, p_owner2.id, 0)
+    _aw_item(db, mine_new, p_public_ref.id, 1)
+    _aw_item(db, mine_new, p_other_private.id, 2)
+    # Audio cover must keep the preview URL (gallery images are image-only).
+    _aw_item(db, mine_audio, p_owner1.id, 0)
+
+    # Shared album owned by the sharer: public reference, actor's own photo,
+    # album owner's photo, other's private photo, trashed item, missing cover.
+    _aw_item(db, shared_album, p_public_ref.id, 0, added_hours=2)
+    _aw_item(db, shared_album, p_owner1.id, 0, added_hours=1)
+    _aw_item(db, shared_album, p_sharer.id, 1)
+    _aw_item(db, shared_album, p_other_private.id, 2)
+    _aw_item(db, shared_album, p_trashed.id, 3)
+    shared_album.cover_asset_id = "ghost-cover"
+
+    _aw_item(db, other_shared_album, p_owner1.id, 0)
+    _aw_item(db, other_shared_album, p_other_private.id, 1)
+    _aw_item(db, other_shared_album, p_public_ref.id, 2)
+    _aw_item(db, other_shared_album, p_sharer.id, 3)
+    _aw_item(db, other_shared_album, p_trashed.id, 4)
+
+    _aw_item(db, not_shared_album, p_owner1.id, 0)
+    _aw_item(db, other_private, p_other_private.id, 0)
+    _aw_item(db, other_private, p_public_ref.id, 1)
+    _aw_item(db, other_private, p_sharer.id, 2)
+    _aw_item(db, other_private, p_trashed.id, 3)
+    _aw_item(db, removed_album, p_sharer.id, 0)
+
+    shared_device = _aw_device(db, sharer, "共享设备", "hw-shared")
+    db.add(DeviceCollaborator(device_id=shared_device.id, user_id=owner.id, role="viewer", status="active"))
+    db.add(DeviceAlbum(device_id=shared_device.id, album_id=shared_album.id))
+    db.add(DeviceAlbum(device_id=shared_device.id, album_id=other_shared_album.id))
+
+    removed_device = _aw_device(db, sharer, "已移除设备", "hw-removed")
+    db.add(DeviceCollaborator(device_id=removed_device.id, user_id=owner.id, role="viewer", status="removed"))
+    db.add(DeviceAlbum(device_id=removed_device.id, album_id=removed_album.id))
+
+    other_device = _aw_device(db, other, "未共享设备", "hw-other")
+    db.add(DeviceAlbum(device_id=other_device.id, album_id=not_shared_album.id))
+    db.commit()
+
+    world = SimpleNamespace(
+        engine=engine,
+        db=db,
+        admin=admin,
+        owner=owner,
+        other=other,
+        sharer=sharer,
+        p_owner1=p_owner1,
+        p_owner2=p_owner2,
+        p_owner3=p_owner3,
+        p_trashed=p_trashed,
+        p_audio=p_audio,
+        p_public_ref=p_public_ref,
+        p_other_private=p_other_private,
+        p_sharer=p_sharer,
+        p_admin=p_admin,
+        sys_a=sys_a,
+        sys_b=sys_b,
+        owner_system=owner_system,
+        shared_album=shared_album,
+        other_shared_album=other_shared_album,
+        not_shared_album=not_shared_album,
+        mine_new=mine_new,
+        mine_audio=mine_audio,
+        mine_old=mine_old,
+        other_private=other_private,
+        removed_album=removed_album,
+    )
+    try:
+        yield world
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def _aw_actor(user: User) -> SimpleNamespace:
+    return SimpleNamespace(user=SimpleNamespace(id=user.id, role=user.role))
+
+
+def _aw_albums_by_id(payload: dict) -> dict[str, dict]:
+    return {item["id"]: item for item in payload["items"]}
+
+
+def test_list_albums_keeps_mixed_visibility_counts_covers_order_and_urls(album_world):
+    w = album_world
+    actor = _aw_actor(w.owner)
+    payload = albums_router.list_albums(actor=actor, db=w.db)
+    albums = payload["items"]
+    # System albums sort by name; personal/shared albums follow newest first.
+    assert [a["name"] for a in albums] == [
+        "A · 公共精选", "B · 公共精选", "C · 自建公共",
+        "共享相册", "他人的共享相册", "我的新相册", "含语音封面", "我的旧相册",
+    ]
+    assert w.other_private.id not in {a["id"] for a in albums}
+    assert w.not_shared_album.id not in {a["id"] for a in albums}
+    assert w.removed_album.id not in {a["id"] for a in albums}
+    by_id = _aw_albums_by_id(payload)
+    expected = {
+        w.sys_a.id: (2, w.p_public_ref.id, False),
+        w.sys_b.id: (1, w.p_admin.id, False),
+        w.owner_system.id: (1, w.p_owner3.id, True),
+        w.shared_album.id: (3, w.p_owner1.id, False),
+        w.other_shared_album.id: (3, w.p_owner1.id, False),
+        w.mine_new.id: (2, w.p_owner3.id, True),
+        w.mine_audio.id: (1, w.p_audio.id, True),
+        w.mine_old.id: (3, w.p_owner1.id, True),
+    }
+    for album_id, (count, cover, can_edit) in expected.items():
+        row = by_id[album_id]
+        assert row["item_count"] == count, row["name"]
+        assert row["cover_asset_id"] == cover, row["name"]
+        assert row["can_edit"] is can_edit, row["name"]
+        assert "items" not in row
+        assert set(row) == {
+            "id", "name", "description", "cover_asset_id", "is_system", "can_edit",
+            "item_count", "created_at", "updated_at", "cover_url",
+        }
+    # The list uses the compact 960px WebP gallery image for image covers, while
+    # audio covers (no gallery image) keep the existing preview URL.
+    assert by_id[w.mine_new.id]["cover_url"] == f"/api/v1/media/{w.p_owner3.id}/gallery"
+    assert by_id[w.mine_old.id]["cover_url"] == f"/api/v1/media/{w.p_owner1.id}/gallery"
+    assert by_id[w.sys_b.id]["cover_url"] == f"/api/v1/media/{w.p_admin.id}/gallery"
+    assert by_id[w.mine_audio.id]["cover_url"] == f"/api/v1/media/{w.p_audio.id}/preview"
+
+    # The same serializer keeps the previous preview URL for single-album detail
+    # callers (and include_items stays untouched: full asset summaries, original order).
+    detail = albums_router.get_album(w.mine_old.id, actor=actor, db=w.db)
+    assert detail["cover_asset_id"] == w.p_owner1.id
+    assert detail["cover_url"] == f"/api/v1/media/{w.p_owner1.id}/preview"
+    assert detail["item_count"] == 3
+    assert [a["id"] for a in detail["items"]] == [w.p_owner1.id, w.p_public_ref.id, w.p_owner2.id]
+    assert "thumbnail_url" in detail["items"][0] and "preview_url" in detail["items"][0]
+
+    # Same-position items sort by added_at (shared album: owner1 before public_ref).
+    shared = by_id[w.shared_album.id]
+    assert shared["cover_asset_id"] == w.p_owner1.id
+    detail_shared_denied = True
+    with pytest.raises(APIError) as raised:
+        albums_router.get_album(w.shared_album.id, actor=actor, db=w.db)
+    assert raised.value.status_code == 404
+    assert detail_shared_denied
+
+
+def test_list_albums_per_actor_permissions_and_include_items_order(album_world):
+    w = album_world
+    owner_actor = _aw_actor(w.owner)
+
+    # Newest personal album: explicit valid cover not in items; order by position.
+    detail = albums_router.get_album(w.mine_new.id, actor=owner_actor, db=w.db)
+    assert detail["cover_asset_id"] == w.p_owner3.id
+    assert detail["cover_url"] == f"/api/v1/media/{w.p_owner3.id}/preview"
+    assert [a["id"] for a in detail["items"]] == [w.p_owner2.id, w.p_public_ref.id]
+
+    # Invalid explicit cover (trashed) falls back to the first visible item.
+    detail_old = albums_router.get_album(w.mine_old.id, actor=owner_actor, db=w.db)
+    assert detail_old["cover_asset_id"] == w.p_owner1.id
+
+    # System album: another user can read it, cannot edit it.
+    detail_sys = albums_router.get_album(w.sys_b.id, actor=owner_actor, db=w.db)
+    assert detail_sys["can_edit"] is False
+    assert [a["id"] for a in detail_sys["items"]] == [w.p_admin.id]
+
+    # Private album of another user stays hidden.
+    with pytest.raises(APIError) as raised:
+        albums_router.get_album(w.other_private.id, actor=owner_actor, db=w.db)
+    assert raised.value.status_code == 404
+
+    # Different actor: own private/shared/unshared albums, system albums still first.
+    other_payload = albums_router.list_albums(actor=_aw_actor(w.other), db=w.db)
+    other_albums = other_payload["items"]
+    assert [a["name"] for a in other_albums] == [
+        "A · 公共精选", "B · 公共精选", "C · 自建公共",
+        "他人的私密相册", "未共享给当前用户", "他人的共享相册",
+    ]
+    other_by_id = _aw_albums_by_id(other_payload)
+    # other sees own active items in their private album, not the sharer's photo.
+    assert other_by_id[w.other_private.id]["item_count"] == 2
+    assert other_by_id[w.other_private.id]["cover_asset_id"] == w.p_other_private.id
+    # An album owned by other, containing only the actor's (owner's) hidden photo:
+    # for `other` the owner's photo is not visible; empty album is still listed.
+    assert other_by_id[w.not_shared_album.id]["item_count"] == 0
+    assert other_by_id[w.not_shared_album.id]["cover_asset_id"] is None
+    assert other_by_id[w.not_shared_album.id]["cover_url"] is None
+    assert other_by_id[w.other_shared_album.id]["item_count"] == 2
+    assert other_by_id[w.other_shared_album.id]["cover_asset_id"] == w.p_other_private.id
+
+    # Super admin sees every active asset in any album and can edit everything.
+    admin_payload = albums_router.list_albums(actor=_aw_actor(w.admin), db=w.db)
+    assert [a["name"] for a in admin_payload["items"]] == ["A · 公共精选", "B · 公共精选", "C · 自建公共"]
+    assert all(a["can_edit"] for a in admin_payload["items"])
+    admin_detail = albums_router.get_album(w.mine_old.id, actor=_aw_actor(w.admin), db=w.db)
+    assert admin_detail["item_count"] == 4  # trashed + orphan excluded, other's private included
+    assert [a["id"] for a in admin_detail["items"]] == [
+        w.p_owner1.id, w.p_public_ref.id, w.p_owner2.id, w.p_other_private.id,
+    ]
+
+
+def _count_queries(engine, fn):
+    statements: list[str] = []
+
+    def before_cursor_execute(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", before_cursor_execute)
+    try:
+        result = fn()
+    finally:
+        event.remove(engine, "before_cursor_execute", before_cursor_execute)
+    return result, statements
+
+
+def test_list_albums_query_count_is_constant_at_production_shape(album_world):
+    w = album_world
+    actor = _aw_actor(w.owner)
+    small, small_queries = _count_queries(w.engine, lambda: albums_router.list_albums(actor=actor, db=w.db))
+    assert len(small["items"]) == 8
+    # 4 album/collaborator lookups + items + assets + system membership, all bulk.
+    assert len(small_queries) == 7, [q.splitlines()[0] for q in small_queries]
+    assert not any("media_assets.id =" in q and "IN" not in q for q in small_queries)
+
+    # Grow to 28 extra albums x 55 items = 1540 items, mirroring the live shape
+    # (28 albums / 1547 album_items) without adding a single extra asset query.
+    extra_albums = []
+    for index in range(28):
+        album = _aw_album(w.db, w.owner, f"批量相册-{index:02d}", day=30 + index)
+        extra_albums.append(album)
+    batch_assets = [_aw_asset(w.db, w.owner, f"batch-{i}", day=40 + i) for i in range(55)]
+    w.db.add_all([
+        AlbumItem(album_id=album.id, asset_id=asset.id, position=position, added_at=_aw_time(hours=position))
+        for album in extra_albums
+        for position, asset in enumerate(batch_assets)
+    ])
+    w.db.commit()
+
+    started = time.perf_counter()
+    large, large_queries = _count_queries(w.engine, lambda: albums_router.list_albums(actor=actor, db=w.db))
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    assert len(large["items"]) == 8 + 28
+    assert len(large_queries) == len(small_queries) == 7, [q.splitlines()[0] for q in large_queries]
+    assert not any("db.get" in q for q in large_queries)
+    # No SQL is issued per album item: the seven statements are identical in count.
+    assert sum("album_items" in q for q in large_queries) == 2
+    assert sum("media_assets" in q for q in large_queries) == 1
+    print(f"list_albums 28 extra albums/1540 items: queries={len(large_queries)} elapsed={elapsed_ms:.1f}ms")
+
+    # All 28 new albums have the correct count (55 visible items each).
+    by_id = _aw_albums_by_id(large)
+    for album in extra_albums:
+        assert by_id[album.id]["item_count"] == 55
+        assert by_id[album.id]["cover_asset_id"] == batch_assets[0].id
+        assert by_id[album.id]["cover_url"] == f"/api/v1/media/{batch_assets[0].id}/gallery"
+
+
+def test_get_albums_http_response_shape_is_backward_compatible(album_world):
+    w = album_world
+    app = FastAPI()
+    install_error_handlers(app)
+    app.include_router(albums_router.router)
+
+    def _db_override():
+        yield w.db
+
+    app.dependency_overrides[get_db] = _db_override
+    app.dependency_overrides[get_current_actor] = lambda: Actor(user=w.owner)
+    client = TestClient(app)
+
+    response = client.get("/api/v1/albums")
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"items"}
+    assert [a["name"] for a in body["items"]][:3] == ["A · 公共精选", "B · 公共精选", "C · 自建公共"]
+    listed = _aw_albums_by_id(body)
+    assert listed[w.mine_old.id]["item_count"] == 3
+    assert listed[w.mine_old.id]["cover_url"] == f"/api/v1/media/{w.p_owner1.id}/gallery"
+
+    detail = client.get(f"/api/v1/albums/{w.mine_old.id}")
+    assert detail.status_code == 200
+    detail_body = detail.json()
+    assert detail_body["cover_url"] == f"/api/v1/media/{w.p_owner1.id}/preview"
+    assert [a["id"] for a in detail_body["items"]] == [w.p_owner1.id, w.p_public_ref.id, w.p_owner2.id]
+
+    denied = client.get(f"/api/v1/albums/{w.other_private.id}")
+    assert denied.status_code == 404

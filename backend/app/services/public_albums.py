@@ -56,6 +56,20 @@ def asset_in_system_album(db: Session, asset_id: str) -> bool:
     ) is not None
 
 
+def asset_ids_in_system_albums_many(db: Session, asset_ids) -> set[str]:
+    """Return the supplied asset ids that belong to at least one public album.
+
+    This is the batched form of :func:`asset_in_system_album` for callers that
+    render many albums/items at once.  It always executes at most one query,
+    regardless of the number of ids, so visibility checks do not turn into an
+    N+1 of their own.
+    """
+    ids = {str(asset_id) for asset_id in asset_ids if asset_id}
+    if not ids:
+        return set()
+    return set(db.scalars(asset_ids_in_system_albums().where(AlbumItem.asset_id.in_(ids))))
+
+
 def asset_can_be_referenced_in_album(db: Session, user, asset) -> bool:
     """Whether an album may link this asset without copying or charging quota.
 
