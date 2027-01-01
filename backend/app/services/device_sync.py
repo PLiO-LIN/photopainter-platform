@@ -171,16 +171,142 @@ def _apply_telemetry_to_state(state: DeviceState, payload: dict, now: datetime) 
     state.updated_at = now
 
 
+def _open_ota_failure_alerts(db: Session, device: Device) -> list[DeviceAlert]:
+    return list(db.scalars(
+        select(DeviceAlert).where(
+            DeviceAlert.device_id == device.id,
+            DeviceAlert.kind == "ota_failed",
+            DeviceAlert.status == "open",
+        ).order_by(DeviceAlert.created_at.asc(), DeviceAlert.id.asc())
+    ))
+
+
+def _alert_release_id(alert: DeviceAlert) -> str | None:
+    release_id = (alert.details or {}).get("release_id")
+    return str(release_id) if release_id else None
+
+
+def _resolve_ota_failures(
+    db: Session,
+    device: Device,
+    now: datetime,
+    *,
+    running_version: str | None = None,
+    success_release_id: str | None = None,
+    success_version: str | None = None,
+) -> int:
+    """Resolve open ota_failed alerts that are provably stale.
+
+    Two independent signals make an old failure stale:
+      * a ``success``/``trial_ok`` ack for the alert's release; or
+      * the device's reported running version is at least the failed target
+        release's version (the device already runs that firmware or newer).
+
+    The original details are kept and extended with resolution metadata; each
+    resolution also writes a device-attributed audit row.  Alerts for a newer
+    target (running version is still older) are deliberately left open.
+    """
+    alerts = _open_ota_failure_alerts(db, device)
+    if not alerts:
+        return 0
+    achieved_version = success_version or running_version
+    target_versions: dict[str, str | None] = {}
+    resolved = 0
+    for alert in alerts:
+        release_id = _alert_release_id(alert)
+        reason = None
+        target_version = None
+        if success_release_id and release_id == success_release_id:
+            reason = "ota_success"
+        if reason is None and achieved_version and release_id:
+            if release_id not in target_versions:
+                release = db.get(FirmwareRelease, release_id)
+                target_versions[release_id] = release.version if release is not None else None
+            target_version = target_versions[release_id]
+            if target_version:
+                try:
+                    if compare_versions(achieved_version, target_version) >= 0:
+                        reason = "running_version"
+                except ValueError:
+                    # Unknown/legacy version strings must not clear an alert.
+                    reason = None
+        if reason is None:
+            continue
+        details = dict(alert.details or {})
+        details["auto_resolved_at"] = iso(now)
+        details["auto_resolved_reason"] = reason
+        details["auto_resolved_version"] = achieved_version
+        alert.details = details
+        alert.status = "resolved"
+        alert.resolved_at = now
+        audit(
+            db, action="device.alert.auto_resolve", resource_type="device_alert", resource_id=alert.id,
+            actor_type="device", actor_id=device.id,
+            details={"kind": "ota_failed", "release_id": release_id, "target_version": target_version,
+                     "running_version": achieved_version, "reason": reason},
+        )
+        resolved += 1
+    return resolved
+
+
+def _record_ota_failure(
+    db: Session, device: Device, now: datetime, *, release_id: str, new_state: str,
+    error_code: str | None,
+) -> DeviceAlert:
+    """Create one open alert per device/release/error_code, updating repeats."""
+    for alert in _open_ota_failure_alerts(db, device):
+        details = dict(alert.details or {})
+        existing_error = details.get("error_code")
+        if _alert_release_id(alert) != release_id or (str(existing_error) if existing_error else None) != error_code:
+            continue
+        try:
+            occurrences = int(details.get("occurrences") or 1)
+        except (TypeError, ValueError):
+            occurrences = 1
+        details["occurrences"] = occurrences + 1
+        details["last_seen_at"] = iso(now)
+        details["last_state"] = new_state
+        alert.details = details
+        return alert
+    details = {
+        "release_id": release_id, "state": new_state, "error_code": error_code,
+        "occurrences": 1, "first_seen_at": iso(now), "last_seen_at": iso(now),
+    }
+    alert = DeviceAlert(
+        device_id=device.id, kind="ota_failed", severity="warning", title="固件升级未完成",
+        message=f"设备 {device.name} 的 OTA 状态为 {new_state}，已停止自动重试该版本。",
+        details=details,
+    )
+    db.add(alert)
+    # Sessions are configured with autoflush=False; make the new alert visible
+    # to the next ack in this same sync (dedupe and success-resolution).
+    db.flush()
+    return alert
+
+
 def process_ota_ack(db: Session, device: Device, state: DeviceState, ack: dict) -> None:
     release_id = ack.get("release_id")
     new_state = str(ack.get("state") or ack.get("status") or "")
     if not release_id or not new_state:
         return
-    rd = db.scalar(select(FirmwareRolloutDevice).join(FirmwareRollout, FirmwareRollout.id == FirmwareRolloutDevice.rollout_id).where(
-        FirmwareRolloutDevice.device_id == device.id, FirmwareRelease.id == release_id
-    ).order_by(FirmwareRolloutDevice.updated_at.desc()))
+    now = utcnow()
+    # The rollout row must belong to this device AND to a rollout whose release
+    # is the one named by the ack.  FirmwareRelease is joined explicitly: the
+    # old query filtered FirmwareRelease.id without joining it, which turned
+    # the release into an implicit cross-join and could pick another release's
+    # rollout_device row.
+    rd = db.scalar(
+        select(FirmwareRolloutDevice)
+        .join(FirmwareRollout, FirmwareRollout.id == FirmwareRolloutDevice.rollout_id)
+        .join(FirmwareRelease, FirmwareRelease.id == FirmwareRollout.release_id)
+        .where(
+            FirmwareRolloutDevice.device_id == device.id,
+            FirmwareRollout.release_id == release_id,
+            FirmwareRelease.id == release_id,
+        )
+        .order_by(FirmwareRolloutDevice.updated_at.desc(), FirmwareRollout.started_at.desc())
+    )
     if rd is None:
-        rel = db.get(FirmwareRelease, release_id)
         rollout = db.scalar(select(FirmwareRollout).where(FirmwareRollout.release_id == release_id, FirmwareRollout.status.in_(("active", "paused"))).order_by(FirmwareRollout.started_at.desc()))
         if rollout is None:
             return
@@ -196,11 +322,39 @@ def process_ota_ack(db: Session, device: Device, state: DeviceState, ack: dict) 
         rd.version = str(ack["version"])[:60]
     if ack.get("error_code"):
         rd.last_error = str(ack["error_code"])[:120]
-    rd.updated_at = utcnow()
+    rd.updated_at = now
     if new_state in ("success", "trial_ok", "failed", "rolled_back"):
-        rd.completed_at = utcnow()
+        rd.completed_at = now
+
+    release = db.get(FirmwareRelease, release_id)
+    target_version = release.version if release is not None else (
+        str(ack["version"])[:60] if ack.get("version") else None
+    )
+    running_version = state.firmware_version or device.firmware_version
+    error_code = str(ack["error_code"])[:120] if ack.get("error_code") else None
     if new_state in ("failed", "rolled_back"):
-        db.add(DeviceAlert(device_id=device.id, kind="ota_failed", severity="warning", title="固件升级未完成", message=f"设备 {device.name} 的 OTA 状态为 {new_state}，已停止自动重试该版本。", details={"release_id": release_id, "state": new_state, "error_code": ack.get("error_code")}))
+        stale = False
+        if running_version and target_version:
+            try:
+                stale = compare_versions(running_version, target_version) >= 0
+            except ValueError:
+                stale = False
+        if stale:
+            # A delayed failure ack for firmware the device already runs (or has
+            # moved past) is stale: converge old alerts, never open a new one.
+            _resolve_ota_failures(db, device, now, running_version=running_version)
+        else:
+            _record_ota_failure(
+                db, device, now, release_id=release_id, new_state=new_state, error_code=error_code,
+            )
+    elif new_state in ("success", "trial_ok"):
+        # Same-release failures are definitely obsolete; older targets are
+        # resolved only when the acknowledged version is at least their version.
+        _resolve_ota_failures(
+            db, device, now, running_version=running_version,
+            success_release_id=release_id,
+            success_version=(ack.get("version") or target_version),
+        )
     audit(db, action="ota.device_ack", resource_type="firmware_release", resource_id=release_id, actor_type="device", actor_id=device.id, details={"state": new_state, "progress": rd.progress, "version": ack.get("version")})
 
 
@@ -1067,6 +1221,14 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
 
     acks = payload.get("acks") or []
     handle_acks(db, device, state, acks, now)
+    # Every sync can heal old OTA failures: if the device now reports running a
+    # version at least as new as an open ota_failed target, that alert is stale
+    # even when no success/trial_ok ack was ever persisted.  Newer targets stay
+    # open, so an in-progress upgrade's failure is never cleared early.
+    _resolve_ota_failures(
+        db, device, now,
+        running_version=state.firmware_version or device.firmware_version,
+    )
     # The current sync's report is the delivery gate.  A missing storage field
     # (old firmware) leaves the prior inventory intact but never offers card
     # frames in this response.
