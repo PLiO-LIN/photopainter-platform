@@ -371,7 +371,9 @@ export default function DeviceDetailPage() {
     setSyncing(true)
     try {
       const res = await api.post<ActionMessage>(`/devices/${deviceId}/sync-now`)
-      if (res.delivered_hint) toast.success('已通知相框同步')
+      if (res.delivered_hint) {
+        toast.success('已通知相框同步', '电子墨水屏刷新约需 30–60 秒（随温度变化），完成后画面会自动更新，无需重复点击。')
+      }
       else toast.info('同步已排队', res.message || '')
       refreshAll()
     } catch (err) {
@@ -724,7 +726,7 @@ export default function DeviceDetailPage() {
             <ActionSheetRow
               icon={RefreshCw}
               label="立即同步"
-              description={syncing ? '正在通知相框…' : '让相框马上检查新内容'}
+              description={syncing ? '正在通知相框…' : '让相框马上检查新内容；墨水屏刷新约需 30–60 秒'}
               loading={syncing}
               onClick={() => {
                 setMoreOpen(false)
