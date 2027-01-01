@@ -76,6 +76,9 @@ int g_failures = 0;
 bool g_voice_runtime_enabled = false;
 bool g_realtime_started = false;
 bool g_ws_was_online = false;
+/* Latched when a WS connection is established after the 60 s hint window has
+ * closed. Such a reconnect may use the remaining 95 s sync/wake budget. */
+bool g_ws_grace_after_window = false;
 int64_t g_ws_attempt_us = 0;
 int64_t g_battery_hint_armed_us = 0;
 int64_t g_last_ws_heartbeat_us = 0;
@@ -84,8 +87,9 @@ int64_t g_last_pm_dump_us = 0;
 int64_t g_last_wifi_retry_us = 0;
 bool g_dnd_active = false;
 
-/* Home routers commonly take 60-90 s to reboot. Keep the doorbell channel
- * trying for that window, then let battery standby fall back to deep sleep. */
+/* Home routers commonly take 60-90 s to reboot. The reconnect grace is
+ * anchored to the last sync/wake and never refreshed by Wi-Fi recovery or a
+ * WS loss, so one battery wake can stay up at most this long. */
 constexpr int64_t kWsConnectGraceUs = CLOUD_WS_CONNECT_GRACE_US;
 constexpr int64_t kStandbyPollUs = 1000000LL;
 constexpr int64_t kPowerPollUs = 5LL * 1000000LL;
@@ -129,7 +133,8 @@ void handle_buttons(void);
 bool process_sync_body(const std::string &body);
 void handle_sync_cycle(void);
 bool ota_begin_and_flash(const cJSON *ota);
-void start_realtime_channel(void);
+void start_realtime_channel(bool arm_battery_hint);
+void clamp_usb_realtime_sync_fallback(void);
 void service_realtime_channel(void);
 bool realtime_keeps_awake(void);
 void maybe_finish_trial(void);
@@ -1464,11 +1469,17 @@ void handle_sync_cycle(void) {
         maybe_finish_trial();
     }
     g_failures = 0;
-    if (!g_request_reboot) start_realtime_channel();
+    if (!g_request_reboot) start_realtime_channel(true);
     int64_t now = (int64_t)time(nullptr);
     if (g_next_sync_epoch <= 0) {
         g_next_sync_epoch = now + (int64_t)fallback_minutes(power_is_usb()) * 60;
     }
+    /* Record what the sync actually observed.  A connection that was healthy
+     * at this sample is marked online even if it drops before the next
+     * service_realtime_channel() poll; USB clamping does not depend on this
+     * transition flag anyway. */
+    const bool ws_up = g_realtime_started && cloud_ws_connected();
+    g_ws_was_online = ws_up;
     if (power_is_usb() && g_settings.usb_realtime) {
         /* USB realtime used to force a full sync every 60 s even while the
          * hint channel was healthy. HTTP stays a bounded 5-minute safety net
@@ -1476,7 +1487,6 @@ void handle_sync_cycle(void) {
          * lost, keep the original 60 s fallback so changes still arrive
          * promptly. cloud_ws_connected() is sampled per sync, never used to
          * extend a deadline indefinitely. */
-        const bool ws_up = g_realtime_started && cloud_ws_connected();
         g_next_sync_epoch = cloud_ws_cap_sync_epoch(g_next_sync_epoch, now, cloud_ws_usb_sync_cap_seconds(ws_up));
     }
     /* Retry an unacknowledged OTA trial/rollback report promptly while USB is
@@ -1497,6 +1507,7 @@ void run_provisioning_portal_and_restart(void) {
     cloud_ws_stop();
     g_realtime_started = false;
     g_ws_was_online = false;
+    g_ws_grace_after_window = false;
     g_ws_attempt_us = 0;
     g_battery_hint_armed_us = 0;
     cloud_prov_result_t r = cloud_provisioning_portal(10 * 60 * 1000);
@@ -1918,7 +1929,10 @@ void stop_realtime_channel(const char *why) {
     g_realtime_started = false;
     g_ws_was_online = false;
     g_last_ws_heartbeat_us = 0;
-    g_battery_hint_armed_us = 0;
+    /* Deliberately keep g_battery_hint_armed_us and g_ws_attempt_us: Wi-Fi
+     * loss/recovery stops the client but must not reset or extend the
+     * sync/wake-anchored battery budget. Deep sleep and USB realtime clear
+     * them through their explicit paths. */
     ESP_LOGI(TAG, "realtime channel stopped (%s)", why ? why : "unspecified");
 }
 
@@ -1933,6 +1947,7 @@ void enter_deep_sleep(int64_t wake_epoch) {
     stop_realtime_channel("deep_sleep");
     g_ws_attempt_us = 0;
     g_battery_hint_armed_us = 0;
+    g_ws_grace_after_window = false;
     cloud_sound_wait_idle(1000);
     esp_sleep_enable_timer_wakeup((uint64_t)secs * 1000000ULL);
     /* KEY (GPIO4), BOOT (GPIO0) and PWR (GPIO5) are active-low RTC inputs on this board. */
@@ -1942,60 +1957,85 @@ void enter_deep_sleep(int64_t wake_epoch) {
     esp_deep_sleep_start();
 }
 
+/* USB realtime fallback guard: while the hint channel is not actually up,
+ * pull any far HTTP safety-net plan back to <= now+60.  This is independent
+ * of transition flags such as g_ws_was_online, so Wi-Fi loss, a failed start
+ * or a drop before the first poll can never leave a 300 s plan in place. */
+void clamp_usb_realtime_sync_fallback(void) {
+    const int64_t now_epoch = (int64_t)time(nullptr);
+    if (now_epoch <= 0) return;
+    const bool ws_up = g_realtime_started && cloud_ws_connected();
+    g_next_sync_epoch = cloud_ws_usb_realtime_fallback_epoch(
+        g_next_sync_epoch, now_epoch, power_is_usb(), g_settings.usb_realtime, ws_up);
+}
+
 /* The WebSocket is a wake channel, not a replacement for HTTP sync. Keep its
- * lifetime independent from sync failures and use a bounded reconnect grace:
+ * lifetime independent from sync failures and use one bounded standby budget:
  * a missing server/AP must not hold a battery device awake indefinitely. */
-void start_realtime_channel(void) {
+void start_realtime_channel(bool arm_battery_hint) {
     const int64_t now_us = esp_timer_get_time();
-    /* Battery (and charging with usb_realtime off): each sync/wake arms one
-     * short, bounded hint window.  Only this explicit event sets the deadline;
-     * a live connection never extends it, so the standby loop cannot be kept
-     * awake forever by cloud_ws_connected().  USB realtime stays always on. */
-    if (power_is_usb() && g_settings.usb_realtime) {
-        g_battery_hint_armed_us = 0;
-    } else {
-        g_battery_hint_armed_us = now_us;
-    }
+    /* Battery (and charging with usb_realtime off): only a successful
+     * sync/wake passes arm_battery_hint=true and sets one new anchor.  Wi-Fi
+     * recovery passes false: it restarts the client without re-arming the
+     * 60 s hint window or moving the 95 s awake budget/reconnect grace.  USB
+     * realtime clears the anchor and stays always on. */
+    g_battery_hint_armed_us = cloud_ws_battery_hint_arm_after_start(
+        g_battery_hint_armed_us, power_is_usb(), g_settings.usb_realtime,
+        arm_battery_hint, now_us);
     if (g_realtime_started) {
-        if (!cloud_ws_connected()) {
-            /* The client is already running its own reconnect loop. Refresh
-             * the bounded grace after every HTTP sync so a router that takes
-             * 60-90 s to reboot gets a fresh chance instead of inheriting an
-             * expired timer from the previous attempt. */
+        if (arm_battery_hint) {
+            /* A fresh sync/wake starts exactly one new bounded budget and
+             * reconnect-grace anchor. */
             g_ws_attempt_us = now_us;
-            ESP_LOGI(TAG, "realtime channel still reconnecting; grace refreshed");
+            g_ws_grace_after_window = false;
+        }
+        if (!cloud_ws_connected()) {
+            ESP_LOGI(TAG, "realtime channel still reconnecting; deadline anchored to last sync/wake");
+            clamp_usb_realtime_sync_fallback();
         }
         return;
     }
     if (!cloud_wifi_is_connected()) {
         ESP_LOGW(TAG, "realtime channel deferred: Wi-Fi has no IP");
+        clamp_usb_realtime_sync_fallback();
         return;
     }
     if (cloud_ws_start(g_base_url, g_token)) {
         g_realtime_started = true;
         g_ws_was_online = false;
-        g_ws_attempt_us = now_us;
+        g_ws_grace_after_window = false;
+        if (arm_battery_hint) g_ws_attempt_us = now_us;
         g_last_ws_heartbeat_us = 0;
         ESP_LOGI(TAG, "realtime channel starting; battery standby uses light sleep");
     } else {
         ESP_LOGW(TAG, "realtime channel unavailable; scheduled sync remains active");
+        clamp_usb_realtime_sync_fallback();
     }
 }
 
 void service_realtime_channel(void) {
     const int64_t now_us = esp_timer_get_time();
+    /* Universal USB guard sampled on every service pass, before any early
+     * return and independent of loss-transition observation. */
+    if (!(g_realtime_started && cloud_ws_connected())) {
+        clamp_usb_realtime_sync_fallback();
+    }
     if (g_realtime_started && !cloud_wifi_is_connected()) {
         /* No IP means every esp_websocket_client handshake would fail after a
          * timeout, burning power and radio time. Stop the client until the
-         * station is back, then let it reconnect once. */
+         * station is back, then let it reconnect once.  The sync/wake budget
+         * is deliberately preserved: this loss must not extend it. */
         stop_realtime_channel("wifi_lost");
-        g_ws_attempt_us = now_us;
+        clamp_usb_realtime_sync_fallback();
         return;
     }
     if (!g_realtime_started) return;
     if (cloud_ws_connected()) {
         if (!g_ws_was_online) {
             g_ws_was_online = true;
+            /* A connection inside the hint window follows that window only;
+             * a reconnect after it may consume the remaining 95 s budget. */
+            g_ws_grace_after_window = !cloud_ws_battery_hint_window_open(g_battery_hint_armed_us, now_us);
             g_last_ws_heartbeat_us = 0;
             ESP_LOGI(TAG, "realtime channel connected; entering connected standby");
         }
@@ -2013,18 +2053,11 @@ void service_realtime_channel(void) {
         }
     } else if (g_ws_was_online) {
         g_ws_was_online = false;
-        g_ws_attempt_us = now_us;
-        /* USB realtime may have a 5-minute HTTP safety net pending.  If the
-         * hint channel just dropped, pull the next sync back to <= 60 s so
-         * server changes still arrive promptly while WS reconnects.  A sooner
-         * plan (OTA report retry, pending action) is left untouched. */
-        if (power_is_usb() && g_settings.usb_realtime && g_next_sync_epoch > 0) {
-            const int64_t now_epoch = (int64_t)time(nullptr);
-            if (now_epoch > 0) {
-                g_next_sync_epoch = cloud_ws_cap_sync_epoch(g_next_sync_epoch, now_epoch, CLOUD_WS_USB_SYNC_NO_WS_SECONDS);
-            }
-        }
-        ESP_LOGW(TAG, "realtime channel lost; reconnect grace %lds",
+        /* Grace stays anchored to the last sync/wake.  Never refresh it here:
+         * repeated WS loss must not extend the battery awake budget.  USB
+         * realtime still clamps immediately (again guarded against races). */
+        clamp_usb_realtime_sync_fallback();
+        ESP_LOGW(TAG, "realtime channel lost; grace remains anchored to last sync/wake (%lds max)",
                  (long)(kWsConnectGraceUs / 1000000LL));
     }
     if (cloud_ws_take_sync_hint()) {
@@ -2035,21 +2068,19 @@ void service_realtime_channel(void) {
 
 bool realtime_keeps_awake(void) {
     const int64_t now_us = esp_timer_get_time();
-    if (g_realtime_started && cloud_ws_connected()) {
-        /* Battery / non-realtime charging: only the hint window armed by the
-         * latest sync/wake keeps the radio and CPU up.  Being connected does
-         * not renew the deadline, so the window is always bounded. */
-        return cloud_ws_battery_hint_window_open(g_battery_hint_armed_us, now_us);
-    }
-    /* Not (yet) connected: bounded reconnect grace, then deep sleep. */
-    return cloud_ws_reconnect_grace_active(g_ws_attempt_us, now_us);
+    /* Battery / non-realtime charging: one sync/wake-anchored budget.  The
+     * helper bounds both the hint window and the total awake time, so neither
+     * a live connection nor Wi-Fi recovery/repeated reconnects can renew it. */
+    return cloud_ws_realtime_keeps_awake(
+        g_realtime_started, cloud_ws_connected(), g_ws_grace_after_window,
+        g_battery_hint_armed_us, g_ws_attempt_us, now_us);
 }
 
 bool service_wifi_recovery(void) {
     if (cloud_wifi_is_connected()) return true;
     if (g_realtime_started) {
         stop_realtime_channel("wifi_lost");
-        if (g_ws_attempt_us <= 0) g_ws_attempt_us = esp_timer_get_time();
+        clamp_usb_realtime_sync_fallback();
     }
     const int64_t now_us = esp_timer_get_time();
     if (g_last_wifi_retry_us != 0 && now_us - g_last_wifi_retry_us < kWifiRetryIntervalUs) {
@@ -2059,8 +2090,12 @@ bool service_wifi_recovery(void) {
     ESP_LOGW(TAG, "Wi-Fi lost; restoring STA before WebSocket reconnect");
     if (cloud_wifi_connect(kWifiConnectTimeoutMs)) {
         g_last_wifi_retry_us = 0;
-        g_ws_attempt_us = esp_timer_get_time();
-        start_realtime_channel();
+        /* Restart-only: arm_battery_hint=false preserves both the hint anchor
+         * and the reconnect-grace anchor from the last sync/wake. */
+        start_realtime_channel(false);
+        if (!(g_realtime_started && cloud_ws_connected())) {
+            clamp_usb_realtime_sync_fallback();
+        }
         return true;
     }
     ESP_LOGW(TAG, "Wi-Fi reconnect attempt failed; retry after backoff");
