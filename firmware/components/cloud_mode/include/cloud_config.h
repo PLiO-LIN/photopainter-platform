@@ -23,12 +23,12 @@ extern "C" {
 #ifdef CONFIG_CLOUD_FIRMWARE_VERSION
 #define CLOUD_FW_VERSION       CONFIG_CLOUD_FIRMWARE_VERSION
 #else
-#define CLOUD_FW_VERSION       "2.6.1-cloud.7"
+#define CLOUD_FW_VERSION       "2.6.1-cloud.8"
 #endif
 #ifdef CONFIG_CLOUD_FIRMWARE_BUILD
 #define CLOUD_FW_BUILD         CONFIG_CLOUD_FIRMWARE_BUILD
 #else
-#define CLOUD_FW_BUILD         "20261226.5"
+#define CLOUD_FW_BUILD         "20270102.1"
 #endif
 #define CLOUD_HARDWARE_MODEL   "esp32s3-photopainter-e6"
 #define CLOUD_DEVICE_MODEL     "PhotoPainter"
