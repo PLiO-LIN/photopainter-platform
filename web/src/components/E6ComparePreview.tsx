@@ -125,7 +125,7 @@ export function E6ComparePreview({
       ) : null}
         </>
       ) : (
-        <div className="flex h-full w-full items-center justify-center text-[13px] text-quiet">
+        <div className="flex h-full w-full items-center justify-center text-[13px] text-muted">
           {loading ? '正在渲染…' : '暂无预览'}
         </div>
       )}
