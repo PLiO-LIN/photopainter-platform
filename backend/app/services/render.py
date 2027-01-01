@@ -184,6 +184,31 @@ def apply_edits(image: Image.Image, edit: dict | None, *, apply_orientation: boo
 _EDIT_RECIPE_KEYS = ("crop", "rotate", "flip_h", "flip_v", "brightness", "contrast", "saturation", "sharpness")
 
 
+def normalize_preview_edit(edit: dict) -> dict:
+    """Validate an unsaved crop using the saved recipe's pixel/source bounds.
+
+    Preview-only overrides never create or update a saved photo recipe.
+    """
+    allowed = {"crop", "rotate", "flip_h", "flip_v", "orientation_deg"}
+    if not isinstance(edit, dict) or set(edit) - allowed:
+        raise APIError(422, "INVALID_EDIT", "Unsupported preview edit fields")
+    geometry = {key: edit[key] for key in ("crop", "rotate", "flip_h", "flip_v") if key in edit}
+    recipe = normalize_recipe({
+        "orientation_deg": 0, "template_params": {"fit_mode": "contain", "matte_color": "paper"},
+        "edit": geometry, "dither": DEFAULT_DITHER, "strength": 1.0,
+        "palette_id": "e6_default", "auto_enhance": False,
+    })
+    # Only override the fields actually supplied; the saved preset remains
+    # the baseline for everything else (including tune and fit settings).
+    out = {key: recipe["edit"].get(key) for key in geometry}
+    if "orientation_deg" in edit:
+        orient = edit["orientation_deg"]
+        if orient is not None and (isinstance(orient, bool) or orient not in (0, 90, 180, 270)):
+            raise APIError(422, "INVALID_EDIT", "orientation_deg must be 0/90/180/270")
+        out["orientation_deg"] = orient
+    return out
+
+
 def _edit_recipe_is_identity(recipe: dict) -> bool:
     """Cheap check for a recipe that changes no pixel (orientation is applied later)."""
     if not recipe:
@@ -539,7 +564,7 @@ def render_composition(
     # only where neither supplied a value. An explicit `crop: null` clears a
     # preset crop, which lets the editor really remove it when the user resets.
     recipe = dict(preset_edit)
-    recipe.update(edit or {})
+    recipe.update(normalize_preview_edit(edit) if draft and edit is not None else (edit or {}))
     for key in ("brightness", "contrast", "saturation", "sharpness"):
         if key not in recipe and key in display:
             recipe[key] = display.get(key, 0)
@@ -643,6 +668,8 @@ def render_composition(
     # `include_original` is deliberately absent: it only controls the optional
     # undithered PNG, which lives beside the same cached base result.
     cache_payload = {
+        "use_photo_preset": use_photo_preset,
+        "preset_version": getattr(preset, "version", None),
         "template": tpl_id,
         "template_params": tpl_params,
         "edit": recipe,

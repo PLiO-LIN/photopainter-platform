@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   Check,
   CloudUpload,
+  Crop,
   FileAudio,
   FileImage,
   FolderPlus,
@@ -46,6 +47,7 @@ import {
 import { Thumb } from '../components/Thumb'
 import { ActionSheetRow } from '../components/ActionSheet'
 import { MobilePhotoGrid } from '../components/gallery/MobilePhotoGrid'
+import PhotoCropSheet from '../components/gallery/PhotoCropSheet'
 import { AlbumCard, CreateAlbumModal } from './AlbumsPage'
 import { useConfirm } from '../context/ConfirmContext'
 import { useToast } from '../context/ToastContext'
@@ -553,6 +555,7 @@ function StoryWithLinks({ text }: { text: string }) {
 
 function DetailContent({
   asset,
+  onCrop,
   onChanged,
   onClose,
   reloadDetail,
@@ -560,6 +563,7 @@ function DetailContent({
   onAddToMyAlbum,
 }: {
   asset: MediaDetail
+  onCrop?: (orientation: 0 | 90 | 180 | 270) => void
   onChanged: () => void
   onClose: () => void
   reloadDetail: () => void
@@ -762,6 +766,12 @@ function DetailContent({
               </Button>
             </>
           ))}
+          {onCrop && !isAudio && !isTrashed && asset.width && asset.height ? (
+            <Button variant="secondary" size="sm" onClick={() => onCrop(asset.width! > asset.height! ? 0 : 90)}>
+              <Crop className="size-4" aria-hidden="true" />
+              自由裁切
+            </Button>
+          ) : null}
           {!isAudio && asset.original_url ? (
             <a
               href={appUrl(asset.original_url)}
@@ -939,12 +949,15 @@ export function MediaDetailModal({
   const detailQ = useAsync((signal) => api.get<MediaDetail>(`/media/${assetId}`, { signal }), `media-detail:${assetId}`)
   const asset = detailQ.data
   const heading = asset ? asset.title || (asset.media_type === 'audio' ? '未命名语音' : '未命名照片') : '详情'
+  const [cropOrientation, setCropOrientation] = useState<0 | 90 | 180 | 270 | null>(null)
   return (
+    <>
     <Modal
       open
       onClose={onClose}
       title={heading}
       size="xl"
+      dismissible={cropOrientation === null}
     >
       {detailQ.loading && !asset ? (
         <PageLoader label="加载中…" />
@@ -960,6 +973,7 @@ export function MediaDetailModal({
           <DetailContent
             key={asset.id}
             asset={asset}
+            onCrop={readOnly ? undefined : setCropOrientation}
             onChanged={onChanged}
             onClose={onClose}
             reloadDetail={detailQ.reload}
@@ -969,6 +983,8 @@ export function MediaDetailModal({
         </>
       ) : null}
     </Modal>
+    {asset && cropOrientation !== null ? <PhotoCropSheet key={asset.id} assetId={asset.id} editable={!readOnly} initialOrientation={cropOrientation} onClose={() => setCropOrientation(null)} onSaved={() => { detailQ.reload(); onChanged() }} /> : null}
+    </>
   )
 }
 

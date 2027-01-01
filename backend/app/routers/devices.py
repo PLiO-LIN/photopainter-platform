@@ -600,6 +600,51 @@ class ConfigPreviewIn(BaseModel):
     draft: bool = False
 
 
+class PhotoCropPreviewIn(BaseModel):
+    """An unsaved crop preview attached to a photo, not to a device."""
+
+    asset_id: str | None = None
+    edit: dict
+    include_original: bool = False
+    draft: bool = False
+
+
+@router.post("/media/{asset_id}/photo-crop-preview")
+def photo_crop_preview(asset_id: str, payload: PhotoCropPreviewIn, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    """Render a draft crop without changing saved recipes or device settings."""
+    from .media import get_owned_asset
+
+    if payload.asset_id is not None and payload.asset_id != asset_id:
+        raise APIError(422, "INVALID_ASSET", "照片与预览目标不一致")
+    if not payload.draft:
+        raise APIError(422, "DRAFT_PREVIEW_ONLY", "照片裁切预览只接受草稿")
+    asset = get_owned_asset(db, actor, asset_id, allow_trashed=False, allow_public=True)
+    if asset.media_type != "image":
+        raise APIError(422, "NOT_AN_IMAGE", "只有照片可以裁切")
+    edit = render_service.normalize_preview_edit(payload.edit)
+    if "orientation_deg" not in edit:
+        raise APIError(422, "INVALID_EDIT", "裁切预览需要屏幕方向")
+    config = default_device_settings(db)
+    config["display"]["orientation_deg"] = "auto"
+    result = render_service.render_composition(
+        db, asset=asset, owner_user_id=actor.user.id, config=config,
+        template="pure_canvas_v1", edit=edit, fetch_weather=False,
+        include_original=False, draft=True,
+    )
+    return {
+        "preview_data_url": render_service.preview_data_url(result),
+        "original_preview_data_url": None,
+        "color_histogram": result.get("color_histogram"),
+        "resolved_texts": None,
+        "asset_id": asset.id,
+        "template": result["template"], "dither": result["dither"], "palette_id": result["palette_id"],
+        "orientation_deg": result["orientation_deg"],
+        "preview_width": result["preview_width"], "preview_height": result["preview_height"],
+        "draft": True, "byte_size": 0, "sha256": None, "settings_version_base": None,
+        "ctx_summary": result["ctx_summary"],
+    }
+
+
 @router.post("/devices/{device_id}/config/preview")
 def config_preview(device_id: str, payload: ConfigPreviewIn, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     device, role = _get_device(db, actor, device_id, "viewer")
