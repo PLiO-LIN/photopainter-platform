@@ -5,6 +5,7 @@ import hashlib
 import logging
 import random
 import copy
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -79,6 +80,16 @@ def _num(value, cast=float):
         return None
 
 
+def _valid_power_source(value) -> str | None:
+    """Only battery/usb are valid power attributions.
+
+    A generic ``source`` key is also emitted by the environment subsystem
+    (``"shtc3"``); it must never be mistaken for the power supply.  Legacy
+    callers that send ``source: "battery"``/``"usb"`` keep working.
+    """
+    return value if value in ("battery", "usb") else None
+
+
 def record_telemetry(db: Session, device_id: str, sample: dict, *, source: str = "sync", received_at: datetime | None = None, clock_estimated: bool = False) -> DeviceTelemetry:
     now = received_at or utcnow()
     recorded = parse_dt(sample.get("recorded_at"))
@@ -94,7 +105,7 @@ def record_telemetry(db: Session, device_id: str, sample: dict, *, source: str =
         battery_percent=_num(sample.get("battery_percent"), int),
         battery_mv=_num(sample.get("battery_mv"), int),
         charging=sample.get("charging") if isinstance(sample.get("charging"), bool) else None,
-        power_source=sample.get("power_source") or sample.get("source"),
+        power_source=_valid_power_source(sample.get("power_source") or sample.get("source")),
         temperature_c=_num(sample.get("temperature_c")), humidity_rh=_num(sample.get("humidity_rh")),
         wifi_rssi=_num(sample.get("wifi_rssi"), int), uptime_s=_num(sample.get("uptime_s"), int),
         free_heap_bytes=_num(sample.get("free_heap_bytes"), int), clock_estimated=estimated,
@@ -998,7 +1009,16 @@ def _sync_config_for_response(db: Session, device: Device, state: DeviceState, c
     return {"version": cfg.version, "schema_version": cfg.schema_version, "settings": cfg.settings}, None
 
 
-def build_sync_response(db: Session, device: Device, payload: dict, *, request_ip: str | None = None) -> dict:
+def build_sync_response(db: Session, device: Device, payload: dict, *, request_ip: str | None = None, started_monotonic: float | None = None) -> dict:
+    """Build one sync response and persist its side effects.
+
+    ``started_monotonic`` is the ``time.monotonic()`` reading captured when the
+    sync route was entered.  When supplied, the sync log records the elapsed
+    server-side processing up to response assembly here (excluding response
+    serialization, socket send and the route's later commit).  Direct callers
+    that omit it leave ``DeviceSyncLog.latency_ms`` NULL instead of inventing a
+    sample.
+    """
     now = utcnow()
     ensure_device_config_state(db, device)
     cfg_row: DeviceConfig = db.get(DeviceConfig, device.id)
@@ -1057,10 +1077,22 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
     device_storage.expire_card_commands(db, device, now)
 
     # Telemetry snapshot + optional batch samples.
+    # Merge subsystems with power last so battery readings win any overlap, and
+    # set power attribution explicitly from the normalized power source above.
+    # environment.source ("shtc3") identifies the climate sensor and must never
+    # become DeviceTelemetry.power_source.  The same-sync state block carries
+    # uptime/heap; persist only values actually reported (no fake zeros, no
+    # stale carry-forward from DeviceState).
     if payload.get("power") or payload.get("environment") or payload.get("network"):
         snap = {}
-        for src_k in ("power", "environment", "network"):
+        for src_k in ("environment", "network", "power"):
             snap.update(payload.get(src_k) or {})
+        snap["power_source"] = power_source
+        reported_state = payload.get("state")
+        if isinstance(reported_state, dict):
+            for state_key in ("uptime_s", "free_heap_bytes"):
+                if reported_state.get(state_key) is not None:
+                    snap[state_key] = reported_state[state_key]
         snap["recorded_at"] = payload.get("recorded_at") or now.isoformat()
         try:
             record_telemetry(db, device.id, snap, source="sync", received_at=now)
@@ -1324,11 +1356,18 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
         "ota": ota, "notices": notices,
     }
     # 9) Audit, sync log and idempotency cache.
+    # Server-side latency: route entry -> response assembled.  It includes
+    # auth, body parsing, cache lookup and content selection, and excludes JSON
+    # serialization, socket send and the post-build commit.  No timestamp from
+    # the route (other callers) means no measurement: leave latency_ms NULL.
+    latency_ms: int | None = None
+    if started_monotonic is not None:
+        latency_ms = int(round(max(0.0, time.monotonic() - started_monotonic) * 1000))
     req_id = payload.get("request_id") or response["request_id"]
     audit(db, action="device.sync", resource_type="device", resource_id=device.id, actor_type="device", actor_id=device.id,
           details={"request_id": req_id, "action": display["action"], "reason": display["reason"], "config_version": cfg_row.version, "next_reason": next_reason})
     db.add(DeviceSyncLog(device_id=device.id, request_id=str(req_id)[:64], http_status=200, result="ok", action=display["action"],
-                         plan_id=display.get("plan_id"), config_version=(config_out or {}).get("version"),
+                         plan_id=display.get("plan_id"), config_version=(config_out or {}).get("version"), latency_ms=latency_ms,
                          next_sync_at=next_at, client_ip=request_ip))
     cache = DeviceSyncCache(device_id=device.id, request_id=str(req_id)[:64], response_json=response, expires_at=now + timedelta(minutes=10))
     db.add(cache)

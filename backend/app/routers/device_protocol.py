@@ -173,6 +173,10 @@ async def enroll_status(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/sync")
 async def sync(request: Request, db: Session = Depends(get_db)):
+    # Latency scope: from entering this route (auth, body parse, cache lookup)
+    # until build_sync_response has assembled the response.  JSON encoding,
+    # socket send and the post-build commit are excluded; the value is stored
+    # on the DeviceSyncLog row created inside build_sync_response.
     started = time.monotonic()
     device = device_from_bearer(request, db, allow_waiting=True)
     payload = await json_body(request)
@@ -186,10 +190,18 @@ async def sync(request: Request, db: Session = Depends(get_db)):
     payload["request_id"] = request_id
     now = utcnow()
     cached = db.scalar(select(DeviceSyncCache).where(DeviceSyncCache.device_id == device.id, DeviceSyncCache.request_id == request_id).order_by(DeviceSyncCache.created_at.desc()))
-    if cached is not None and cached.expires_at > now:
-        return JSONResponse(cached.response_json)
+    if cached is not None and cached.expires_at is not None:
+        expires_at = cached.expires_at
+        if expires_at.tzinfo is None:
+            # Cache expiry is always stored as UTC; SQLite drops the offset on
+            # read.  Postgres timestamptz rows are already aware (no-op here).
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at > now:
+            # Existing idempotent fast path: replay the cached response without
+            # writing sync logs, telemetry or latency rows (no new sample exists).
+            return JSONResponse(cached.response_json)
     try:
-        response = device_sync.build_sync_response(db, device, payload, request_ip=client_ip(request))
+        response = device_sync.build_sync_response(db, device, payload, request_ip=client_ip(request), started_monotonic=started)
         db.commit()
     except APIError:
         db.rollback(); raise
