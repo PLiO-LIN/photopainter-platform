@@ -1,23 +1,27 @@
-import { useEffect, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { Shell } from './components/Shell'
 import { PageLoader } from './components/ui'
 import { useAuth } from './context/AuthContext'
-import AccountPage from './pages/AccountPage'
-import AdminPage from './pages/AdminPage'
-import AiPage from './pages/AiPage'
-import AlbumDetailPage from './pages/AlbumDetailPage'
-import DeviceDetailPage from './pages/DeviceDetailPage'
-import DevicesPage from './pages/DevicesPage'
-import GalleryPage from './pages/GalleryPage'
-import GuestUploadPage from './pages/GuestUploadPage'
-import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
-import NotFoundPage from './pages/NotFoundPage'
-import PairPage from './pages/PairPage'
-import PublicDevicePage from './pages/PublicDevicePage'
-import RegisterPage from './pages/RegisterPage'
-import SetupPage from './pages/SetupPage'
+
+// Keep the sign-in screen small and load each feature on first visit. This
+// avoids shipping the gallery/device/admin screens and their SVG icon sets in
+// the entry chunk for every standalone or public page.
+const AccountPage = lazy(() => import('./pages/AccountPage'))
+const AdminPage = lazy(() => import('./pages/AdminPage'))
+const AiPage = lazy(() => import('./pages/AiPage'))
+const AlbumDetailPage = lazy(() => import('./pages/AlbumDetailPage'))
+const DeviceDetailPage = lazy(() => import('./pages/DeviceDetailPage'))
+const DevicesPage = lazy(() => import('./pages/DevicesPage'))
+const GalleryPage = lazy(() => import('./pages/GalleryPage'))
+const GuestUploadPage = lazy(() => import('./pages/GuestUploadPage'))
+const HomePage = lazy(() => import('./pages/HomePage'))
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
+const PairPage = lazy(() => import('./pages/PairPage'))
+const PublicDevicePage = lazy(() => import('./pages/PublicDevicePage'))
+const RegisterPage = lazy(() => import('./pages/RegisterPage'))
+const SetupPage = lazy(() => import('./pages/SetupPage'))
 
 /** Albums now live inside the unified gallery hub. */
 function AlbumsRedirect() {
@@ -57,6 +61,13 @@ export default function App() {
   return (
     <>
       <ScrollToTop />
+      <Suspense
+        fallback={
+          <div className="flex min-h-dvh items-center justify-center bg-canvas">
+            <PageLoader label="正在加载页面…" />
+          </div>
+        }
+      >
       <Routes>
         {/* Standalone auth + public pages: no app shell, no login required. */}
         <Route path="/login" element={<LoginPage />} />
@@ -88,6 +99,7 @@ export default function App() {
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
+      </Suspense>
     </>
   )
 }

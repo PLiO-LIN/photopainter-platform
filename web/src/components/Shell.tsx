@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bot,
@@ -19,7 +19,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { cx } from '../lib/format'
 import { useAuth } from '../context/AuthContext'
-import { Avatar, Badge, IconButton, Modal, QuotaMeter } from './ui'
+import { Avatar, Badge, IconButton, Modal, PageLoader, QuotaMeter } from './ui'
 import { Logo } from './Logo'
 
 interface NavItem {
@@ -299,7 +299,9 @@ export function Shell() {
 
         <main ref={mainRef} className="relative z-10 mx-auto w-full min-w-0 max-w-[1320px] flex-1 px-4 pt-2 pb-32 md:px-8 md:pb-16 xl:px-10">
           <div key={location.pathname} className="animate-fade-up">
-            <Outlet />
+            <Suspense fallback={<div className="flex min-h-[45vh] items-center justify-center"><PageLoader label="正在加载页面…" /></div>}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>
