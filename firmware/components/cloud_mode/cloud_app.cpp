@@ -77,6 +77,7 @@ bool g_voice_runtime_enabled = false;
 bool g_realtime_started = false;
 bool g_ws_was_online = false;
 int64_t g_ws_attempt_us = 0;
+int64_t g_battery_hint_armed_us = 0;
 int64_t g_last_ws_heartbeat_us = 0;
 int64_t g_last_power_poll_us = 0;
 int64_t g_last_pm_dump_us = 0;
@@ -85,7 +86,7 @@ bool g_dnd_active = false;
 
 /* Home routers commonly take 60-90 s to reboot. Keep the doorbell channel
  * trying for that window, then let battery standby fall back to deep sleep. */
-constexpr int64_t kWsConnectGraceUs = 95LL * 1000000LL;
+constexpr int64_t kWsConnectGraceUs = CLOUD_WS_CONNECT_GRACE_US;
 constexpr int64_t kStandbyPollUs = 1000000LL;
 constexpr int64_t kPowerPollUs = 5LL * 1000000LL;
 /* Single application-level keepalive. The server presence TTL is 135 s, so
@@ -1469,8 +1470,14 @@ void handle_sync_cycle(void) {
         g_next_sync_epoch = now + (int64_t)fallback_minutes(power_is_usb()) * 60;
     }
     if (power_is_usb() && g_settings.usb_realtime) {
-        int64_t cap = now + 60;
-        if (g_next_sync_epoch > cap) g_next_sync_epoch = cap;
+        /* USB realtime used to force a full sync every 60 s even while the
+         * hint channel was healthy. HTTP stays a bounded 5-minute safety net
+         * only while WS is actually connected; if WS is not up yet or was
+         * lost, keep the original 60 s fallback so changes still arrive
+         * promptly. cloud_ws_connected() is sampled per sync, never used to
+         * extend a deadline indefinitely. */
+        const bool ws_up = g_realtime_started && cloud_ws_connected();
+        g_next_sync_epoch = cloud_ws_cap_sync_epoch(g_next_sync_epoch, now, cloud_ws_usb_sync_cap_seconds(ws_up));
     }
     /* Retry an unacknowledged OTA trial/rollback report promptly while USB is
      * attached, but never pin the main loop awake or wake every minute on
@@ -1491,6 +1498,7 @@ void run_provisioning_portal_and_restart(void) {
     g_realtime_started = false;
     g_ws_was_online = false;
     g_ws_attempt_us = 0;
+    g_battery_hint_armed_us = 0;
     cloud_prov_result_t r = cloud_provisioning_portal(10 * 60 * 1000);
     ESP_LOGI(TAG, "provisioning portal finished result=%d; restarting", (int)r);
     cloud_sound_cue_t cue = CLOUD_SOUND_FAILED;
@@ -1910,6 +1918,7 @@ void stop_realtime_channel(const char *why) {
     g_realtime_started = false;
     g_ws_was_online = false;
     g_last_ws_heartbeat_us = 0;
+    g_battery_hint_armed_us = 0;
     ESP_LOGI(TAG, "realtime channel stopped (%s)", why ? why : "unspecified");
 }
 
@@ -1923,6 +1932,7 @@ void enter_deep_sleep(int64_t wake_epoch) {
      * receive timeout, which also delays the next real connection. */
     stop_realtime_channel("deep_sleep");
     g_ws_attempt_us = 0;
+    g_battery_hint_armed_us = 0;
     cloud_sound_wait_idle(1000);
     esp_sleep_enable_timer_wakeup((uint64_t)secs * 1000000ULL);
     /* KEY (GPIO4), BOOT (GPIO0) and PWR (GPIO5) are active-low RTC inputs on this board. */
@@ -1936,13 +1946,23 @@ void enter_deep_sleep(int64_t wake_epoch) {
  * lifetime independent from sync failures and use a bounded reconnect grace:
  * a missing server/AP must not hold a battery device awake indefinitely. */
 void start_realtime_channel(void) {
+    const int64_t now_us = esp_timer_get_time();
+    /* Battery (and charging with usb_realtime off): each sync/wake arms one
+     * short, bounded hint window.  Only this explicit event sets the deadline;
+     * a live connection never extends it, so the standby loop cannot be kept
+     * awake forever by cloud_ws_connected().  USB realtime stays always on. */
+    if (power_is_usb() && g_settings.usb_realtime) {
+        g_battery_hint_armed_us = 0;
+    } else {
+        g_battery_hint_armed_us = now_us;
+    }
     if (g_realtime_started) {
         if (!cloud_ws_connected()) {
             /* The client is already running its own reconnect loop. Refresh
              * the bounded grace after every HTTP sync so a router that takes
              * 60-90 s to reboot gets a fresh chance instead of inheriting an
              * expired timer from the previous attempt. */
-            g_ws_attempt_us = esp_timer_get_time();
+            g_ws_attempt_us = now_us;
             ESP_LOGI(TAG, "realtime channel still reconnecting; grace refreshed");
         }
         return;
@@ -1954,7 +1974,7 @@ void start_realtime_channel(void) {
     if (cloud_ws_start(g_base_url, g_token)) {
         g_realtime_started = true;
         g_ws_was_online = false;
-        g_ws_attempt_us = esp_timer_get_time();
+        g_ws_attempt_us = now_us;
         g_last_ws_heartbeat_us = 0;
         ESP_LOGI(TAG, "realtime channel starting; battery standby uses light sleep");
     } else {
@@ -1994,6 +2014,16 @@ void service_realtime_channel(void) {
     } else if (g_ws_was_online) {
         g_ws_was_online = false;
         g_ws_attempt_us = now_us;
+        /* USB realtime may have a 5-minute HTTP safety net pending.  If the
+         * hint channel just dropped, pull the next sync back to <= 60 s so
+         * server changes still arrive promptly while WS reconnects.  A sooner
+         * plan (OTA report retry, pending action) is left untouched. */
+        if (power_is_usb() && g_settings.usb_realtime && g_next_sync_epoch > 0) {
+            const int64_t now_epoch = (int64_t)time(nullptr);
+            if (now_epoch > 0) {
+                g_next_sync_epoch = cloud_ws_cap_sync_epoch(g_next_sync_epoch, now_epoch, CLOUD_WS_USB_SYNC_NO_WS_SECONDS);
+            }
+        }
         ESP_LOGW(TAG, "realtime channel lost; reconnect grace %lds",
                  (long)(kWsConnectGraceUs / 1000000LL));
     }
@@ -2004,8 +2034,15 @@ void service_realtime_channel(void) {
 }
 
 bool realtime_keeps_awake(void) {
-    if (g_realtime_started && cloud_ws_connected()) return true;
-    return g_ws_attempt_us > 0 && esp_timer_get_time() - g_ws_attempt_us < kWsConnectGraceUs;
+    const int64_t now_us = esp_timer_get_time();
+    if (g_realtime_started && cloud_ws_connected()) {
+        /* Battery / non-realtime charging: only the hint window armed by the
+         * latest sync/wake keeps the radio and CPU up.  Being connected does
+         * not renew the deadline, so the window is always bounded. */
+        return cloud_ws_battery_hint_window_open(g_battery_hint_armed_us, now_us);
+    }
+    /* Not (yet) connected: bounded reconnect grace, then deep sleep. */
+    return cloud_ws_reconnect_grace_active(g_ws_attempt_us, now_us);
 }
 
 bool service_wifi_recovery(void) {
@@ -2036,8 +2073,9 @@ bool standby_should_stay_awake(void) {
     const bool usb = power_is_usb();
     if (usb && g_settings.usb_realtime) return true;
     /* Without the USB-always-on preference, charging uses the same bounded
-       persistent channel as battery. It remains a hint path: a failed
-       connection falls back to scheduled sync/deep sleep after the grace. */
+       hint window as battery: after a sync/wake it stays up only for the armed
+       window or reconnect grace, then stops WS and deep-sleeps until the next
+       scheduled sync. It remains a hint path, never the source of truth. */
     return realtime_keeps_awake();
 }
 
