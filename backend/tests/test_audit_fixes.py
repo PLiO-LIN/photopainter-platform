@@ -553,3 +553,40 @@ def test_cleanup_expired_prunes_old_webhook_deliveries(env):
     remaining = list(db.scalars(select(WebhookDelivery.signature_key)))
     assert remaining == ["fresh-sig"]
 
+
+def test_list_devices_hides_unbound_and_super_admin_can_unbind_any_device(env):
+    db = env.db
+    admin = _make_user(db, "admin-unbind@example.com", role="super_admin")
+    qa_user = _make_user(db, "qa-user@example.com", role="user")
+    live_dev, _, _ = _make_device(db, admin, "客厅真机")
+    qa_active, _, _ = _make_device(db, qa_user, "QA 验证相框")
+    qa_unbound, _, _ = _make_device(db, qa_user, "历史已解绑相框")
+    qa_unbound.status = "unbound"
+    db.commit()
+
+    # Default list excludes unbound/revoked devices for both normal users and super_admin.
+    env.set_user(qa_user)
+    r_user = env.client.get("/api/v1/devices")
+    assert r_user.status_code == 200
+    assert [d["id"] for d in r_user.json()["items"]] == [qa_active.id]
+
+    env.set_user(admin)
+    r_admin = env.client.get("/api/v1/devices")
+    assert r_admin.status_code == 200
+    assert {d["id"] for d in r_admin.json()["items"]} == {live_dev.id, qa_active.id}
+
+    # Explicit include_unbound=true still exposes historical unbound devices for audit.
+    r_all = env.client.get("/api/v1/devices?include_unbound=true")
+    assert r_all.status_code == 200
+    assert {d["id"] for d in r_all.json()["items"]} == {live_dev.id, qa_active.id, qa_unbound.id}
+
+    # super_admin can unbind another user's leftover QA device, and it disappears from default list.
+    r_unbind = env.client.post(f"/api/v1/devices/{qa_active.id}/unbind")
+    assert r_unbind.status_code == 200
+    assert r_unbind.json()["ok"] is True
+
+    r_after = env.client.get("/api/v1/devices")
+    assert r_after.status_code == 200
+    assert [d["id"] for d in r_after.json()["items"]] == [live_dev.id]
+
+

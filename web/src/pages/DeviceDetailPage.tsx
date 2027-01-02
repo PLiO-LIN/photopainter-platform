@@ -27,6 +27,7 @@ import {
   SkipBack,
   SkipForward,
   Trash2,
+  Unplug,
   Users,
   Volume2,
   VolumeX,
@@ -605,6 +606,7 @@ export default function DeviceDetailPage() {
     try {
       await api.post(`/devices/${deviceId}/unbind`)
       toast.success('已解绑')
+      setActiveModal(null)
       returnToDevices()
     } catch (err) {
       toast.error('解绑失败', errorMessage(err))
@@ -801,6 +803,15 @@ export default function DeviceDetailPage() {
             }}
           />
           <ActionSheetRow
+            icon={Cpu}
+            label="硬件与维护"
+            description={detail.firmware_version || '按键、重启与信息'}
+            onClick={() => {
+              setMoreOpen(false)
+              setActiveModal('hardware')
+            }}
+          />
+          <ActionSheetRow
             icon={BookOpen}
             label="操作说明"
             description="配网、配对与实体按键"
@@ -809,6 +820,19 @@ export default function DeviceDetailPage() {
               setGuideOpen(true)
             }}
           />
+          {isOwner ? (
+            <ActionSheetRow
+              icon={Unplug}
+              label="解绑设备"
+              description="解绑后从列表移除，需重新配对"
+              tone="danger"
+              loading={unbindBusy}
+              onClick={() => {
+                setMoreOpen(false)
+                void unbind()
+              }}
+            />
+          ) : null}
         </div>
       </Modal>
 

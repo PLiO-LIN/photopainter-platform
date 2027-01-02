@@ -333,14 +333,32 @@ def accept_claim(enrollment_id: str, payload: ClaimAcceptIn, request: Request, a
 
 
 @router.get("/devices")
-def list_devices(actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
-    owned = list(db.scalars(select(Device).where(Device.owner_user_id == actor.user.id)))
+def list_devices(
+    include_unbound: bool = Query(default=False),
+    actor: Actor = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    inactive_statuses = ("unbound", "revoked")
+    owned_q = select(Device).where(Device.owner_user_id == actor.user.id)
+    if not include_unbound:
+        owned_q = owned_q.where(Device.status.notin_(inactive_statuses))
+    owned = list(db.scalars(owned_q))
     collab_ids = [c.device_id for c in db.scalars(select(DeviceCollaborator).where(DeviceCollaborator.user_id == actor.user.id, DeviceCollaborator.status == "active"))]
-    shared = list(db.scalars(select(Device).where(Device.id.in_(collab_ids)))) if collab_ids else []
+    if collab_ids:
+        shared_q = select(Device).where(Device.id.in_(collab_ids))
+        if not include_unbound:
+            shared_q = shared_q.where(Device.status.notin_(inactive_statuses))
+        shared = list(db.scalars(shared_q))
+    else:
+        shared = []
     rows = owned + [d for d in shared if d.id not in {x.id for x in owned}]
     if actor.user.role == "super_admin":
-        for d in db.scalars(select(Device)):
-            if d.id not in {x.id for x in rows}:
+        admin_q = select(Device)
+        if not include_unbound:
+            admin_q = admin_q.where(Device.status.notin_(inactive_statuses))
+        seen_ids = {x.id for x in rows}
+        for d in db.scalars(admin_q):
+            if d.id not in seen_ids:
                 rows.append(d)
     rows.sort(key=lambda d: d.created_at, reverse=True)
     return {"items": [device_public(db, actor.user, d) for d in rows], "count": len(rows)}
@@ -391,9 +409,9 @@ def patch_device(device_id: str, payload: DevicePatch, request: Request, actor: 
 @router.post("/devices/{device_id}/unbind")
 async def unbind_device(device_id: str, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     device = db.get(Device, device_id)
-    if device is None or device.owner_user_id != actor.user.id:
+    if device is None or (device.owner_user_id != actor.user.id and actor.user.role != "super_admin"):
         raise not_found("Device")
-    if device.status == "unbound":
+    if device.status in ("unbound", "revoked"):
         return {"ok": True, "already_unbound": True}
     now = utcnow()
     old_hw = device.hardware_id
@@ -1502,7 +1520,7 @@ class GroupIn(BaseModel):
 def list_groups(actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
     rows = list(db.scalars(select(DeviceGroup).where(DeviceGroup.owner_user_id == actor.user.id).order_by(DeviceGroup.name)))
     counts = {g.id: 0 for g in rows}
-    for d in db.scalars(select(Device).where(Device.owner_user_id == actor.user.id, Device.group_id.is_not(None))):
+    for d in db.scalars(select(Device).where(Device.owner_user_id == actor.user.id, Device.group_id.is_not(None), Device.status.notin_(("unbound", "revoked")))):
         if d.group_id in counts:
             counts[d.group_id] += 1
     return {"items": [{"id": g.id, "name": g.name, "device_count": counts.get(g.id, 0), "created_at": iso(g.created_at)} for g in rows]}
