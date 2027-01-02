@@ -266,9 +266,18 @@ def tts(payload: TtsIn, request: Request, actor: Actor = Depends(get_current_act
     device_id = payload.device_id or (actor.bound_device_id if actor.kind == "api_token" else None)
     if device_id:
         require_device_role(db, actor.user, device_id, "sender")
+    if payload.asset_id:
+        from .media import get_owned_asset
+        get_owned_asset(db, actor, payload.asset_id, allow_trashed=False)
     text = payload.text.strip()
     speech = intelligence.synthesize_speech(db, text)
-    clip = create_voice_clip(db, uploader=actor.user, data=speech["audio"], filename="tts." + speech.get("ext", "mp3"), content_type=speech.get("content_type", "audio/mpeg"), title=payload.title.strip() or text[:80], text=text, source="tts", provider=speech.get("provider"))
+    clip = create_voice_clip(
+        db, uploader=actor.user, data=speech["audio"],
+        filename="tts." + speech.get("ext", "mp3"),
+        content_type=speech.get("content_type", "audio/mpeg"),
+        title=payload.title.strip() or text[:80], text=text,
+        asset_id=payload.asset_id, source="tts", provider=speech.get("provider"),
+    )
     ev = None
     if device_id:
         ev = TakeoverEvent(device_id=device_id, created_by_user_id=actor.user.id, kind="voice", message_text="", voice_clip_id=clip.id, display_policy="next_only", priority=85, start_at=utcnow(), status="queued")

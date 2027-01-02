@@ -207,6 +207,14 @@ class WebhookAckIn(BaseModel):
 
 
 def _record_delivery(db: Session, ep: WebhookEndpoint, sig_key: str, ts: str, status: str, response: dict) -> WebhookDelivery:
+    existing = db.scalar(
+        select(WebhookDelivery).where(
+            WebhookDelivery.endpoint_id == ep.id,
+            WebhookDelivery.signature_key == sig_key,
+        )
+    )
+    if existing is not None:
+        return existing
     d = WebhookDelivery(endpoint_id=ep.id, signature_key=sig_key, timestamp_header=str(ts)[:32], status=status[:16], response=response)
     db.add(d); db.flush()
     return d

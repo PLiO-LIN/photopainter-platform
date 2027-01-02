@@ -195,6 +195,12 @@ def create_image_asset(
             orig_bytes = b.getvalue(); orig_mime = "image/jpeg"; orig_ext = "jpg"; auto_compressed = True
             meta.update({"max_edge": max_edge, "jpeg_quality": jpeg_quality, "output_bytes": len(orig_bytes)})
         im = rgb
+    target_album = None
+    if album_id:
+        from ..models import Album, AlbumItem
+        target_album = db.get(Album, album_id)
+        if target_album is None or target_album.owner_user_id != uploader.id:
+            raise APIError(404, "ALBUM_NOT_FOUND", "Album not found")
     thumb_bytes, preview_bytes = _make_variants(im)
     asset_id = uid()
     asset = MediaAsset(
@@ -244,17 +250,13 @@ def create_image_asset(
     asset.thumb_object_id = objs[1].id
     asset.preview_object_id = objs[2].id
     db.flush()
-    if album_id:
-        from ..models import Album, AlbumItem
-        album = db.get(Album, album_id)
-        if album is None or album.owner_user_id != uploader.id:
-            db.rollback()
-            raise APIError(404, "ALBUM_NOT_FOUND", "Album not found")
+    if target_album is not None:
+        from ..models import AlbumItem
         pos = 0
-        existing = list(db.scalars(select(AlbumItem).where(AlbumItem.album_id == album_id)))
+        existing = list(db.scalars(select(AlbumItem).where(AlbumItem.album_id == target_album.id)))
         if existing:
             pos = max(i.position for i in existing) + 1
-        db.add(AlbumItem(album_id=album_id, asset_id=asset_id, position=pos, added_by_user_id=uploader.id))
+        db.add(AlbumItem(album_id=target_album.id, asset_id=asset_id, position=pos, added_by_user_id=uploader.id))
     db.flush()
     return asset
 

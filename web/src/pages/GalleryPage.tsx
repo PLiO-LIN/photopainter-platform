@@ -1030,7 +1030,9 @@ export default function GalleryPage() {
   const [favBusy, setFavBusy] = useState<string | null>(null)
   const [rowBusy, setRowBusy] = useState<string | null>(null)
   const [bulkBusy, setBulkBusy] = useState<'album' | 'trash' | null>(null)
-  const [pageState, setPageState] = useState<{ key: string; cursors: Array<string | null> }>({ key: '', cursors: [null] })
+  const [extraPages, setExtraPages] = useState<{ key: string; items: MediaAsset[]; nextCursor: string | null }>({ key: '', items: [], nextCursor: null })
+  const [loadingMore, setLoadingMore] = useState(false)
+  const loadMoreAbortRef = useRef<AbortController | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
 
@@ -1044,30 +1046,41 @@ export default function GalleryPage() {
   }, [view])
 
   const filterKey = `${status}|${type}|${favOnly ? 'fav' : 'all'}|${shape}|${debounced}`
-  const activeCursors = pageState.key === filterKey ? pageState.cursors : [null]
-  const listKey = `gallery:${filterKey}:${activeCursors.map((c) => c ?? 'first').join(',')}`
+  const listKey = `gallery:${filterKey}`
+
+  useEffect(() => {
+    loadMoreAbortRef.current?.abort()
+    loadMoreAbortRef.current = null
+    setLoadingMore(false)
+    setExtraPages({ key: '', items: [], nextCursor: null })
+    return () => {
+      loadMoreAbortRef.current?.abort()
+      loadMoreAbortRef.current = null
+    }
+  }, [filterKey])
 
   const listQ = useAsync(async (signal) => {
-    const collected: MediaAsset[] = []
-    let next: string | null = null
-    for (const cursor of activeCursors) {
-      const res = await api.get<MediaListResponse>('/media', {
-        signal,
-        query: {
-          status,
-          media_type: type === 'all' ? undefined : type,
-          favorite: status === 'active' && favOnly ? 'true' : undefined,
-          orientation: shape === 'all' ? undefined : shape,
-          q: debounced || undefined,
-          cursor: cursor ?? undefined,
-          limit: 24,
-        },
-      })
-      collected.push(...res.items)
-      next = res.next_cursor ?? null
-    }
-    return { items: collected, nextCursor: next }
+    const res = await api.get<MediaListResponse>('/media', {
+      signal,
+      query: {
+        status,
+        media_type: type === 'all' ? undefined : type,
+        favorite: status === 'active' && favOnly ? 'true' : undefined,
+        orientation: shape === 'all' ? undefined : shape,
+        q: debounced || undefined,
+        limit: 24,
+      },
+    })
+    return { items: res.items, nextCursor: res.next_cursor ?? null }
   }, listKey)
+
+  function reloadList() {
+    loadMoreAbortRef.current?.abort()
+    loadMoreAbortRef.current = null
+    setLoadingMore(false)
+    setExtraPages({ key: '', items: [], nextCursor: null })
+    listQ.reload()
+  }
 
   const albumsQ = useAsync((signal) => api.get<{ items: Album[] }>('/albums', { signal }), 'gallery-albums')
   const allAlbums = useMemo(() => albumsQ.data?.items ?? [], [albumsQ.data])
@@ -1082,8 +1095,21 @@ export default function GalleryPage() {
   )
   const effectiveAlbumId = targetAlbumId || albums[0]?.id || ''
 
-  const items = useMemo(() => listQ.data?.items ?? [], [listQ.data])
-  const nextCursor = listQ.data?.nextCursor ?? null
+  const hasExtraPages = extraPages.key === filterKey
+  const items = useMemo(() => {
+    const first = listQ.data?.items ?? []
+    if (!hasExtraPages || extraPages.items.length === 0) return first
+    const seen = new Set(first.map((item) => item.id))
+    const merged = [...first]
+    for (const item of extraPages.items) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id)
+        merged.push(item)
+      }
+    }
+    return merged
+  }, [listQ.data, hasExtraPages, extraPages.items])
+  const nextCursor = hasExtraPages ? extraPages.nextCursor : (listQ.data?.nextCursor ?? null)
   const loadingFirst = listQ.loading && !listQ.data
   const isFilteredSearch = debounced.length > 0 || favOnly || type !== 'image' || shape !== 'all'
 
@@ -1115,7 +1141,7 @@ export default function GalleryPage() {
     setSelectMode(false)
     setAlbumSelectMode(false)
     setSelectedAlbumIds(new Set())
-    setPageState({ key: '', cursors: [null] })
+    setExtraPages({ key: '', items: [], nextCursor: null })
   }
 
   function switchType(next: TypeFilter) {
@@ -1126,7 +1152,7 @@ export default function GalleryPage() {
     setSearchParams(params, { replace: true })
     setSelected(new Set())
     setSelectMode(false)
-    setPageState({ key: '', cursors: [null] })
+    setExtraPages({ key: '', items: [], nextCursor: null })
   }
 
   function updateFilters(change: (params: URLSearchParams) => void) {
@@ -1263,9 +1289,48 @@ export default function GalleryPage() {
     if (firstError) toast.error('部分相册没有删除成功', firstError)
   }
 
-  function loadMore() {
-    if (!nextCursor || listQ.loading) return
-    setPageState({ key: filterKey, cursors: [...activeCursors, nextCursor] })
+  async function loadMore() {
+    if (!nextCursor || listQ.loading || loadingMore) return
+    const keySnapshot = filterKey
+    loadMoreAbortRef.current?.abort()
+    const ac = new AbortController()
+    loadMoreAbortRef.current = ac
+    setLoadingMore(true)
+    try {
+      const res = await api.get<MediaListResponse>('/media', {
+        signal: ac.signal,
+        query: {
+          status,
+          media_type: type === 'all' ? undefined : type,
+          favorite: status === 'active' && favOnly ? 'true' : undefined,
+          orientation: shape === 'all' ? undefined : shape,
+          q: debounced || undefined,
+          cursor: nextCursor,
+          limit: 24,
+        },
+      })
+      if (ac.signal.aborted) return
+      setExtraPages((prev) => {
+        const prior = prev.key === keySnapshot ? prev.items : []
+        const seen = new Set(prior.map((item) => item.id))
+        const appended = [...prior]
+        for (const item of res.items) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id)
+            appended.push(item)
+          }
+        }
+        return { key: keySnapshot, items: appended, nextCursor: res.next_cursor ?? null }
+      })
+    } catch (err) {
+      if (ac.signal.aborted) return
+      toast.error('加载更多失败', errorMessage(err))
+    } finally {
+      if (loadMoreAbortRef.current === ac) {
+        loadMoreAbortRef.current = null
+        setLoadingMore(false)
+      }
+    }
   }
 
   async function toggleFavorite(a: MediaAsset) {
@@ -1273,7 +1338,7 @@ export default function GalleryPage() {
     setFavBusy(a.id)
     try {
       await api.patch(`/media/${a.id}`, { is_favorite: !a.is_favorite })
-      listQ.reload()
+      reloadList()
     } catch (err) {
       toast.error('收藏操作失败', errorMessage(err))
     } finally {
@@ -1287,7 +1352,7 @@ export default function GalleryPage() {
     try {
       await api.post(`/media/${a.id}/restore`)
       toast.success('照片已恢复', `「${a.title || '未命名照片'}」回到了图库。`)
-      listQ.reload()
+      reloadList()
     } catch (err) {
       toast.error('恢复失败', errorMessage(err))
     } finally {
@@ -1308,7 +1373,7 @@ export default function GalleryPage() {
     try {
       await api.post(`/media/${a.id}/purge`)
       toast.success('照片已永久删除')
-      listQ.reload()
+      reloadList()
     } catch (err) {
       toast.error('永久删除失败', errorMessage(err))
     } finally {
@@ -1360,7 +1425,7 @@ export default function GalleryPage() {
     else toast.error('移入回收站失败', firstErr || '请稍后再试')
     setSelected(new Set())
     setSelectMode(false)
-    listQ.reload()
+    reloadList()
   }
 
   return (
@@ -1696,7 +1761,7 @@ export default function GalleryPage() {
           </div>
         )
       ) : listQ.error && items.length === 0 ? (
-        <ErrorState error={listQ.error} onRetry={listQ.reload} title="图库没有加载出来" />
+        <ErrorState error={listQ.error} onRetry={reloadList} title="图库没有加载出来" />
       ) : items.length === 0 ? (
         status === 'trashed' ? (
           <EmptyState
@@ -1864,8 +1929,8 @@ export default function GalleryPage() {
 
           {nextCursor ? (
             <div className="flex justify-center py-2">
-              <Button variant="secondary" size="md" onClick={loadMore} loading={listQ.loading}>
-                {listQ.loading ? '正在加载…' : '加载更多'}
+              <Button variant="secondary" size="md" onClick={() => void loadMore()} loading={loadingMore || listQ.loading}>
+                {loadingMore || listQ.loading ? '正在加载…' : '加载更多'}
               </Button>
             </div>
           ) : null}
@@ -2061,7 +2126,7 @@ export default function GalleryPage() {
           albums={albums}
           onClose={closeUpload}
           onUploaded={() => {
-            listQ.reload()
+            reloadList()
             albumsQ.reload()
           }}
         />
@@ -2082,7 +2147,7 @@ export default function GalleryPage() {
           assetId={detailId}
           onClose={closeAsset}
           onChanged={() => {
-            listQ.reload()
+            reloadList()
             albumsQ.reload()
           }}
         />

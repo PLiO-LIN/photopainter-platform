@@ -16,7 +16,7 @@ from ..db import get_db
 from ..deps import client_ip, device_from_bearer, get_device, iso
 from ..errors import APIError
 from ..models import (
-    Device, DeviceConfig, DeviceEnrollment, DeviceState, DeviceSyncCache, DeviceSyncLog,
+    Device, DeviceCardState, DeviceConfig, DeviceEnrollment, DeviceState, DeviceSyncCache, DeviceSyncLog,
     DeviceTelemetry, utcnow,
 )
 from ..ratelimit import enforce as rl_enforce
@@ -227,9 +227,26 @@ async def ack(request: Request, db: Session = Depends(get_db)):
         raise APIError(422, "INVALID_ACKS", "acks must be an array")
     n = device_sync.handle_acks(db, device, state, acks, now)
     device.last_seen_at = now; state.last_seen_at = now
+    cfg_row = db.get(DeviceConfig, device.id)
+    next_at = state.next_sync_at
+    next_reason = state.next_sync_reason
+    if cfg_row is not None:
+        card_state = db.get(DeviceCardState, device.id)
+        next_at, next_reason = device_sync.recompute_next_sync(
+            db, device, state, cfg_row.settings or {},
+            now=now,
+            power_source=(state.power_source if state.power_source in ("battery", "usb") else "battery"),
+            card_prefetch_enabled=bool(card_state is not None and card_state.mounted),
+        )
     audit(db, action="device.ack", resource_type="device", resource_id=device.id, actor_type="device", actor_id=device.id, details={"count": n})
     db.commit()
-    return {"accepted": True, "server_time": iso(now), "processed": n}
+    return {
+        "accepted": True,
+        "server_time": iso(now),
+        "processed": n,
+        "next_sync_at": iso(next_at),
+        "next_sync_reason": next_reason,
+    }
 
 
 @router.post("/telemetry")

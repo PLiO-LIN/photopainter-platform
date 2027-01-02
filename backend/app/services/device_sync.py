@@ -30,7 +30,7 @@ from .public_albums import (
     asset_ids_in_system_albums,
     asset_in_system_album,
 )
-from .schedule import compute_next_sync, in_dnd
+from .schedule import compute_next_sync, dnd_end_after, in_dnd
 from .settings import default_device_settings, get_setting
 from .storage import issue_object_url
 from .templates import TEMPLATE_MAP
@@ -169,6 +169,222 @@ def _apply_telemetry_to_state(state: DeviceState, payload: dict, now: datetime) 
         state.ota_slot_bytes = _num(caps.get("ota_slot_bytes"), int)
     state.telemetry_recorded_at = now
     state.updated_at = now
+
+
+LOW_BATTERY_ALERT_THRESHOLD = 15
+LOW_BATTERY_RESOLVE_THRESHOLD = 25
+OFFLINE_ALERT_GRACE_MINUTES = 90
+
+
+def sync_device_health_alerts(db: Session, device: Device, state: DeviceState, now: datetime, *, mark_online: bool = True) -> dict[str, int]:
+    """Maintain deduplicated device_offline and low_battery alerts from live device state."""
+    opened_low = 0
+    resolved = 0
+    if mark_online:
+        open_offline = list(db.scalars(
+            select(DeviceAlert).where(
+                DeviceAlert.device_id == device.id,
+                DeviceAlert.kind == "device_offline",
+                DeviceAlert.status == "open",
+            )
+        ))
+        for alert in open_offline:
+            details = dict(alert.details or {})
+            details["auto_resolved_at"] = iso(now)
+            details["auto_resolved_reason"] = "device_synced"
+            alert.details = details
+            alert.status = "resolved"
+            alert.resolved_at = now
+            resolved += 1
+
+    battery_ok = (
+        state.power_source == "usb"
+        or state.charging is True
+        or (state.battery_percent is not None and state.battery_percent >= LOW_BATTERY_RESOLVE_THRESHOLD)
+    )
+    open_low = list(db.scalars(
+        select(DeviceAlert).where(
+            DeviceAlert.device_id == device.id,
+            DeviceAlert.kind == "low_battery",
+            DeviceAlert.status == "open",
+        )
+    ))
+    if battery_ok:
+        for alert in open_low:
+            details = dict(alert.details or {})
+            details["auto_resolved_at"] = iso(now)
+            details["auto_resolved_reason"] = "battery_recovered"
+            details["battery_percent"] = state.battery_percent
+            details["power_source"] = state.power_source
+            alert.details = details
+            alert.status = "resolved"
+            alert.resolved_at = now
+            resolved += 1
+    elif (
+        state.power_source == "battery"
+        and state.charging is not True
+        and state.battery_percent is not None
+        and state.battery_percent <= LOW_BATTERY_ALERT_THRESHOLD
+    ):
+        severity = "critical" if state.battery_percent <= 5 else "warning"
+        if open_low:
+            alert = open_low[0]
+            details = dict(alert.details or {})
+            details.update({
+                "battery_percent": state.battery_percent,
+                "battery_mv": state.battery_mv,
+                "power_source": state.power_source,
+            })
+            alert.details = details
+            alert.severity = severity
+        else:
+            db.add(DeviceAlert(
+                device_id=device.id,
+                kind="low_battery",
+                severity=severity,
+                title="设备电量过低",
+                message=f"设备 {device.name} 当前电量仅 {state.battery_percent}%，请尽快充电。",
+                details={
+                    "battery_percent": state.battery_percent,
+                    "battery_mv": state.battery_mv,
+                    "power_source": state.power_source,
+                },
+            ))
+            opened_low += 1
+    return {"low_battery_opened": opened_low, "resolved": resolved}
+
+
+def sweep_device_health_alerts(db: Session, now: datetime) -> dict[str, int]:
+    """Periodic sweep for overdue offline devices and unalerted low-battery states."""
+    offline_opened = 0
+    low_battery_opened = 0
+    resolved = 0
+    rows = db.execute(
+        select(Device, DeviceState)
+        .join(DeviceState, DeviceState.device_id == Device.id)
+        .where(Device.status == "active")
+    ).all()
+    grace = timedelta(minutes=OFFLINE_ALERT_GRACE_MINUTES)
+    for device, state in rows:
+        res = sync_device_health_alerts(db, device, state, now, mark_online=False)
+        low_battery_opened += res["low_battery_opened"]
+        resolved += res["resolved"]
+        last_seen = state.last_seen_at
+        next_sync = state.next_sync_at
+        if last_seen is None or next_sync is None:
+            continue
+        if last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        if next_sync.tzinfo is None:
+            next_sync = next_sync.replace(tzinfo=timezone.utc)
+        if now > next_sync + grace and last_seen < next_sync:
+            existing = db.scalar(
+                select(DeviceAlert).where(
+                    DeviceAlert.device_id == device.id,
+                    DeviceAlert.kind == "device_offline",
+                    DeviceAlert.status == "open",
+                )
+            )
+            if existing is None:
+                db.add(DeviceAlert(
+                    device_id=device.id,
+                    kind="device_offline",
+                    severity="warning",
+                    title="设备长时间未同步",
+                    message=f"设备 {device.name} 已超过计划同步时间 {OFFLINE_ALERT_GRACE_MINUTES} 分钟未上报，请检查网络或电量。",
+                    details={
+                        "last_seen_at": iso(last_seen),
+                        "expected_sync_at": iso(next_sync),
+                    },
+                ))
+                offline_opened += 1
+    return {
+        "offline_alerts_opened": offline_opened,
+        "low_battery_alerts_opened": low_battery_opened,
+        "health_alerts_resolved": resolved,
+    }
+
+
+def recompute_next_sync(
+    db: Session,
+    device: Device,
+    state: DeviceState,
+    cfg: dict,
+    *,
+    now: datetime,
+    power_source: str,
+    display: dict | None = None,
+    ota: dict | None = None,
+    card_prefetch_enabled: bool = False,
+) -> tuple[datetime, str]:
+    """Compute and persist the next wake schedule from current pending work."""
+    timezone_name = ((cfg.get("refresh") or {}).get("timezone") or "Asia/Shanghai")
+    try:
+        tz = ZoneInfo(timezone_name)
+    except Exception:
+        tz = ZoneInfo("Asia/Shanghai")
+    dnd = cfg.get("dnd") or {}
+    local_now = now.astimezone(tz)
+    dnd_active = in_dnd(local_now, dnd)
+
+    pending_audio = db.scalar(select(func.count()).select_from(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.status.in_(("queued", "delivered")))) or 0
+    pending_takeover = db.scalar(select(func.count()).select_from(TakeoverEvent).where(TakeoverEvent.device_id == device.id, TakeoverEvent.status.in_(("queued", "delivering")))) or 0
+    pending_cmd = db.scalar(select(func.count()).select_from(DeviceCommand).where(DeviceCommand.device_id == device.id, DeviceCommand.status == "queued")) or 0
+    if card_prefetch_enabled:
+        pending_card_uploads, pending_card_deletions = device_storage.pending_counts(db, device.id)
+    else:
+        pending_card_uploads, pending_card_deletions = 0, 0
+    if display is not None:
+        pending_plan_now = bool(display.get("plan_id")) and display.get("action") == "show"
+    elif state.current_plan_id:
+        cur_plan = db.get(DisplayPlan, state.current_plan_id)
+        pending_plan_now = bool(
+            cur_plan is not None
+            and cur_plan.device_id == device.id
+            and cur_plan.status in ("planned", "delivered")
+        )
+    else:
+        pending_plan_now = False
+
+    ota_actionable = bool(
+        ota
+        and (not ota.get("require_charging") or state.charging is True or power_source == "usb")
+        and (
+            state.battery_percent is None
+            or state.battery_percent >= int(ota.get("min_battery_percent") or 0)
+            or power_source == "usb"
+        )
+    )
+    # Display takeovers and audio are held during DND, so only treat them as immediate
+    # action_pending outside DND; during DND, wake right when DND finishes instead of looping.
+    urgent_action = bool(
+        pending_plan_now
+        or pending_cmd
+        or pending_card_uploads
+        or pending_card_deletions
+        or (not dnd_active and (pending_audio or pending_takeover))
+    )
+    reminders = (
+        [a.run_at for a in db.scalars(select(ScheduledAnnouncement).where(ScheduledAnnouncement.device_id == device.id, ScheduledAnnouncement.enabled == True, ScheduledAnnouncement.status == "pending"))]  # noqa: E712
+        if (cfg.get("delivery") or {}).get("wake_for_reminders")
+        else []
+    )
+    min_refresh = int(get_setting(db, "min_refresh_minutes") or 15)
+    next_at, next_reason = compute_next_sync(
+        now, cfg, power_source=power_source,
+        pending_action=urgent_action,
+        reminders=reminders,
+        ota_available=ota_actionable,
+        min_refresh_minutes=min_refresh,
+    )
+    if dnd_active and not urgent_action and not ota_actionable and (pending_audio or pending_takeover):
+        dnd_end_utc = dnd_end_after(local_now, dnd).astimezone(timezone.utc)
+        if dnd_end_utc < next_at:
+            next_at = dnd_end_utc
+            next_reason = "action_pending"
+    state.next_sync_at = next_at
+    state.next_sync_reason = next_reason
+    return next_at, next_reason
 
 
 def _open_ota_failure_alerts(db: Session, device: Device) -> list[DeviceAlert]:
@@ -1218,6 +1434,7 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
     if power_source not in ("battery", "usb"):
         power_source = "battery"
     state.power_source = power_source
+    sync_device_health_alerts(db, device, state, now, mark_online=True)
 
     acks = payload.get("acks") or []
     handle_acks(db, device, state, acks, now)
@@ -1490,22 +1707,14 @@ def build_sync_response(db: Session, device: Device, payload: dict, *, request_i
         notices.append("设备报告不支持当前配置，已暂停下发；管理员可修改后重试。")
 
     # 8) next_sync_at.
-    pending_audio = db.scalar(select(func.count()).select_from(AudioDelivery).where(AudioDelivery.device_id == device.id, AudioDelivery.status.in_(("queued", "delivered")))) or 0
-    pending_takeover = db.scalar(select(func.count()).select_from(TakeoverEvent).where(TakeoverEvent.device_id == device.id, TakeoverEvent.status.in_(("queued", "delivering")))) or 0
-    pending_cmd = db.scalar(select(func.count()).select_from(DeviceCommand).where(DeviceCommand.device_id == device.id, DeviceCommand.status == "queued")) or 0
-    if card_prefetch_enabled:
-        pending_card_uploads, pending_card_deletions = device_storage.pending_counts(db, device.id)
-    else:
-        pending_card_uploads, pending_card_deletions = 0, 0
-    pending_plan_now = bool(display.get("plan_id")) and display.get("action") == "show"
-    reminders = [a.run_at for a in db.scalars(select(ScheduledAnnouncement).where(ScheduledAnnouncement.device_id == device.id, ScheduledAnnouncement.enabled == True, ScheduledAnnouncement.status == "pending"))] if (cfg.get("delivery") or {}).get("wake_for_reminders") else []  # noqa: E712
-    min_refresh = int(get_setting(db, "min_refresh_minutes") or 15)
-    next_at, next_reason = compute_next_sync(
-        now, cfg, power_source=power_source,
-        pending_action=bool(pending_plan_now or pending_audio or pending_takeover or pending_cmd or pending_card_uploads or pending_card_deletions),
-        reminders=reminders, min_refresh_minutes=min_refresh,
+    next_at, next_reason = recompute_next_sync(
+        db, device, state, cfg,
+        now=now,
+        power_source=power_source,
+        display=display,
+        ota=ota,
+        card_prefetch_enabled=card_prefetch_enabled,
     )
-    state.next_sync_at = next_at; state.next_sync_reason = next_reason
 
     response = {
         "protocol": 1, "request_id": payload.get("request_id") or "srv-" + now.strftime("%Y%m%d%H%M%S"),

@@ -6,6 +6,7 @@ import { CropDialog } from '../CropDialog'
 import { useToast } from '../../context/ToastContext'
 import { api, errorMessage } from '../../lib/api'
 import { normalizeCropRect } from '../../lib/crop'
+import { DEFAULT_DITHER } from '../../lib/dither'
 import type { ConfigPreviewResult, MediaDetail, PhotoPreset, PhotoPresetCrop, PhotoPresetRecipe, PhotoPresetResponse } from '../../lib/types'
 
 type Rotation = 0 | 90 | 180 | 270
@@ -38,9 +39,26 @@ export default function PhotoCropSheet({ assetId, editable, initialOrientation, 
   const [orientation, setOrientation] = useState<Rotation>(initialOrientation)
   const [key, setKey] = useState(0)
   const savedRecipe = preset?.recipe
+  const savedCrop = normalizeCropRect(savedRecipe?.edit.crop)
+  const savedRawRotate = savedRecipe?.edit.rotate
+  const savedRotate: Rotation = savedRawRotate === 90 || savedRawRotate === 180 || savedRawRotate === 270 ? savedRawRotate : 0
+  const savedFlipH = !!savedRecipe?.edit.flip_h
+  const savedFlipV = !!savedRecipe?.edit.flip_v
+  const savedOrientation: Rotation =
+    savedRecipe?.orientation_deg === 0 || savedRecipe?.orientation_deg === 90 || savedRecipe?.orientation_deg === 180 || savedRecipe?.orientation_deg === 270
+      ? savedRecipe.orientation_deg
+      : initialOrientation
+  const cropEqual =
+    (!crop && !savedCrop) ||
+    (!!crop &&
+      !!savedCrop &&
+      Math.abs(crop.x - savedCrop.x) < 1e-6 &&
+      Math.abs(crop.y - savedCrop.y) < 1e-6 &&
+      Math.abs(crop.w - savedCrop.w) < 1e-6 &&
+      Math.abs(crop.h - savedCrop.h) < 1e-6)
   const hasCrop = !!crop && (crop.x > 0.000001 || crop.y > 0.000001 || crop.w < 0.999999 || crop.h < 0.999999)
-  const changed = hasCrop || rotate !== 0 || flipH || flipV
-  const recipeChanged = changed || (!!savedRecipe && (savedRecipe.edit.crop || null) !== null)
+  const hasTransform = hasCrop || rotate !== 0 || flipH || flipV
+  const recipeChanged = !cropEqual || rotate !== savedRotate || flipH !== savedFlipH || flipV !== savedFlipV || (hasTransform && orientation !== savedOrientation)
 
   useEffect(() => {
     let alive = true
@@ -63,7 +81,7 @@ export default function PhotoCropSheet({ assetId, editable, initialOrientation, 
     return () => { alive = false; ac.abort() }
   }, [assetId, initialOrientation])
 
-  const params = useMemo(() => ({ crop, rotate, flip_h: flipH, flip_v: flipV, orientation }), [crop, rotate, flipH, flipV, orientation])
+  const params = useMemo(() => ({ crop, rotate, flip_h: flipH, flip_v: flipV, orientation_deg: orientation }), [crop, rotate, flipH, flipV, orientation])
   useEffect(() => {
     if (!photo) return
     const ac = new AbortController()
@@ -82,17 +100,13 @@ export default function PhotoCropSheet({ assetId, editable, initialOrientation, 
       }
     }, 200)
     return () => { window.clearTimeout(timer); ac.abort() }
-  }, [assetId, photo, params, orientation, savedRecipe])
+  }, [assetId, photo, params])
 
   async function save() {
-    if (!photo || !editable || saving || (!recipeChanged && !hasCrop)) return
-    if (savedRecipe && savedRecipe.orientation_deg !== initialOrientation && changed) {
-      setError('这张照片已有另一种屏幕方向的裁切，无法直接覆盖。请先恢复原图，或使用对应摆放方向的设备。')
-      return
-    }
+    if (!photo || !editable || saving || !recipeChanged) return
     const fallback: PhotoPresetRecipe = {
-      orientation_deg: initialOrientation, dither: 'floyd_steinberg', strength: 1, palette_id: 'e6_default', auto_enhance: true,
-      template_params: { fit_mode: 'contain', matte_color: 'paper' },
+      orientation_deg: orientation, dither: DEFAULT_DITHER, strength: 1, palette_id: 'e6_default', auto_enhance: false,
+      template_params: { fit_mode: 'cover', matte_color: 'paper' },
       edit: { brightness: 0, contrast: 0, saturation: 0, sharpness: 0 },
     }
     const next = savedRecipe || fallback
@@ -101,10 +115,16 @@ export default function PhotoCropSheet({ assetId, editable, initialOrientation, 
     try {
       const res = await api.put<{ preset: PhotoPreset }>(`/media/${assetId}/photo-preset`, {
         name: preset?.name || '照片构图', note: preset?.note || '', expected_version: preset?.version,
-        recipe: { ...next, orientation_deg: changed ? orientation : next.orientation_deg, edit: changed ? { ...next.edit, crop, rotate, flip_h: flipH, flip_v: flipV } : { ...next.edit, crop: null } },
+        recipe: {
+          ...next,
+          orientation_deg: hasTransform ? orientation : initialOrientation,
+          edit: hasTransform
+            ? { ...next.edit, crop, rotate, flip_h: flipH, flip_v: flipV }
+            : { ...next.edit, crop: null, rotate: 0, flip_h: false, flip_v: false },
+        },
       })
       setPreset(res.preset)
-      toast.success(changed ? '裁切已保存' : '裁切已清除', changed ? '原图保留，后续用同一账号添加这张照片时会沿用新构图。' : '现在采用完整的原图构图。')
+      toast.success(hasTransform ? '裁切已保存' : '裁切已清除', hasTransform ? '原图保留，后续用同一账号添加这张照片时会沿用新构图。' : '现在采用完整的原图构图。')
       setKey((v) => v + 1)
       onSaved()
       onClose()
@@ -125,8 +145,8 @@ export default function PhotoCropSheet({ assetId, editable, initialOrientation, 
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="primary" disabled={!photo || !editable || !valid} onClick={() => setCropOpen(true)}><Crop className="size-4" aria-hidden="true" />选择裁切</Button>
           <Button size="sm" variant="secondary" disabled={!photo || !editable || busy} onClick={() => setRotate((v) => ((v + 90) % 360) as Rotation)}><RotateCw className="size-4" aria-hidden="true" />顺时针转正</Button>
-          <Button size="sm" variant="secondary" disabled={!photo || !editable || busy || (!changed && !hasCrop)} onClick={() => { setCrop(null); setRotate(0); setFlipH(false); setFlipV(false) }}><Undo2 className="size-4" aria-hidden="true" />恢复原图</Button>
-          <Button size="sm" variant="primary" loading={saving} disabled={!photo || !editable || busy || (!changed && !hasCrop)} onClick={() => void save()}>保存裁切</Button>
+          <Button size="sm" variant="secondary" disabled={!photo || !editable || busy || !hasTransform} onClick={() => { setCrop(null); setRotate(0); setFlipH(false); setFlipV(false); setOrientation(initialOrientation) }}><Undo2 className="size-4" aria-hidden="true" />恢复原图</Button>
+          <Button size="sm" variant="primary" loading={saving} disabled={!photo || !editable || busy || !recipeChanged} onClick={() => void save()}>保存裁切</Button>
         </div>
         <p className="text-xs text-muted">只更新这张照片的成片构图，不修改原图。保存后，下次用同一账号的网页或 App 添加这张照片时，会沿用构图。</p>
       </div>

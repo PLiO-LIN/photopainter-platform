@@ -4,14 +4,15 @@ import json
 import os
 import re
 import shutil
-import ssl
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
+from cryptography import x509
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit
@@ -34,18 +35,10 @@ from ..services.netguard import URISafetyError, validate_public_url
 from ..services.settings import SYSTEM_SETTINGS_DEFAULTS, get_all_system_settings, get_setting, set_setting, validate_system_settings_patch
 from ..services.storage import COSDriver, LocalDriver, StagedFile, active_backend, ensure_local_backend, get_driver, store_files
 from ..services.templates import TEMPLATE_MAP
+from ..ws_hub import hub
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 ALL_SCOPES = {"*", "mcp", "devices:read", "devices:write", "takeover:write", "media:read", "media:write", "chat"}
-
-
-def _online(state: DeviceState | None) -> bool:
-    if state is None or state.last_seen_at is None:
-        return False
-    ls = state.last_seen_at
-    if ls.tzinfo is None:
-        ls = ls.replace(tzinfo=timezone.utc)
-    return utcnow() - ls <= timedelta(seconds=90)
 
 
 # ------------------------- usage & health -------------------------
@@ -53,27 +46,98 @@ def _online(state: DeviceState | None) -> bool:
 
 @router.get("/usage")
 def usage(admin: User = Depends(require_session_admin), db: Session = Depends(get_db)):
-    users = list(db.scalars(select(User)))
-    devices = list(db.scalars(select(Device)))
-    states = {s.device_id: s for s in db.scalars(select(DeviceState))}
-    quotas = list(db.scalars(select(UserStorageUsage)))
-    assets = list(db.scalars(select(MediaAsset).where(MediaAsset.status != "purged")))
-    active_objs = list(db.scalars(select(StorageObject).where(StorageObject.state == "active")))
-    by_cat: dict[str, int] = {}
-    for o in active_objs:
-        by_cat[o.category] = by_cat.get(o.category, 0) + (o.size_bytes or 0)
-    for u in quotas:
-        for k, v in (u.by_category or {}).items():
-            pass
+    user_row = db.execute(
+        select(
+            func.count(User.id).label("total"),
+            func.coalesce(func.sum(case((User.status == "active", 1), else_=0)), 0).label("active"),
+            func.coalesce(func.sum(case((User.role == "super_admin", 1), else_=0)), 0).label("admins"),
+            func.coalesce(func.sum(case((User.quota_bytes == -1, 1), else_=0)), 0).label("unlimited"),
+        )
+    ).one()
+    user_total = int(user_row.total or 0)
+    user_active = int(user_row.active or 0)
+    user_admins = int(user_row.admins or 0)
+    unlimited_users = int(user_row.unlimited or 0)
+
+    device_rows = list(db.execute(select(Device.id, Device.status)))
+    devices_total = len(device_rows)
+    devices_online = sum(1 for row in device_rows if hub.online(row.id))
+    devices_active = sum(1 for row in device_rows if row.status == "active")
+    devices_pending = sum(1 for row in device_rows if row.status == "pending")
+    devices_disabled = sum(1 for row in device_rows if row.status == "disabled")
+    devices_unbound = sum(1 for row in device_rows if row.status in ("unbound", "revoked"))
+
+    media_row = db.execute(
+        select(
+            func.count(MediaAsset.id).label("assets"),
+            func.coalesce(func.sum(case((MediaAsset.media_type == "image", 1), else_=0)), 0).label("images"),
+            func.coalesce(func.sum(case((MediaAsset.media_type == "audio", 1), else_=0)), 0).label("audio"),
+            func.coalesce(func.sum(MediaAsset.original_bytes), 0).label("total_bytes"),
+        ).where(MediaAsset.status != "purged")
+    ).one()
+
+    cat_rows = list(
+        db.execute(
+            select(
+                StorageObject.category,
+                func.coalesce(func.sum(StorageObject.size_bytes), 0).label("bytes"),
+            )
+            .where(StorageObject.state == "active")
+            .group_by(StorageObject.category)
+        )
+    )
+    by_cat = {str(r.category): int(r.bytes or 0) for r in cat_rows}
+    used_bytes = sum(by_cat.values())
+
+    default_quota = int(get_setting(db, "default_user_quota_bytes") or 0)
+    quota_rows = list(
+        db.execute(
+            select(UserStorageUsage.total_bytes, UserStorageUsage.reserved_bytes, User.quota_bytes)
+            .outerjoin(User, User.id == UserStorageUsage.user_id)
+        )
+    )
+    reserved_bytes = sum(int(r.reserved_bytes or 0) for r in quota_rows)
+    accounted_bytes = sum(int(r.total_bytes or 0) for r in quota_rows)
+    over_80 = 0
+    for r in quota_rows:
+        used = int(r.total_bytes or 0)
+        if used <= 0:
+            continue
+        limit = default_quota if r.quota_bytes is None else int(r.quota_bytes)
+        if limit > 0 and (used / limit) >= 0.8:
+            over_80 += 1
+
     jobs = list(db.scalars(select(AiGenerationJob).order_by(AiGenerationJob.created_at.desc()).limit(20)))
     open_alerts = int(db.scalar(select(func.count()).select_from(DeviceAlert).where(DeviceAlert.status == "open")) or 0)
-    pending_configs = sum(1 for d in devices if d.status == "active" and (lambda s, c: s is not None and s.config_applied_version < 1)(states.get(d.id), None))
     return {
-        "users": {"total": len(users), "active": sum(1 for u in users if u.status == "active"), "disabled": sum(1 for u in users if u.status != "active"), "admins": sum(1 for u in users if u.role == "super_admin")},
-        "devices": {"total": len(devices), "online": sum(1 for d in devices if _online(states.get(d.id))), "active": sum(1 for d in devices if d.status == "active"), "pending": sum(1 for d in devices if d.status == "pending"), "disabled": sum(1 for d in devices if d.status == "disabled"), "unbound": sum(1 for d in devices if d.status in ("unbound", "revoked"))},
-        "media": {"assets": len(assets), "images": sum(1 for a in assets if a.media_type == "image"), "audio": sum(1 for a in assets if a.media_type == "audio"), "total_bytes": sum(a.original_bytes or 0 for a in assets)},
-        "storage": {"used_bytes": sum(o.size_bytes or 0 for o in active_objs), "reserved_bytes": sum(u.reserved_bytes or 0 for u in quotas), "by_category": by_cat, "accounted_bytes": sum(u.total_bytes or 0 for u in quotas), "soft_limit_bytes": int(get_setting(db, "storage_soft_limit_bytes") or 0), "safety_margin_bytes": int(get_setting(db, "storage_safety_margin_bytes") or 0), "quota_users": len(quotas), "unlimited_users": sum(1 for u in users if u.quota_bytes == -1), "over_80_percent": sum(1 for u in quotas if (u.total_bytes or 0) > 0 and (u.total_bytes / max(1, quota_service.effective_limit(db, next((x for x in users if x.id == u.user_id), None))) if quota_service.effective_limit(db, next((x for x in users if x.id == u.user_id), None)) > 0 else 0) >= 0.8)},
-        "jobs": {"queued": sum(1 for j in jobs if j.status == "queued"), "running": sum(1 for j in jobs if j.status == "running"), "failed": sum(1 for j in jobs if j.status == "failed"), "recent": [{"id": j.id, "kind": j.kind, "status": j.status, "created_at": iso(j.created_at)} for j in jobs[:10]]},
+        "users": {"total": user_total, "active": user_active, "disabled": user_total - user_active, "admins": user_admins},
+        "devices": {
+            "total": devices_total, "online": devices_online, "active": devices_active,
+            "pending": devices_pending, "disabled": devices_disabled, "unbound": devices_unbound,
+        },
+        "media": {
+            "assets": int(media_row.assets or 0),
+            "images": int(media_row.images or 0),
+            "audio": int(media_row.audio or 0),
+            "total_bytes": int(media_row.total_bytes or 0),
+        },
+        "storage": {
+            "used_bytes": used_bytes,
+            "reserved_bytes": reserved_bytes,
+            "by_category": by_cat,
+            "accounted_bytes": accounted_bytes,
+            "soft_limit_bytes": int(get_setting(db, "storage_soft_limit_bytes") or 0),
+            "safety_margin_bytes": int(get_setting(db, "storage_safety_margin_bytes") or 0),
+            "quota_users": len(quota_rows),
+            "unlimited_users": unlimited_users,
+            "over_80_percent": over_80,
+        },
+        "jobs": {
+            "queued": sum(1 for j in jobs if j.status == "queued"),
+            "running": sum(1 for j in jobs if j.status == "running"),
+            "failed": sum(1 for j in jobs if j.status == "failed"),
+            "recent": [{"id": j.id, "kind": j.kind, "status": j.status, "created_at": iso(j.created_at)} for j in jobs[:10]],
+        },
         "alerts_open": open_alerts, "generated_at": iso(utcnow()),
     }
 
@@ -83,10 +147,13 @@ def _tls_info() -> dict:
     if not p or not os.path.isfile(p):
         return {"configured": bool(p), "readable": False, "days_remaining": None}
     try:
-        cert = ssl._ssl._test_decode_cert(p)  # type: ignore[attr-defined]
-        not_after = cert.get("notAfter")
-        dt = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
-        return {"configured": True, "readable": True, "not_after": iso(dt), "days_remaining": round((dt - utcnow()).total_seconds() / 86400, 2)}
+        cert = x509.load_pem_x509_certificate(Path(p).read_bytes())
+        dt = cert.not_valid_after_utc if hasattr(cert, "not_valid_after_utc") else cert.not_valid_after.replace(tzinfo=timezone.utc)
+        days = round((dt - utcnow()).total_seconds() / 86400, 2)
+        return {
+            "configured": True, "readable": True, "not_after": iso(dt),
+            "days_remaining": days, "expiring_soon": bool(days < 2), "expired": bool(days <= 0),
+        }
     except Exception:
         return {"configured": True, "readable": False, "days_remaining": None}
 

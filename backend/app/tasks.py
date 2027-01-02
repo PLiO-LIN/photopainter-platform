@@ -18,11 +18,12 @@ from .errors import APIError
 from .models import (
     AiGenerationJob, AudioDelivery, AuditLog, DeviceCommand, DeviceEnrollment, DeviceInvitation,
     DevicePlayHistory, DeviceSyncCache, DeviceSyncLog, DeviceTelemetry, DeviceTelemetryHourly,
-    MediaAsset, StorageReservation, TakeoverEvent, User, VoiceClip, utcnow,
+    MediaAsset, StorageReservation, TakeoverEvent, User, VoiceClip, WebhookDelivery, utcnow,
 )
-from .services import intelligence
+from .services import device_sync, intelligence
 from .services.media import create_image_asset
 from .services.storage import object_delete_files, purge_media
+from .ws_hub import publish_notify
 
 logger = logging.getLogger("photopainter.tasks")
 
@@ -66,6 +67,8 @@ def run_generation_job(self, job_id: str) -> dict:
                     db.add(ev); db.flush(); takeover_id = ev.id
             audit(db, action="ai.generate.complete", resource_type="ai_job", resource_id=job.id, user_id=user.id, details={"asset_id": asset.id, "device_id": job.device_id, "takeover_id": takeover_id, "model": out.get("model")})
             db.commit()
+            if takeover_id and job.device_id:
+                publish_notify(job.device_id, "plan_updated")
             return {"ok": True, "job_id": job.id, "asset_id": asset.id, "takeover_id": takeover_id}
         except APIError as exc:
             db.rollback()
@@ -137,6 +140,8 @@ def cleanup_expired(self) -> dict:
         r = db.execute(delete(DeviceSyncLog).where(DeviceSyncLog.occurred_at < now - timedelta(days=30))); result["sync_logs_deleted"] = r.rowcount or 0
         r = db.execute(delete(DevicePlayHistory).where(DevicePlayHistory.started_at < now - timedelta(days=90))); result["play_history_deleted"] = r.rowcount or 0
         r = db.execute(delete(AuditLog).where(AuditLog.created_at < now - timedelta(days=180))); result["audit_deleted"] = r.rowcount or 0
+        r = db.execute(delete(WebhookDelivery).where(WebhookDelivery.received_at < now - timedelta(days=30))); result["webhook_deliveries_deleted"] = r.rowcount or 0
+        result.update(device_sync.sweep_device_health_alerts(db, now))
         # Trash auto-purge: objects are removed after the 14-day (or configured) retention.
         trashed = list(db.scalars(select(MediaAsset).where(MediaAsset.status == "trashed", MediaAsset.purge_after.is_not(None), MediaAsset.purge_after < now).limit(200)))
         purge_files = []

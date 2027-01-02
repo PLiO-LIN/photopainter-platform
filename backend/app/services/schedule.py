@@ -102,11 +102,12 @@ def compute_next_sync(
         floor = now_utc + timedelta(minutes=max(1, min_refresh)) if reason != "poll_check" else now_utc + timedelta(minutes=max(1, min(min_refresh, poll or min_refresh)))
         if next_utc < floor:
             next_utc = floor
-    # DND: postpone quiet candidates to the end of DND. Critical events are not modelled in this pure helper.
-    local_next = next_utc.astimezone(tz)
-    if in_dnd(local_next, dnd):
-        shifted = dnd_end_after(local_next, dnd).astimezone(timezone.utc)
-        next_utc = shifted
+    # DND: postpone quiet candidates to the end of DND. Urgent action_pending and OTA keep immediate timing.
+    if reason not in ("action_pending", "ota"):
+        local_next = next_utc.astimezone(tz)
+        if in_dnd(local_next, dnd):
+            shifted = dnd_end_after(local_next, dnd).astimezone(timezone.utc)
+            next_utc = shifted
     return next_utc, reason
 
 

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "cloud_config.h"
 #include "cloud_crypto.h"
@@ -73,9 +74,10 @@ bool cloud_ota_parse_and_verify(const cJSON *ota, cloud_ota_offer_t *out,
         return fail(err, err_size, "OTA_SIGNATURE_ALG");
     }
 
-    uint8_t manifest[2048];
+    constexpr size_t kManifestCap = 2048;
+    std::vector<uint8_t> manifest(kManifestCap);
     size_t manifest_len = 0;
-    if (!cloud_b64url_decode(manifest_b64, strlen(manifest_b64), manifest, sizeof(manifest),
+    if (!cloud_b64url_decode(manifest_b64, strlen(manifest_b64), manifest.data(), manifest.size(),
                              &manifest_len) ||
         manifest_len == 0) {
         return fail(err, err_size, "OTA_MANIFEST_ENCODING");
@@ -94,12 +96,12 @@ bool cloud_ota_parse_and_verify(const cJSON *ota, cloud_ota_offer_t *out,
         !cloud_crypto_init()) {
         return fail(err, err_size, "OTA_CRYPTO_INIT");
     }
-    if (!cloud_ecdsa_p256_verify(raw_key, sizeof(raw_key), manifest, manifest_len, signature,
+    if (!cloud_ecdsa_p256_verify(raw_key, sizeof(raw_key), manifest.data(), manifest_len, signature,
                                  signature_len)) {
         return fail(err, err_size, "OTA_SIGNATURE_INVALID");
     }
 
-    std::string json((const char *)manifest, manifest_len);
+    std::string json((const char *)manifest.data(), manifest_len);
     cJSON *root = cJSON_ParseWithLength(json.c_str(), json.size());
     if (root == nullptr || !cJSON_IsObject(root)) {
         cJSON_Delete(root);
@@ -143,16 +145,17 @@ bool cloud_ota_parse_and_verify(const cJSON *ota, cloud_ota_offer_t *out,
     /* Enforce the exact canonical 9-field JSON.  Reconstructing from validated
      * typed values guarantees sorted keys, no whitespace, no extra fields, and
      * exact integer/boolean spelling. */
-    char canonical[1024];
-    int n = snprintf(canonical, sizeof(canonical),
+    constexpr size_t kCanonicalCap = 1024;
+    std::string canonical(kCanonicalCap, '\0');
+    int n = snprintf(canonical.data(), canonical.size(),
                      "{\"force\":%s,\"format\":\"%s\",\"hardware_model\":\"%s\","
                      "\"min_battery_percent\":%d,\"partition\":\"%s\","
                      "\"require_charging\":%s,\"sha256\":\"%s\",\"size\":%d,"
                      "\"version\":\"%s\"}",
                      force ? "true" : "false", format, hardware, min_battery, partition,
                      require_charging ? "true" : "false", sha256, size, version);
-    if (n <= 0 || (size_t)n >= sizeof(canonical) || (size_t)n != manifest_len ||
-        memcmp(canonical, manifest, manifest_len) != 0) {
+    if (n <= 0 || (size_t)n >= canonical.size() || (size_t)n != manifest_len ||
+        memcmp(canonical.data(), manifest.data(), manifest_len) != 0) {
         cJSON_Delete(root);
         return fail(err, err_size, "OTA_MANIFEST_NOT_CANONICAL");
     }

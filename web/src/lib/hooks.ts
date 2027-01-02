@@ -163,6 +163,28 @@ export function usePolling(fn: () => void, ms: number, enabled = true): void {
   }, [ms, enabled])
 }
 
+/** Re-runs `reload` when the tab/WebView returns to foreground after `minIntervalMs`. */
+export function useVisibilityReload(reload: () => void, minIntervalMs = 15000, enabled = true): void {
+  const reloadRef = useRef(reload)
+  const lastAtRef = useRef(0)
+  useEffect(() => {
+    reloadRef.current = reload
+  })
+  useEffect(() => {
+    if (!enabled) return
+    lastAtRef.current = Date.now()
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - lastAtRef.current < minIntervalMs) return
+      lastAtRef.current = now
+      reloadRef.current()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [minIntervalMs, enabled])
+}
+
 /** Locks body scroll while a modal / sheet is open. */
 export function useBodyScrollLock(locked: boolean): void {
   useEffect(() => {

@@ -276,6 +276,7 @@ public class MainActivity extends Activity {
             if (view != webView) {
                 return;
             }
+            updateZoomPolicy(url);
             if (url == null || !isAppUrl(Uri.parse(url))) {
                 // Internal chrome-error:// pages and blank pages must not clear
                 // the error surface or reset the failure flag.
@@ -297,6 +298,7 @@ public class MainActivity extends Activity {
             if (view != webView) {
                 return;
             }
+            updateZoomPolicy(url);
             progressBar.setVisibility(View.GONE);
             boolean ok = !mainFrameFailed && url != null && isAppUrl(Uri.parse(url));
             if (ok) {
@@ -373,6 +375,22 @@ public class MainActivity extends Activity {
         }
         openExternal(uri);
         return true;
+    }
+
+    private void updateZoomPolicy(String url) {
+        if (webView == null) {
+            return;
+        }
+        boolean allowZoom = false;
+        if (url != null) {
+            Uri uri = Uri.parse(url);
+            String path = uri.getPath();
+            allowZoom = isAppUrl(uri) && path != null && path.endsWith("/original");
+        }
+        WebSettings ws = webView.getSettings();
+        ws.setSupportZoom(allowZoom);
+        ws.setBuiltInZoomControls(allowZoom);
+        ws.setDisplayZoomControls(false);
     }
 
     private boolean isAppUrl(Uri uri) {
@@ -718,48 +736,64 @@ public class MainActivity extends Activity {
 
     private void downloadToDevice(String url, String filename, String mimetype,
                                   String cookies, String userAgent) throws Exception {
-        URL target = new URL(url);
-        if (!isAppUrl(Uri.parse(target.toString()))) {
-            throw new IOException("untrusted download URL");
-        }
-        HttpURLConnection conn = (HttpURLConnection) target.openConnection();
-        try {
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setUseCaches(false);
-            conn.setRequestProperty("Accept-Encoding", "identity");
-            conn.setRequestProperty("Referer", AppRuntimeConfig.BASE_URL);
-            if (cookies != null && !cookies.isEmpty()) {
-                conn.setRequestProperty("Cookie", cookies);
+        URL current = new URL(url);
+        for (int hop = 0; hop <= 3; hop++) {
+            if (!isAppUrl(Uri.parse(current.toString()))) {
+                throw new IOException("untrusted download URL");
             }
-            if (userAgent != null && !userAgent.isEmpty()) {
-                conn.setRequestProperty("User-Agent", userAgent);
-            }
-            int code = conn.getResponseCode();
-            if (code != HttpURLConnection.HTTP_OK) {
-                throw new IOException("HTTP " + code);
-            }
-            URL finalUrl = conn.getURL();
-            if (finalUrl == null || !isAppUrl(Uri.parse(finalUrl.toString()))) {
-                throw new IOException("untrusted redirect");
-            }
-            long contentLength = conn.getContentLengthLong();
-            if (contentLength > MAX_DOWNLOAD_BYTES) {
-                throw new IOException("file too large");
-            }
-            String mime = mimetype == null || mimetype.trim().isEmpty() || mimetype.startsWith("text/")
-                    ? guessMime(filename) : mimetype;
-            try (InputStream in = new BufferedInputStream(conn.getInputStream())) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    QDownloads.save(MainActivity.this, in, filename, mime);
-                } else {
-                    saveIntoAppDownloads(in, filename);
+            HttpURLConnection conn = (HttpURLConnection) current.openConnection();
+            try {
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Accept-Encoding", "identity");
+                conn.setRequestProperty("Referer", AppRuntimeConfig.BASE_URL);
+                if (cookies != null && !cookies.isEmpty()) {
+                    conn.setRequestProperty("Cookie", cookies);
                 }
+                if (userAgent != null && !userAgent.isEmpty()) {
+                    conn.setRequestProperty("User-Agent", userAgent);
+                }
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307
+                        || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.isEmpty() || hop == 3) {
+                        throw new IOException("invalid redirect");
+                    }
+                    URL next = new URL(current, location);
+                    if (!isAppUrl(Uri.parse(next.toString()))) {
+                        throw new IOException("untrusted redirect");
+                    }
+                    current = next;
+                    continue;
+                }
+                if (code != HttpURLConnection.HTTP_OK) {
+                    throw new IOException("HTTP " + code);
+                }
+                long contentLength = conn.getContentLengthLong();
+                if (contentLength > MAX_DOWNLOAD_BYTES) {
+                    throw new IOException("file too large");
+                }
+                String mime = mimetype == null || mimetype.trim().isEmpty() || mimetype.startsWith("text/")
+                        ? guessMime(filename) : mimetype;
+                try (InputStream in = new BufferedInputStream(conn.getInputStream())) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        QDownloads.save(MainActivity.this, in, filename, mime);
+                    } else {
+                        saveIntoAppDownloads(in, filename);
+                    }
+                }
+                return;
+            } finally {
+                conn.disconnect();
             }
-        } finally {
-            conn.disconnect();
         }
+        throw new IOException("too many redirects");
     }
 
     private String guessMime(String filename) {

@@ -48,10 +48,13 @@ async def lifespan(app: FastAPI):
         # A prewarm problem must never prevent the API from serving requests;
         # the lazy tables will still be built on the first preview.
         logger.exception("E6 prewarm failed")
+    if settings.app_env != "test":
+        await hub.start_redis_listener()
     logger.info("PhotoPainter %s started (env=%s)", settings.app_version, settings.app_env)
     try:
         yield
     finally:
+        await hub.stop_redis_listener()
         engine.dispose()
 
 

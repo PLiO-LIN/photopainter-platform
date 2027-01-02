@@ -19,7 +19,7 @@ import { DeviceGuideModal } from '../components/device/DeviceGuideModal'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
 import { cx } from '../lib/format'
-import { useAsync, useDocumentTitle } from '../lib/hooks'
+import { useAsync, useDocumentTitle, useVisibilityReload } from '../lib/hooks'
 import { devicePresence, nextWakeLabel, presenceLabel } from '../lib/devicePresence'
 import type { ActionMessage, DeviceSummary } from '../lib/types'
 
@@ -31,6 +31,7 @@ export default function DevicesPage() {
   const [voiceBusyId, setVoiceBusyId] = useState<string | null>(null)
 
   const devicesQ = useAsync((signal) => api.get<{ items: DeviceSummary[]; count: number }>('/devices', { signal }), 'devices-list')
+  useVisibilityReload(devicesQ.reload)
   const devices = useMemo(() => devicesQ.data?.items ?? [], [devicesQ.data])
 
   async function syncNow(d: DeviceSummary) {

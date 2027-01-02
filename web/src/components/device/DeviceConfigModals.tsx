@@ -194,87 +194,95 @@ export function DeviceDisplayModal({
   })
   const previewSeqRef = useRef(0)
   const finalSeqRef = useRef(0)
-  const pendingDisplayRef = useRef<DeviceSettings['display'] | null>(null)
-  const pendingAssetRef = useRef('')
-  const dirtyRef = useRef(false)
-  const draftInFlightRef = useRef(false)
   const lastDraftAtRef = useRef(0)
+  const draftTimerRef = useRef<number | null>(null)
   const finalTimerRef = useRef<number | null>(null)
+  const draftAcRef = useRef<AbortController | null>(null)
+  const finalAcRef = useRef<AbortController | null>(null)
 
-  // Final full-resolution request after the sliders settle.
+  // Event-driven leading/throttled half-resolution draft + debounced full render.
+  // Aborts stale requests cleanly on every edit and when the modal closes.
   useEffect(() => {
     if (!open || !draft) return
     const seq = ++previewSeqRef.current
-    pendingDisplayRef.current = draft.display
-    pendingAssetRef.current = sampleAssetId
-    dirtyRef.current = true
+    const display = draft.display
+    const asset = sampleAssetId
     setPreview((prev) => ({ loading: true, result: prev.result, error: null }))
-    if (finalTimerRef.current !== null) window.clearTimeout(finalTimerRef.current)
-    finalTimerRef.current = window.setTimeout(async () => {
-      finalTimerRef.current = null
-      const display = pendingDisplayRef.current
-      if (!display) return
-      dirtyRef.current = false
-      try {
-        const res = await api.post<ConfigPreviewResult>(
-          `/devices/${deviceId}/config/preview`,
-          {
-            settings: { display },
-            asset_id: pendingAssetRef.current || undefined,
-            include_original: true,
-            draft: false,
-          },
-        )
-        if (seq !== previewSeqRef.current) return
-        finalSeqRef.current = seq
-        setPreview({ loading: false, result: res, error: null })
-      } catch (err) {
-        if (seq !== previewSeqRef.current) return
-        setPreview((prev) => ({ loading: false, result: prev.result, error: errorMessage(err) }))
-      }
-    }, 380)
-    return () => {
-      if (finalTimerRef.current !== null) {
-        window.clearTimeout(finalTimerRef.current)
-        finalTimerRef.current = null
-      }
-    }
-  }, [open, deviceId, previewKey, draft, sampleAssetId])
 
-  // Leading/throttled half-resolution draft while dragging. It never cancels
-  // the final full render; stale draft responses are ignored by sequence.
-  useEffect(() => {
-    if (!open) return
-    const interval = window.setInterval(async () => {
-      if (!dirtyRef.current || draftInFlightRef.current) return
-      const now = performance.now()
-      if (now - lastDraftAtRef.current < 80) return
-      const display = pendingDisplayRef.current
-      if (!display) return
-      const seq = previewSeqRef.current
-      draftInFlightRef.current = true
-      lastDraftAtRef.current = now
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current)
+      draftTimerRef.current = null
+    }
+    if (finalTimerRef.current !== null) {
+      window.clearTimeout(finalTimerRef.current)
+      finalTimerRef.current = null
+    }
+    draftAcRef.current?.abort()
+    finalAcRef.current?.abort()
+
+    const draftDelay = Math.max(0, 80 - (performance.now() - lastDraftAtRef.current))
+    draftTimerRef.current = window.setTimeout(async () => {
+      draftTimerRef.current = null
+      const ac = new AbortController()
+      draftAcRef.current = ac
+      lastDraftAtRef.current = performance.now()
       try {
         const res = await api.post<ConfigPreviewResult>(
           `/devices/${deviceId}/config/preview`,
           {
             settings: { display },
-            asset_id: pendingAssetRef.current || undefined,
+            asset_id: asset || undefined,
             include_original: false,
             draft: true,
           },
+          { signal: ac.signal },
         )
-        if (seq === previewSeqRef.current && finalSeqRef.current !== seq) {
+        if (!ac.signal.aborted && seq === previewSeqRef.current && finalSeqRef.current !== seq) {
           setPreview((prev) => ({ loading: true, result: res, error: prev.error }))
         }
       } catch {
         // The final request owns error reporting; keep the last good image.
-      } finally {
-        draftInFlightRef.current = false
       }
-    }, 80)
-    return () => window.clearInterval(interval)
-  }, [open, deviceId])
+    }, draftDelay)
+
+    finalTimerRef.current = window.setTimeout(async () => {
+      finalTimerRef.current = null
+      draftAcRef.current?.abort()
+      const ac = new AbortController()
+      finalAcRef.current = ac
+      try {
+        const res = await api.post<ConfigPreviewResult>(
+          `/devices/${deviceId}/config/preview`,
+          {
+            settings: { display },
+            asset_id: asset || undefined,
+            include_original: true,
+            draft: false,
+          },
+          { signal: ac.signal },
+        )
+        if (ac.signal.aborted || seq !== previewSeqRef.current) return
+        finalSeqRef.current = seq
+        setPreview({ loading: false, result: res, error: null })
+      } catch (err) {
+        if (ac.signal.aborted || seq !== previewSeqRef.current) return
+        setPreview((prev) => ({ loading: false, result: prev.result, error: errorMessage(err) }))
+      }
+    }, 380)
+
+    return () => {
+      if (draftTimerRef.current !== null) {
+        window.clearTimeout(draftTimerRef.current)
+        draftTimerRef.current = null
+      }
+      if (finalTimerRef.current !== null) {
+        window.clearTimeout(finalTimerRef.current)
+        finalTimerRef.current = null
+      }
+      draftAcRef.current?.abort()
+      finalAcRef.current?.abort()
+    }
+  }, [open, deviceId, previewKey, draft, sampleAssetId])
 
   if (!draft || !config) return null
 
@@ -786,7 +794,7 @@ export function DeviceScheduleModal({
                 >
                   {config.options.sleep_poll_options.map((m) => (
                     <option key={m} value={m}>
-                      {m === 0 ? '保持长连接' : `每 ${m} 分钟`}
+                      {m === 0 ? '关闭额外轮询（仅按换图周期唤醒）' : `每 ${m} 分钟`}
                     </option>
                   ))}
                 </Select>

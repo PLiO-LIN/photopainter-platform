@@ -1001,7 +1001,7 @@ bool cloud_voice_start(uint8_t volume_0_100) {
     static CloudBoard *board = new CloudBoard();
     Board::InjectInstance(board);
 
-    s_volume = volume_0_100 == 0 ? 55 : volume_0_100;
+    s_volume = volume_0_100 > 100 ? 100 : volume_0_100;
     s_queue = xQueueCreate(kEventQueueLen, sizeof(VoiceEvent));
     if (s_queue == nullptr) {
         ESP_LOGE(TAG, "cloud_voice: could not create event queue");
@@ -1092,8 +1092,9 @@ void cloud_voice_audio_release(void) {
 void cloud_voice_toggle(void) { post_event(VOICE_EVENT_TOGGLE); }
 
 void cloud_voice_set_volume(uint8_t volume_0_100) {
-    s_volume = volume_0_100;
-    if (s_codec != nullptr) s_codec->SetOutputVolume(volume_0_100);
+    uint8_t clamped = volume_0_100 > 100 ? 100 : volume_0_100;
+    s_volume = clamped;
+    if (s_codec != nullptr) s_codec->SetOutputVolume(clamped);
 }
 
 void cloud_voice_get_status(cloud_voice_status_t *out) {

@@ -286,12 +286,23 @@ export default function DeviceDetailPage() {
   useEffect(() => {
     if (!deviceId) return
     const ms = hasInFlightDisplay ? 4000 : 25000
-    const timer = window.setInterval(() => {
+    const refreshAll = () => {
       reloadState()
       reloadDetail()
       reloadQueue()
+    }
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      refreshAll()
     }, ms)
-    return () => window.clearInterval(timer)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshAll()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [deviceId, hasInFlightDisplay, reloadState, reloadDetail, reloadQueue])
 
   useDocumentTitle(detail?.name || '设备')

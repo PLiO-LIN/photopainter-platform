@@ -308,6 +308,15 @@ void clear_acks(void) {
     g_ack_count = 0;
 }
 
+void drop_sent_acks(int sent) {
+    if (sent <= 0) return;
+    if (sent > g_ack_count) sent = g_ack_count;
+    for (int i = sent; i < g_ack_count; ++i) g_acks[i - sent] = g_acks[i];
+    int new_count = g_ack_count - sent;
+    for (int i = new_count; i < g_ack_count; ++i) g_acks[i].clear();
+    g_ack_count = new_count;
+}
+
 void queue_plan_ack(const char *plan_id, const char *frame_id, const char *status,
                     const char *started_at, const char *completed_at, uint32_t refresh_ms,
                     const char *error_code) {
@@ -477,11 +486,17 @@ bool flush_acks(void) {
     HttpResult r = api_request("POST", "/device/v1/ack", g_token, rid.c_str(), body, 15000, 1);
     cJSON_free(body);
     if (r.status == 200) {
-        if (sent <= g_ack_count) {
-            g_acks[0].clear();
-            for (int i = 1; i < g_ack_count; ++i) g_acks[i - 1] = g_acks[i];
-            g_ack_count -= sent;
-            for (int i = g_ack_count; i < kMaxPendingAcks; ++i) g_acks[i].clear();
+        drop_sent_acks(sent);
+        cJSON *ack_resp = cJSON_Parse(r.body.c_str());
+        if (ack_resp != nullptr) {
+            if (cJSON_IsObject(ack_resp)) {
+                set_rtc_from_server(json_str(ack_resp, "server_time"));
+                int64_t next_epoch = parse_iso_or_zero(json_str(ack_resp, "next_sync_at"));
+                if (next_epoch > 0) {
+                    g_next_sync_epoch = next_epoch;
+                }
+            }
+            cJSON_Delete(ack_resp);
         }
         return true;
     }
@@ -499,7 +514,7 @@ void add_capabilities(cJSON *parent) {
     if (caps == nullptr) return;
     cJSON_AddBoolToObject(caps, "e6r1", true);
     cJSON_AddBoolToObject(caps, "ogg_opus", true);
-    cJSON_AddBoolToObject(caps, "wss_hint", false);
+    cJSON_AddBoolToObject(caps, "wss_hint", true);
     cJSON_AddBoolToObject(caps, "ota", true);
     cJSON_AddNumberToObject(caps, "max_frame_bytes", 192032);
     cJSON_AddNumberToObject(caps, "ota_slot_bytes", (double)g_running_slot_size);
@@ -685,6 +700,11 @@ void apply_config(const cJSON *config) {
             g_request_reboot = true;
             ESP_LOGI(TAG, "voice policy changed (ai=%d mic=%d); restarting to apply audio power state",
                      (int)ns.ai_enabled, (int)ns.audio_mic_enabled);
+        } else if (g_voice_runtime_enabled) {
+            uint8_t voice_vol = ns.audio_speaker_enabled
+                                    ? (uint8_t)(ns.audio_volume > 100 ? 100 : ns.audio_volume)
+                                    : 0;
+            cloud_voice_set_volume(voice_vol);
         }
         cloud_display_set_cache_limit(g_settings.offline_enabled ? g_settings.cache_count : 0);
         queue_config_ack(ver, true, nullptr);
@@ -1290,15 +1310,6 @@ void maybe_rollback_trial(bool force) {
 }
 
 /* ---------------- sync response processing ---------------- */
-
-void drop_sent_acks(int sent) {
-    if (sent <= 0) return;
-    if (sent > g_ack_count) sent = g_ack_count;
-    for (int i = sent; i < g_ack_count; ++i) g_acks[i - sent] = g_acks[i];
-    int new_count = g_ack_count - sent;
-    for (int i = new_count; i < g_ack_count; ++i) g_acks[i].clear();
-    g_ack_count = new_count;
-}
 
 uint32_t fallback_minutes(bool usb) {
     uint32_t m = 60;
@@ -2220,7 +2231,9 @@ void cloud_main_loop(void) {
                     g_last_power_poll_us = now_us;
                     if (power_is_usb() != was_usb) {
                         /* Re-evaluate the USB realtime / battery standby mode
-                         * immediately when the cable is attached or removed. */
+                         * immediately and sync the new power_source schedule
+                         * when the cable is attached or removed. */
+                        g_need_sync = true;
                         restart = true;
                         break;
                     }
@@ -2326,7 +2339,10 @@ void cloud_app_start(void) {
              g_running_partition, (int)g_token_valid, (int)g_trial_pending);
     if (g_voice_runtime_enabled) {
         ESP_LOGI(TAG, "native voice enabled by platform settings (ai=1 mic=1)");
-        cloud_voice_start((uint8_t)(g_settings.audio_volume > 100 ? 100 : g_settings.audio_volume));
+        uint8_t voice_vol = g_settings.audio_speaker_enabled
+                                ? (uint8_t)(g_settings.audio_volume > 100 ? 100 : g_settings.audio_volume)
+                                : 0;
+        cloud_voice_start(voice_vol);
     } else {
         /* Do not start the audio service at all: no wake-word model, no
          * armed microphone, no I2S input clock and no always-awake voice PM

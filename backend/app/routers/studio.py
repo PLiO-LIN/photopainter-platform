@@ -318,7 +318,16 @@ def frame_preview(frame_id: str, download: bool = Query(False), actor: Actor = D
 
 @router.delete("/frames/{frame_id}")
 def delete_frame(frame_id: str, request: Request, actor: Actor = Depends(get_current_actor), db: Session = Depends(get_db)):
+    from ..models import DeviceCardFile
     frame = _owned_frame(db, actor, frame_id)
+    in_card = db.scalar(
+        select(DeviceCardFile.id).where(
+            DeviceCardFile.frame_id == frame.id,
+            DeviceCardFile.status.in_(("queued", "uploading", "stored", "deleting")),
+        ).limit(1)
+    )
+    if in_card is not None:
+        raise APIError(409, "FRAME_IN_CARD_LIBRARY", "该成片正在相框储存卡照片库中，请先从储存卡移除后再删除")
     for st in db.scalars(select(DeviceState).where(DeviceState.current_frame_id == frame.id)):
         st.current_frame_id = None
     for plan in db.scalars(select(DisplayPlan).where(DisplayPlan.frame_id == frame.id)):

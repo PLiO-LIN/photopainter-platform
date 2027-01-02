@@ -109,6 +109,7 @@ def _public_photo_url(obj_id: str | None, db: Session) -> str | None:
 @router.get("/d/{token}")
 def public_device_showcase(token: str, db: Session = Depends(get_db)):
     link, device, owner = _resolve(db, token, "d", consume=True)
+    db.commit()
     now = utcnow()
     # Public photos are owner photos in linked device albums, or the owner's active library when no album is linked.
     linked = [da.album_id for da in db.scalars(select(DeviceAlbum).where(DeviceAlbum.device_id == device.id))]

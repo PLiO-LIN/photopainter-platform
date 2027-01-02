@@ -18,7 +18,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage } from '../lib/api'
 import { cx, fmtTime, greetingWord } from '../lib/format'
-import { useAsync, useDocumentTitle } from '../lib/hooks'
+import { useAsync, useDocumentTitle, useVisibilityReload } from '../lib/hooks'
 import { devicePresence, nextWakeLabel, presenceLabel } from '../lib/devicePresence'
 import type { ActionMessage, DeviceSummary, MediaAsset } from '../lib/types'
 import { Badge, Button, EmptyState, ErrorState, Field, Modal, QuotaMeter, Select } from '../components/ui'
@@ -139,6 +139,7 @@ export default function HomePage() {
   const [airdropOpen, setAirdropOpen] = useState(false)
 
   const devicesQ = useAsync((signal) => api.get<{ items: DeviceSummary[]; count: number }>('/devices', { signal }), 'home-devices')
+  useVisibilityReload(devicesQ.reload)
   const mediaQ = useAsync(
     (signal) => api.get<{ items: MediaAsset[]; next_cursor: string | null }>('/media', { signal, query: { media_type: 'image', status: 'active', limit: 8 } }),
     'home-media',

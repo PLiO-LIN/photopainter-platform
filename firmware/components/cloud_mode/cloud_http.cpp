@@ -108,70 +108,76 @@ esp_err_t do_request(esp_http_client_method_t method, const char *url, const cha
             }
         }
         if (err == ESP_OK) {
-            char buf[4096];
-            size_t total = 0;
-            bool overflow = false;
-            for (;;) {
-                int want = (int)sizeof(buf);
-                if (download) {
-                    size_t remain = expected_size > total ? expected_size - total : 0;
-                    if (remain == 0) {
-                        /* Expected bytes are complete; a well-formed response has no more data.
-                           Read one extra byte to detect an oversized chunked response. */
-                        want = 1;
-                    } else if (remain < sizeof(buf)) {
-                        want = (int)remain;
+            constexpr size_t kChunkBufSize = 4096;
+            char *buf = (char *)malloc(kChunkBufSize);
+            if (buf == nullptr) {
+                err = ESP_ERR_NO_MEM;
+            } else {
+                size_t total = 0;
+                bool overflow = false;
+                for (;;) {
+                    int want = (int)kChunkBufSize;
+                    if (download) {
+                        size_t remain = expected_size > total ? expected_size - total : 0;
+                        if (remain == 0) {
+                            /* Expected bytes are complete; a well-formed response has no more data.
+                               Read one extra byte to detect an oversized chunked response. */
+                            want = 1;
+                        } else if (remain < kChunkBufSize) {
+                            want = (int)remain;
+                        }
+                    } else {
+                        size_t remain = out_cap > total + 1 ? out_cap - total - 1 : 0;
+                        if (remain == 0) {
+                            overflow = true;
+                            break;
+                        }
+                        if (remain < kChunkBufSize) want = (int)remain;
                     }
-                } else {
-                    size_t remain = out_cap > total + 1 ? out_cap - total - 1 : 0;
-                    if (remain == 0) {
-                        overflow = true;
-                        break;
-                    }
-                    if (remain < sizeof(buf)) want = (int)remain;
-                }
-                int n = esp_http_client_read(client, buf, want);
-                if (n < 0) {
-                    err = ESP_FAIL;
-                    break;
-                }
-                if (n == 0) {
-                    break;
-                }
-                total += (size_t)n;
-                if (download) {
-                    if (total > expected_size) {
-                        ESP_LOGE(TAG, "media body exceeded expected size");
-                        err = ESP_ERR_INVALID_SIZE;
-                        break;
-                    }
-                    if (sink && sink((const uint8_t *)buf, (size_t)n, sink_ctx) != ESP_OK) {
+                    int n = esp_http_client_read(client, buf, want);
+                    if (n < 0) {
                         err = ESP_FAIL;
                         break;
                     }
-                } else {
-                    if (total >= out_cap) {
-                        overflow = true;
+                    if (n == 0) {
                         break;
                     }
-                    memcpy(out + total - (size_t)n, buf, (size_t)n);
+                    total += (size_t)n;
+                    if (download) {
+                        if (total > expected_size) {
+                            ESP_LOGE(TAG, "media body exceeded expected size");
+                            err = ESP_ERR_INVALID_SIZE;
+                            break;
+                        }
+                        if (sink && sink((const uint8_t *)buf, (size_t)n, sink_ctx) != ESP_OK) {
+                            err = ESP_FAIL;
+                            break;
+                        }
+                    } else {
+                        if (total >= out_cap) {
+                            overflow = true;
+                            break;
+                        }
+                        memcpy(out + total - (size_t)n, buf, (size_t)n);
+                    }
                 }
-            }
-            if (err == ESP_OK && overflow) {
-                ESP_LOGE(TAG, "API response too large");
-                err = ESP_ERR_INVALID_SIZE;
-            }
-            if (err == ESP_OK && download && total != expected_size) {
-                ESP_LOGE(TAG, "media body incomplete (%u/%u)", (unsigned)total,
-                         (unsigned)expected_size);
-                err = ESP_ERR_INVALID_SIZE;
-            }
-            if (err == ESP_OK && !download) {
-                out[total] = '\0';
-                if (out_len) *out_len = total;
-            }
-            if (err == ESP_OK && download && out_len) {
-                *out_len = total;
+                free(buf);
+                if (err == ESP_OK && overflow) {
+                    ESP_LOGE(TAG, "API response too large");
+                    err = ESP_ERR_INVALID_SIZE;
+                }
+                if (err == ESP_OK && download && total != expected_size) {
+                    ESP_LOGE(TAG, "media body incomplete (%u/%u)", (unsigned)total,
+                             (unsigned)expected_size);
+                    err = ESP_ERR_INVALID_SIZE;
+                }
+                if (err == ESP_OK && !download) {
+                    out[total] = '\0';
+                    if (out_len) *out_len = total;
+                }
+                if (err == ESP_OK && download && out_len) {
+                    *out_len = total;
+                }
             }
         }
     }
