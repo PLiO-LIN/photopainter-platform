@@ -1826,7 +1826,7 @@ export default function GalleryPage() {
                 <article
                   key={a.id}
                   className={cx(
-                    'group relative rounded-[22px] squircle bg-surface p-2 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float',
+                    'group interactive-card relative rounded-[22px] squircle bg-surface p-2 shadow-soft',
                     isSelected && 'ring-2 ring-[#0b57d0] ring-offset-2 ring-offset-canvas',
                   )}
                 >
@@ -1854,8 +1854,9 @@ export default function GalleryPage() {
                           src={a.thumbnail_url || a.preview_url}
                           alt={a.title || '照片'}
                           rounded="rounded-[15px]"
+                          fadeIn
                           className="h-full w-full"
-                          imgClassName={cx('transition-transform duration-500 group-hover:scale-[1.035]', isTrashed && 'opacity-70 saturate-50')}
+                          imgClassName={cx('transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]', isTrashed && 'opacity-70 saturate-50')}
                         />
                       )}
                       {selectMode ? (
@@ -1900,11 +1901,11 @@ export default function GalleryPage() {
                         aria-label={a.is_favorite ? `取消收藏 ${a.title || '未命名照片'}` : `收藏 ${a.title || '未命名照片'}`}
                         aria-pressed={a.is_favorite}
                         className={cx(
-                          'flex size-8 items-center justify-center rounded-full bg-white/88 shadow-soft backdrop-blur transition-all duration-200 hover:scale-105 hover:bg-white disabled:opacity-60',
+                          'flex size-8 items-center justify-center rounded-full bg-white/90 shadow-soft backdrop-blur-md transition-[transform,background-color,color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-108 hover:bg-white active:scale-90 disabled:opacity-60',
                           a.is_favorite ? 'text-[#b04a3c]' : 'text-[#5b646d]',
                         )}
                       >
-                        <Heart className={cx('size-[15px]', a.is_favorite && 'fill-[#b04a3c]')} aria-hidden="true" />
+                        <Heart key={a.is_favorite ? 'fav' : 'unfav'} className={cx('size-[15px]', a.is_favorite && 'animate-heart-pop fill-[#b04a3c]')} aria-hidden="true" />
                       </button>
                     </div>
                   ) : null}

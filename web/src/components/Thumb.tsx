@@ -50,10 +50,23 @@ export function Thumb({
             if (fadeIn) setLoadedSrc(url)
           }}
           onError={() => setFailedSrc(url)}
-          className={cx('h-full w-full object-cover', fadeIn && !loaded && 'opacity-0', imgClassName)}
+          className={cx(
+            'h-full w-full object-cover',
+            fadeIn && 'transition-[opacity,transform] duration-300 ease-out',
+            fadeIn && !loaded && 'opacity-0',
+            imgClassName,
+          )}
         />
       )}
-      {fadeIn && !failed && !loaded ? <div className="photo-loading absolute inset-0" aria-hidden="true" /> : null}
+      {fadeIn && !failed ? (
+        <div
+          className={cx(
+            'photo-loading pointer-events-none absolute inset-0 transition-opacity duration-300 ease-out',
+            loaded ? 'opacity-0' : 'opacity-100',
+          )}
+          aria-hidden="true"
+        />
+      ) : null}
       {children}
     </div>
   )

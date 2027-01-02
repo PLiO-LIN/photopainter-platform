@@ -7,7 +7,9 @@ import {
   type TextareaHTMLAttributes,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
+  useState,
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -88,11 +90,13 @@ export function Badge({
   tone = 'neutral',
   children,
   dot,
+  pulse,
   className,
 }: {
   tone?: 'neutral' | 'sky' | 'success' | 'warn' | 'danger' | 'info' | 'ink'
   children: ReactNode
   dot?: boolean
+  pulse?: boolean
   className?: string
 }) {
   const tones: Record<string, string> = {
@@ -121,7 +125,12 @@ export function Badge({
         className,
       )}
     >
-      {dot ? <span className={cx('size-1.5 rounded-full', dots[tone])} aria-hidden="true" /> : null}
+      {dot ? (
+        <span className="relative flex size-1.5 shrink-0 items-center justify-center" aria-hidden="true">
+          {pulse ? <span className={cx('presence-ring absolute inset-0 rounded-full', dots[tone])} /> : null}
+          <span className={cx('relative size-1.5 rounded-full', dots[tone])} />
+        </span>
+      ) : null}
       {children}
     </span>
   )
@@ -210,15 +219,15 @@ export function Switch({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cx(
-        'relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-45',
+        'group relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 shadow-[inset_0_1px_2px_rgba(23,42,58,0.1)] transition-colors duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-45',
         checked ? 'bg-primary' : 'bg-chip-strong',
       )}
     >
       <span
         aria-hidden="true"
         className={cx(
-          'size-6 rounded-full bg-white shadow-[0_1px_3px_rgba(23,42,58,0.28)] transition-transform duration-200',
-          checked ? 'translate-x-5' : 'translate-x-0',
+          'h-6 w-6 rounded-full bg-white shadow-[0_1px_4px_rgba(23,42,58,0.28),0_0_0_0.5px_rgba(23,42,58,0.04)] transition-[transform,width] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] group-active:w-[27px]',
+          checked ? 'translate-x-5 group-active:translate-x-[17px]' : 'translate-x-0',
         )}
       />
     </button>
@@ -316,33 +325,78 @@ export function Tabs<T extends string>({
   /** Keep the labels but drop the icons below md so four-way tab rows still fit narrow phones. */
   hideIconOnMobile?: boolean
 }) {
+  const listRef = useRef<HTMLDivElement>(null)
+  const btnRefs = useRef(new Map<string, HTMLButtonElement>())
+  const [thumb, setThumb] = useState<{ left: number; width: number; animated: boolean } | null>(null)
+  const measuredOnceRef = useRef(false)
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const update = (animate: boolean) => {
+      const btn = btnRefs.current.get(value)
+      if (!btn) return
+      const left = btn.offsetLeft
+      const width = btn.offsetWidth
+      if (width <= 0) return
+      setThumb((prev) => {
+        if (prev && Math.abs(prev.left - left) < 0.5 && Math.abs(prev.width - width) < 0.5) {
+          return prev
+        }
+        return { left, width, animated: animate }
+      })
+      measuredOnceRef.current = true
+    }
+    update(measuredOnceRef.current)
+    const ro = new ResizeObserver(() => update(false))
+    ro.observe(list)
+    return () => ro.disconnect()
+  }, [value, items.length, stretch])
+
   return (
     <div
+      ref={listRef}
       role="tablist"
       aria-label={ariaLabel}
       className={cx(
-        'no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-[14px] squircle bg-chip p-1',
+        'no-scrollbar relative inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-[15px] squircle bg-chip p-1',
         stretch && 'flex w-full md:inline-flex md:w-auto md:self-start',
         className,
       )}
     >
+      {thumb ? (
+        <span
+          aria-hidden="true"
+          className={cx(
+            'pointer-events-none absolute top-1 bottom-1 left-0 rounded-[11px] squircle bg-surface shadow-[0_1px_4px_rgba(23,42,58,0.12),0_0_0_0.5px_rgba(23,42,58,0.04)]',
+            thumb.animated && 'transition-[transform,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          )}
+          style={{ width: `${thumb.width}px`, transform: `translate3d(${thumb.left}px, 0, 0)` }}
+        />
+      ) : null}
       {items.map((item) => {
         const active = item.id === value
         const Icon = item.icon
         return (
           <button
             key={item.id}
+            ref={(el) => {
+              if (el) btnRefs.current.set(item.id, el)
+              else btnRefs.current.delete(item.id)
+            }}
             type="button"
             role="tab"
             aria-selected={active}
             onClick={() => onChange(item.id)}
             className={cx(
-              'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[11px] squircle px-3.5 text-[13px] transition-all duration-200 max-md:h-10',
+              'relative z-10 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[11px] squircle px-3.5 text-[13px] transition-colors duration-200 max-md:h-10',
               stretch && 'min-w-0 flex-1 justify-center md:flex-none',
-              active ? 'bg-surface font-medium text-ink shadow-[0_1px_4px_rgba(23,42,58,0.12)]' : 'text-muted hover:text-ink',
+              active
+                ? cx('font-medium text-ink', !thumb && 'bg-surface shadow-[0_1px_4px_rgba(23,42,58,0.12)]')
+                : 'text-muted hover:text-ink',
             )}
           >
-            {Icon ? <Icon className={cx('size-4', hideIconOnMobile && 'max-md:hidden')} aria-hidden="true" /> : null}
+            {Icon ? <Icon className={cx('size-4 transition-transform duration-200', active && 'scale-[1.04]', hideIconOnMobile && 'max-md:hidden')} aria-hidden="true" /> : null}
             {item.label}
             {typeof item.count === 'number' ? (
               <span className={cx('tabular text-[12px]', active ? 'text-muted' : 'text-quiet')}>{item.count}</span>
@@ -611,10 +665,33 @@ export function Modal({
   const panelRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const onCloseRef = useRef(onClose)
+  const [prevOpen, setPrevOpen] = useState(open)
+  const [mounted, setMounted] = useState(open)
+  const [closing, setClosing] = useState(false)
+
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) {
+      setMounted(true)
+      setClosing(false)
+    } else if (mounted) {
+      setClosing(true)
+    }
+  }
+
   useEffect(() => {
     onCloseRef.current = onClose
   })
   useBodyScrollLock(open)
+
+  useEffect(() => {
+    if (!closing) return
+    const timer = window.setTimeout(() => {
+      setMounted(false)
+      setClosing(false)
+    }, 175)
+    return () => window.clearTimeout(timer)
+  }, [closing])
 
   useEffect(() => {
     if (!open) return
@@ -665,15 +742,18 @@ export function Modal({
     }
   }, [open, dismissible])
 
-  if (!open) return null
+  if (!mounted) return null
 
   const maxW = { sm: 'md:max-w-[440px]', md: 'md:max-w-[580px]', lg: 'md:max-w-[780px]', xl: 'md:max-w-[1000px]' }[size]
 
   return createPortal(
     <div
-      className="dialog-backdrop fixed inset-0 z-[80] flex items-end justify-center p-0 md:items-center md:p-6"
+      className={cx(
+        'dialog-backdrop fixed inset-0 z-[80] flex items-end justify-center p-0 md:items-center md:p-6',
+        closing ? 'pointer-events-none animate-backdrop-out' : 'animate-backdrop-in',
+      )}
       onMouseDown={(e) => {
-        if (dismissible && e.target === e.currentTarget) onClose()
+        if (!closing && dismissible && e.target === e.currentTarget) onClose()
       }}
     >
       <div
@@ -683,7 +763,8 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cx(
-          'relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] squircle bg-surface shadow-lift outline-none animate-slide-up md:rounded-[28px] md:animate-pop',
+          'relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] squircle bg-surface shadow-lift outline-none md:rounded-[28px]',
+          closing ? 'animate-slide-down md:animate-pop-out' : 'animate-slide-up md:animate-pop',
           maxW,
           className,
         )}

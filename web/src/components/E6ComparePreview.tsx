@@ -47,6 +47,7 @@ export function E6ComparePreview({
   const [mode, setMode] = useState<'compare' | 'e6' | 'original'>(defaultMode)
   const [holdingOriginal, setHoldingOriginal] = useState(false)
   const [split, setSplit] = useState(50)
+  const [dragging, setDragging] = useState(false)
   const [finish, setFinish] = useState<FrameFinish>(defaultFinish)
   const stageRef = useRef<HTMLDivElement>(null)
   const draggingRef = useRef(false)
@@ -98,22 +99,45 @@ export function E6ComparePreview({
             src={originalDataUrl}
             alt="原图对比"
             draggable={false}
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            className={cx(
+              'pointer-events-none absolute inset-0 h-full w-full object-cover',
+              !dragging && 'transition-[clip-path] duration-150 ease-out',
+            )}
             style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
           />
-          {/* Divider line & knob */}
+          {/* Precision divider line & tactile loupe handle */}
           <div
-            className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-white/95 shadow-[0_0_10px_rgba(0,0,0,0.45)]"
+            className={cx(
+              'pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2 bg-white/95 shadow-[0_0_12px_rgba(0,0,0,0.45)]',
+              !dragging && 'transition-[left] duration-150 ease-out',
+            )}
             style={{ left: `${split}%` }}
           >
-            <span className="absolute top-1/2 left-1/2 flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink shadow-[0_2px_10px_rgba(0,0,0,0.28)]">
-              <MoveHorizontal className="size-4" aria-hidden="true" />
+            <span
+              className={cx(
+                'absolute top-1/2 left-1/2 flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink ring-1 ring-black/8 transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                dragging
+                  ? 'scale-110 shadow-[0_8px_22px_-4px_rgba(23,42,58,0.45)]'
+                  : 'shadow-[0_3px_12px_rgba(23,42,58,0.28)] group-hover/stage:scale-105',
+              )}
+            >
+              <MoveHorizontal className="size-4" strokeWidth={2.1} aria-hidden="true" />
             </span>
           </div>
-          <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-full bg-black/50 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md">
+          <span
+            className={cx(
+              'pointer-events-none absolute top-2.5 left-2.5 rounded-full bg-black/52 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md transition-opacity duration-200',
+              split < 22 ? 'opacity-0' : 'opacity-100',
+            )}
+          >
             原图
           </span>
-          <span className="pointer-events-none absolute top-2.5 right-2.5 rounded-full bg-black/50 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md">
+          <span
+            className={cx(
+              'pointer-events-none absolute top-2.5 right-2.5 rounded-full bg-black/52 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md transition-opacity duration-200',
+              split > 78 ? 'opacity-0' : 'opacity-100',
+            )}
+          >
             E6 六色
           </span>
         </>
@@ -224,7 +248,7 @@ export function E6ComparePreview({
               <div
                 ref={stageRef}
                 className={cx(
-                  'absolute overflow-hidden bg-[#eae9e6] select-none',
+                  'group/stage absolute overflow-hidden bg-[#eae9e6] select-none',
                   activeMode === 'compare' && canCompare && 'cursor-ew-resize touch-none',
                 )}
                 style={{
@@ -234,6 +258,7 @@ export function E6ComparePreview({
                 onPointerDown={(e) => {
                   if (activeMode !== 'compare' || !canCompare) return
                   draggingRef.current = true
+                  setDragging(true)
                   ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
                   updateSplitFromClientX(e.clientX)
                 }}
@@ -243,9 +268,11 @@ export function E6ComparePreview({
                 }}
                 onPointerUp={() => {
                   draggingRef.current = false
+                  setDragging(false)
                 }}
                 onPointerCancel={() => {
                   draggingRef.current = false
+                  setDragging(false)
                 }}
               >
                 {screenBody}
@@ -256,12 +283,13 @@ export function E6ComparePreview({
           <div
             ref={stageRef}
             className={cx(
-              'relative h-full w-full overflow-hidden rounded-[20px] squircle bg-[#ede9e4] select-none',
+              'group/stage relative h-full w-full overflow-hidden rounded-[20px] squircle bg-[#ede9e4] select-none',
               activeMode === 'compare' && canCompare && 'cursor-ew-resize touch-none',
             )}
             onPointerDown={(e) => {
               if (activeMode !== 'compare' || !canCompare) return
               draggingRef.current = true
+              setDragging(true)
               ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
               updateSplitFromClientX(e.clientX)
             }}
@@ -271,9 +299,11 @@ export function E6ComparePreview({
             }}
             onPointerUp={() => {
               draggingRef.current = false
+              setDragging(false)
             }}
             onPointerCancel={() => {
               draggingRef.current = false
+              setDragging(false)
             }}
           >
             {screenBody}
@@ -346,13 +376,14 @@ export function E6ComparePreview({
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-quiet">
             {histEntries.map((c) => (
-              <span key={c.key} className="inline-flex items-center gap-1">
+              <span key={c.key} title={`${c.label} ${c.pct.toFixed(1)}%`} className="inline-flex items-center gap-1.5">
                 <span
-                  className={cx('size-2 rounded-full', c.border && 'ring-1 ring-black/15')}
+                  className={cx('size-2.5 rounded-full transition-transform duration-200 hover:scale-125', c.border && 'ring-1 ring-black/15')}
                   style={{ backgroundColor: c.hex }}
                   aria-hidden="true"
                 />
-                <span className="tabular">{c.pct.toFixed(0)}%</span>
+                <span>{c.label}</span>
+                <span className="tabular text-ink/80">{c.pct.toFixed(0)}%</span>
               </span>
             ))}
           </div>

@@ -4,10 +4,10 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'link' | 'danger
 export type ButtonSize = 'sm' | 'md' | 'lg' | 'icon' | 'icon-sm'
 
 const base =
-  'inline-flex items-center justify-center gap-2 rounded-full font-medium transition-[background-color,color,box-shadow,transform,opacity] duration-200 select-none disabled:opacity-45 disabled:pointer-events-none active:scale-[0.985] whitespace-nowrap'
+  'inline-flex items-center justify-center gap-2 rounded-full font-medium transition-[background-color,color,box-shadow,transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] select-none disabled:opacity-45 disabled:pointer-events-none active:scale-[0.97] whitespace-nowrap'
 
 const variants: Record<ButtonVariant, string> = {
-  primary: 'bg-primary text-black hover:bg-primary-deep shadow-[0_1px_2px_rgba(23,42,58,0.08)]',
+  primary: 'bg-primary text-black hover:bg-primary-deep shadow-[0_1px_2px_rgba(23,42,58,0.08),0_6px_16px_-8px_rgba(57,147,214,0.45)] hover:shadow-[0_2px_6px_rgba(23,42,58,0.1),0_10px_22px_-10px_rgba(57,147,214,0.6)]',
   secondary: 'bg-chip text-black hover:bg-chip-strong',
   ghost: 'bg-transparent text-ink hover:bg-chip',
   link: 'bg-transparent text-link hover:bg-[#eaf2fd] px-2',

@@ -30,7 +30,6 @@ import {
   Users,
   Volume2,
   VolumeX,
-  Wifi,
   WifiOff,
 } from 'lucide-react'
 import {
@@ -177,8 +176,8 @@ function FrameAction({
       aria-pressed={pressed}
       aria-label={ariaLabel}
       className={cx(
-        'flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[14px] px-1 py-1.5 text-[10.5px] leading-3.5 transition-colors disabled:opacity-40',
-        active ? 'bg-primary/60 text-black' : 'text-ink active:bg-surface hover:bg-surface',
+        'flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[14px] squircle px-1 py-1.5 text-[10.5px] leading-3.5 transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.94] disabled:opacity-40',
+        active ? 'bg-primary/65 text-black shadow-[0_1px_2px_rgba(23,42,58,0.06)]' : 'text-ink active:bg-surface hover:bg-surface',
       )}
     >
       {loading ? <LoaderCircle className="size-[18px] animate-spin" aria-hidden="true" /> : children}
@@ -630,10 +629,12 @@ export default function DeviceDetailPage() {
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-[25px] leading-8 font-[500] tracking-[-0.025em] text-ink">{detail.name}</h1>
           <p className="mt-0.5 flex items-center gap-1.5 text-[12px] leading-4 text-quiet">
-            <span
-              className={cx('size-1.5 shrink-0 rounded-full', presence === 'online' ? 'bg-success' : presence === 'sleeping' ? 'bg-warn' : 'bg-quiet')}
-              aria-hidden="true"
-            />
+            <span className="relative flex size-2 shrink-0 items-center justify-center" aria-hidden="true">
+              {presence === 'online' ? <span className="presence-ring absolute inset-0 rounded-full bg-success" /> : null}
+              <span
+                className={cx('relative size-1.5 rounded-full', presence === 'online' ? 'bg-success' : presence === 'sleeping' ? 'bg-warn' : 'bg-quiet')}
+              />
+            </span>
             <span>{presenceLabel}</span>
             {presence === 'sleeping' ? <span>· {nextWakeLabel(state?.next_sync_at ?? detail.next_sync_at)}</span> : null}
             {battery !== null && battery !== undefined ? (
@@ -701,7 +702,14 @@ export default function DeviceDetailPage() {
                 )}
                 title={presence === 'sleeping' ? nextWakeLabel(state?.next_sync_at ?? detail.next_sync_at) : undefined}
               >
-                {presence === 'online' ? <Wifi className="size-3.5" aria-hidden="true" /> : <WifiOff className="size-3.5" aria-hidden="true" />}
+                {presence === 'online' ? (
+                  <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
+                    <span className="presence-ring absolute inset-0 rounded-full bg-success" />
+                    <span className="relative size-1.5 rounded-full bg-success" />
+                  </span>
+                ) : (
+                  <WifiOff className="size-3.5" aria-hidden="true" />
+                )}
                 {presenceLabel}
               </span>
               {battery !== null && battery !== undefined ? (
@@ -840,11 +848,12 @@ export default function DeviceDetailPage() {
           <div className="flex min-w-0 flex-col gap-5">
             {/* Hero Current Frame */}
             <section className="rounded-[30px] squircle bg-surface p-2 shadow-soft md:rounded-[26px] md:p-4">
-              <div className="flex min-h-[260px] items-center justify-center rounded-[24px] squircle bg-[radial-gradient(circle_at_50%_18%,#f5f0e6,#e8e1d5)] px-5 py-6 md:rounded-[18px] md:px-8 md:py-8">
+              <div className="gallery-pedestal flex min-h-[260px] items-center justify-center rounded-[24px] squircle px-5 py-6 md:rounded-[18px] md:px-8 md:py-8">
                 <DeviceFrame
                   src={currentFrame?.preview_url || currentAsset?.preview_url || null}
                   fallbackSrc={currentAsset?.preview_url || null}
                   rendered={Boolean(currentFrame?.preview_url)}
+                  refreshing={hasInFlightDisplay}
                   alt={currentAsset?.title || '当前画面'}
                   orientation={currentFrame?.orientation_deg ?? photoOrientation(currentAsset?.width, currentAsset?.height)}
                   className={
@@ -998,9 +1007,16 @@ export default function DeviceDetailPage() {
                 <div className="no-scrollbar mt-3 flex gap-2.5 overflow-x-auto pb-1">
                   {queue.upcoming.map((item, idx) => (
                     <div key={item.id} className="group relative w-[124px] shrink-0">
-                      <div className="relative aspect-[4/3] overflow-hidden rounded-[14px] squircle bg-chip">
-                        <Thumb src={item.thumbnail_url || item.preview_url} alt={item.title || '照片'} rounded="rounded-[14px]" className="h-full w-full" />
-                        <span className="tabular absolute top-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-black/55 text-[10px] font-medium text-white">
+                      <div className="relative aspect-[4/3] overflow-hidden rounded-[14px] squircle bg-chip shadow-[0_1px_2px_rgba(23,42,58,0.06)]">
+                        <Thumb
+                          src={item.thumbnail_url || item.preview_url}
+                          alt={item.title || '照片'}
+                          rounded="rounded-[14px]"
+                          fadeIn
+                          className="h-full w-full"
+                          imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.05]"
+                        />
+                        <span className="tabular absolute top-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-black/55 text-[10px] font-medium text-white backdrop-blur-sm">
                           {idx + 1}
                         </span>
                         {canSend ? (
@@ -1010,7 +1026,7 @@ export default function DeviceDetailPage() {
                             disabled={playBusy === item.id}
                             aria-label={`插播 ${item.title || '照片'}`}
                             title="立即插播"
-                            className="absolute right-1.5 bottom-1.5 flex size-7 items-center justify-center rounded-full bg-white/92 text-ink shadow-soft transition-transform hover:scale-105"
+                            className="absolute right-1.5 bottom-1.5 flex size-7 items-center justify-center rounded-full bg-white/94 text-ink shadow-soft backdrop-blur-sm transition-[transform,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-108 hover:bg-white active:scale-92"
                           >
                             <Play className="size-3.5 fill-current" aria-hidden="true" />
                           </button>

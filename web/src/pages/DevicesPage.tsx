@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Volume2,
   VolumeX,
-  Wifi,
   WifiOff,
 } from 'lucide-react'
 import { Button, EmptyState, ErrorState, IconButton, InlineNotice, PageHeader } from '../components/ui'
@@ -115,19 +114,21 @@ export default function DevicesPage() {
         />
       ) : (
         <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
-          {devices.map((d) => {
+          {devices.map((d, idx) => {
             const audioOn = d.audio_enabled ?? true
             const canManage = d.role === 'owner' || d.role === 'manager'
             const preview = d.current_frame?.preview_url || d.current_asset?.preview_url || null
+            const presence = devicePresence(d)
             return (
               <article
                 key={d.id}
-                className="group flex flex-col rounded-[26px] squircle bg-surface p-4 shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float"
+                style={{ ['--stagger-i' as string]: idx } as CSSProperties}
+                className="stagger-item group interactive-card flex flex-col rounded-[26px] squircle bg-surface p-4 shadow-soft"
               >
                 <Link
                   to={`/devices/${d.id}`}
                   state={{ fromDevices: true }}
-                  className="relative block rounded-[18px] bg-[radial-gradient(circle_at_50%_20%,#f3eee4,#e7e0d3)] px-4 pt-6 pb-4 outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]"
+                  className="gallery-pedestal relative block rounded-[18px] squircle px-4 pt-6 pb-4 outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]"
                   aria-label={`打开 ${d.name}`}
                 >
                   <DeviceFrame
@@ -137,20 +138,26 @@ export default function DevicesPage() {
                     alt={d.current_asset?.title || d.name}
                     orientation={d.current_frame?.orientation_deg ?? photoOrientation(d.current_asset?.width, d.current_asset?.height)}
                     className={cx(
-                      'mx-auto transition-transform duration-500 group-hover:scale-[1.015]',
+                      'mx-auto transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.022]',
                       (d.current_frame?.orientation_deg ?? photoOrientation(d.current_asset?.width, d.current_asset?.height)) === 90 ||
                         (d.current_frame?.orientation_deg ?? photoOrientation(d.current_asset?.width, d.current_asset?.height)) === 270
                         ? 'max-w-[220px]'
                         : 'max-w-[340px]',
                     )}
                   />
-                  <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-white/92 px-2.5 py-1 text-[11px] font-medium text-ink shadow-soft backdrop-blur" title={devicePresence(d) === 'sleeping' ? nextWakeLabel(d.next_sync_at) : undefined}>
-                    {devicePresence(d) === 'online' ? (
-                      <Wifi className="size-3 text-success" aria-hidden="true" />
+                  <span
+                    className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-white/92 px-2.5 py-1 text-[11px] font-medium text-ink shadow-soft backdrop-blur-md"
+                    title={presence === 'sleeping' ? nextWakeLabel(d.next_sync_at) : undefined}
+                  >
+                    {presence === 'online' ? (
+                      <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
+                        <span className="presence-ring absolute inset-0 rounded-full bg-success" />
+                        <span className="relative size-1.5 rounded-full bg-success" />
+                      </span>
                     ) : (
-                      <WifiOff className={devicePresence(d) === 'sleeping' ? 'size-3 text-[#a16a00]' : 'size-3 text-quiet'} aria-hidden="true" />
+                      <WifiOff className={presence === 'sleeping' ? 'size-3 text-[#a16a00]' : 'size-3 text-quiet'} aria-hidden="true" />
                     )}
-                    {presenceLabel(devicePresence(d))}
+                    {presenceLabel(presence)}
                   </span>
                   {d.locked_asset ? (
                     <span className="absolute top-3 right-3 flex size-7 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur" aria-label="已锁定">
@@ -176,7 +183,7 @@ export default function DevicesPage() {
                     <p className="mt-0.5 text-[11px] leading-4 text-quiet">{nextWakeLabel(d.next_sync_at)}</p>
                   ) : null}
 
-                  <div className="mt-4 flex items-center gap-2">
+                  <div className="mt-auto flex items-center gap-2 pt-4">
                     {canManage ? (
                       <button
                         type="button"

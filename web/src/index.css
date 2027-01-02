@@ -57,21 +57,32 @@
   --radius-card-lg: 1.625rem;
   --radius-hero: 2rem;
 
-  --shadow-soft: 0 0 20px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(31, 31, 31, 0.025);
-  --shadow-float: 0 2px 8px -2px rgba(0, 0, 0, 0.16);
-  --shadow-lift: 0 24px 60px -28px rgba(23, 42, 58, 0.3);
+  --shadow-soft: 0 1px 2px rgba(23, 42, 58, 0.035), 0 8px 24px -12px rgba(23, 42, 58, 0.08);
+  --shadow-float: 0 4px 14px -4px rgba(23, 42, 58, 0.14), 0 14px 32px -16px rgba(23, 42, 58, 0.14);
+  --shadow-lift: 0 28px 68px -26px rgba(23, 42, 58, 0.34), 0 4px 16px -6px rgba(23, 42, 58, 0.08);
 
-  --animate-fade-up: fade-up 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  --animate-fade-in: fade-in 0.3s ease both;
-  --animate-pop: pop 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-  --animate-slide-up: slide-up 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-  --animate-slide-in: slide-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --ease-expo-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  --animate-fade-up: fade-up 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-fade-in: fade-in 0.24s ease-out both;
+  --animate-pop: pop 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-pop-out: pop-out 0.17s cubic-bezier(0.4, 0, 1, 1) both;
+  --animate-slide-up: slide-up 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-slide-down: slide-down 0.2s cubic-bezier(0.4, 0, 1, 1) both;
+  --animate-slide-in: slide-in 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-drawer-in: drawer-in 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-backdrop-in: backdrop-in 0.22s ease-out both;
+  --animate-backdrop-out: backdrop-out 0.16s ease-in both;
   --animate-shimmer: shimmer 1.8s ease-in-out infinite;
+  --animate-eink-settle: eink-settle 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-heart-pop: heart-pop 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
 
   @keyframes fade-up {
     from {
       opacity: 0;
-      transform: translateY(10px);
+      transform: translateY(8px);
     }
     to {
       opacity: 1;
@@ -89,16 +100,26 @@
   @keyframes pop {
     from {
       opacity: 0;
-      transform: scale(0.96) translateY(4px);
+      transform: scale(0.965) translateY(6px);
     }
     to {
       opacity: 1;
       transform: none;
+    }
+  }
+  @keyframes pop-out {
+    from {
+      opacity: 1;
+      transform: none;
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.975) translateY(4px);
     }
   }
   @keyframes slide-up {
     from {
-      transform: translateY(24px);
+      transform: translateY(28px);
       opacity: 0;
     }
     to {
@@ -106,14 +127,48 @@
       opacity: 1;
     }
   }
+  @keyframes slide-down {
+    from {
+      transform: none;
+      opacity: 1;
+    }
+    to {
+      transform: translateY(22px);
+      opacity: 0;
+    }
+  }
   @keyframes slide-in {
     from {
-      transform: translateX(24px);
+      transform: translateX(20px);
       opacity: 0;
     }
     to {
       transform: none;
       opacity: 1;
+    }
+  }
+  @keyframes drawer-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes backdrop-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes backdrop-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
     }
   }
   @keyframes shimmer {
@@ -122,6 +177,85 @@
     }
     100% {
       background-position: -200% 0;
+    }
+  }
+  /* Optical electronic-ink pigment settle: crisp matte resolve without bounce */
+  @keyframes eink-settle {
+    0% {
+      opacity: 0;
+      filter: brightness(1.04) contrast(0.94);
+    }
+    45% {
+      opacity: 0.92;
+      filter: brightness(1.02) contrast(1.03);
+    }
+    100% {
+      opacity: 1;
+      filter: none;
+    }
+  }
+  /* Quiet matte scanning veil while physical E-Ink panel refreshes */
+  @keyframes eink-sweep {
+    0% {
+      transform: translateY(-100%);
+      opacity: 0;
+    }
+    15% {
+      opacity: 0.72;
+    }
+    85% {
+      opacity: 0.72;
+    }
+    100% {
+      transform: translateY(220%);
+      opacity: 0;
+    }
+  }
+  /* Calm live-connection breathing ring (online WebSocket devices only) */
+  @keyframes presence-ring {
+    0% {
+      transform: scale(1);
+      opacity: 0.55;
+    }
+    70% {
+      transform: scale(2.4);
+      opacity: 0;
+    }
+    100% {
+      transform: scale(2.4);
+      opacity: 0;
+    }
+  }
+  @keyframes heart-pop {
+    0% {
+      transform: scale(1);
+    }
+    38% {
+      transform: scale(1.24);
+    }
+    72% {
+      transform: scale(0.94);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+  @keyframes toast-countdown {
+    from {
+      transform: scaleX(1);
+    }
+    to {
+      transform: scaleX(0);
+    }
+  }
+  @keyframes toast-exit {
+    from {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.97);
     }
   }
 }
@@ -163,10 +297,12 @@
   select {
     font: inherit;
     color: inherit;
+    caret-color: var(--color-link);
   }
 
   button {
     cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
   }
 
   button:disabled {
@@ -176,6 +312,9 @@
   a {
     color: inherit;
     text-decoration: none;
+    text-underline-offset: 3px;
+    text-decoration-thickness: 1px;
+    -webkit-tap-highlight-color: transparent;
   }
 
   img,
@@ -185,7 +324,7 @@
   }
 
   ::selection {
-    background: rgba(157, 210, 255, 0.55);
+    background: rgba(157, 210, 255, 0.52);
     color: #000;
   }
 
@@ -205,16 +344,40 @@
     accent-color: var(--color-link);
   }
 
+  /* Reduced motion removes spatial travel and ambient loops while preserving
+     fast opacity/color state transitions so actions remain legible. */
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
     }
+    .animate-fade-up,
+    .animate-pop,
+    .animate-pop-out,
+    .animate-slide-up,
+    .animate-slide-down,
+    .animate-slide-in,
+    .animate-drawer-in,
+    .animate-eink-settle,
+    .animate-heart-pop,
+    .stagger-item {
+      animation-name: fade-in !important;
+      animation-duration: 0.16s !important;
+      animation-delay: 0ms !important;
+      transform: none !important;
+      filter: none !important;
+    }
+    .eink-refresh-band,
+    .presence-ring,
+    .toast-progress {
+      animation: none !important;
+    }
+    .skeleton,
+    .photo-loading {
+      animation: none !important;
+    }
     *,
     *::before,
     *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
   }
@@ -275,16 +438,91 @@
 
   /* Warm frosted surface used by floating bars and dialogs. */
   .floating-bar {
-    background: rgba(255, 255, 255, 0.9);
-    backdrop-filter: blur(20px) saturate(1.3);
-    -webkit-backdrop-filter: blur(20px) saturate(1.3);
-    box-shadow: 0 10px 40px -12px rgba(23, 42, 58, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(22px) saturate(1.45);
+    -webkit-backdrop-filter: blur(22px) saturate(1.45);
+    box-shadow:
+      0 14px 40px -14px rgba(23, 42, 58, 0.24),
+      0 2px 6px -2px rgba(23, 42, 58, 0.08),
+      0 0 0 1px rgba(255, 255, 255, 0.72) inset,
+      0 0 0 0.5px rgba(23, 42, 58, 0.06);
   }
 
   .dialog-backdrop {
     background: rgba(22, 30, 36, 0.34);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+
+  /* Lit warm museum gallery wall / pedestal behind physical wooden frames */
+  .gallery-pedestal {
+    background:
+      radial-gradient(ellipse 85% 65% at 50% 14%, rgba(255, 253, 249, 0.88) 0%, rgba(245, 240, 230, 0.55) 48%, rgba(231, 224, 211, 0.92) 100%),
+      #ebe4d8;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  }
+
+  /* Quiet E-Ink refresh scanning band */
+  .eink-refresh-band {
+    background: linear-gradient(
+      180deg,
+      rgba(250, 248, 244, 0) 0%,
+      rgba(255, 255, 255, 0.42) 48%,
+      rgba(246, 243, 236, 0.58) 54%,
+      rgba(250, 248, 244, 0) 100%
+    );
+    animation: eink-sweep 2.6s cubic-bezier(0.35, 0, 0.65, 1) infinite;
+  }
+
+  /* Live WebSocket presence breathing halo */
+  .presence-ring {
+    animation: presence-ring 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+
+  /* Interactive card surface elevation without moving the pointer hit target */
+  .interactive-card {
+    transition:
+      box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 0.22s ease;
+  }
+  .interactive-card:hover {
+    box-shadow: var(--shadow-float);
+  }
+
+  /* Capped subtle list entrance */
+  .stagger-item {
+    animation: fade-up 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation-delay: calc(min(var(--stagger-i, 0), 7) * 32ms);
+  }
+
+  /* Toast countdown hairline & exit */
+  .toast-progress {
+    transform-origin: left center;
+    animation: toast-countdown var(--toast-duration, 4200ms) linear forwards;
+  }
+  .toast-card:hover .toast-progress,
+  .toast-card:focus-within .toast-progress {
+    animation-play-state: paused;
+  }
+  .toast-exiting {
+    animation: toast-exit 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
+
+  /* Smooth CSS grid disclosure (used by DeliveryProgress & collapsible rows) */
+  .disclosure-grid {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 0.2s ease;
+  }
+  .disclosure-grid[data-open='true'] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  .disclosure-inner {
+    overflow: hidden;
   }
 
   .photo-frame {

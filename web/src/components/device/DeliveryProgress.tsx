@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, Circle, Clock3, RefreshCw, X } from 'lucide-react'
+import { Check, ChevronDown, Circle, Clock3, RefreshCw, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import type { DeviceCurrentPlan, DeviceStateResponse } from '../../lib/types'
 
@@ -225,10 +225,14 @@ export function DeliveryProgress({
           onClick={() => setExpanded((value) => !value)}
           aria-expanded={expanded}
           aria-controls={detailsId}
-          className="flex size-9 shrink-0 items-center justify-center rounded-full text-icon transition-colors hover:bg-canvas hover:text-ink"
+          className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-medium text-muted transition-colors hover:bg-canvas hover:text-ink"
           aria-label={expanded ? '收起投递详情' : '查看投递详情'}
         >
-          <span className="text-[12px]">{expanded ? '收起' : '详情'}</span>
+          <span>{expanded ? '收起' : '详情'}</span>
+          <ChevronDown
+            className={'size-3.5 transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ' + (expanded ? 'rotate-180' : '')}
+            aria-hidden="true"
+          />
         </button>
       </div>
 
@@ -238,11 +242,11 @@ export function DeliveryProgress({
             <span
               key={index}
               className={
-                'h-1 rounded-full ' +
+                'h-1 rounded-full transition-colors duration-300 ' +
                 (index < completed
                   ? 'bg-primary'
                   : index === activeStep
-                    ? 'animate-pulse bg-primary/50'
+                    ? 'animate-pulse bg-primary/55'
                     : 'bg-chip-strong')
               }
             />
@@ -250,22 +254,24 @@ export function DeliveryProgress({
         </div>
       ) : null}
 
-      {expanded ? (
-        <div id={detailsId} className="border-t border-chip px-4 pt-3 pb-4 text-[13px] text-muted">
-          <p className="leading-5">{body}</p>
-          {snapshot.error ? (
-            <p className="mt-1.5 text-[12px] leading-5 text-quiet">
-              暂时无法刷新进度，正在重试。画面已经保存，不会因页面关闭而丢失。
-            </p>
-          ) : null}
-          <ol className="mt-3 flex flex-wrap gap-x-4 gap-y-2" aria-label="投放进度">
-            <Step done={phase !== 'missing'} active={false}>生成画面</Step>
-            <Step done={phase === 'picked' || phase === 'applied' || (phase === 'failed' && !!plan)} active={phase === 'queued' || phase === 'missing'} failed={phase === 'failed' && !plan}>已入队</Step>
-            <Step done={phase === 'applied'} active={phase === 'picked'} failed={phase === 'failed' && !!plan}>相框取图</Step>
-            <Step done={phase === 'applied'} active={false} failed={phase === 'failed' && !!plan}>屏幕回执</Step>
-          </ol>
+      <div id={detailsId} className="disclosure-grid" data-open={expanded ? 'true' : 'false'}>
+        <div className="disclosure-inner">
+          <div className="border-t border-chip px-4 pt-3 pb-4 text-[13px] text-muted">
+            <p className="leading-5">{body}</p>
+            {snapshot.error ? (
+              <p className="mt-1.5 text-[12px] leading-5 text-quiet">
+                暂时无法刷新进度，正在重试。画面已经保存，不会因页面关闭而丢失。
+              </p>
+            ) : null}
+            <ol className="mt-3 flex flex-wrap gap-x-4 gap-y-2" aria-label="投放进度">
+              <Step done={phase !== 'missing'} active={false}>生成画面</Step>
+              <Step done={phase === 'picked' || phase === 'applied' || (phase === 'failed' && !!plan)} active={phase === 'queued' || phase === 'missing'} failed={phase === 'failed' && !plan}>已入队</Step>
+              <Step done={phase === 'applied'} active={phase === 'picked'} failed={phase === 'failed' && !!plan}>相框取图</Step>
+              <Step done={phase === 'applied'} active={false} failed={phase === 'failed' && !!plan}>屏幕回执</Step>
+            </ol>
+          </div>
         </div>
-      ) : null}
+      </div>
     </div>
   )
 }

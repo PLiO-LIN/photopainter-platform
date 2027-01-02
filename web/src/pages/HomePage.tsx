@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -179,67 +179,85 @@ export default function HomePage() {
             </h1>
 
             <div className="mt-6 grid max-w-[560px] grid-cols-2 gap-2.5 sm:grid-cols-3">
-              <Link to="/gallery?upload=1" className="flex h-12 items-center gap-2.5 rounded-[16px] squircle bg-surface px-3.5 text-[13px] font-medium text-ink shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-float">
-                <Upload className="size-4 text-icon" aria-hidden="true" />
+              <Link to="/gallery?upload=1" className="group interactive-card flex h-12 items-center gap-2.5 rounded-[16px] squircle bg-surface px-3 text-[13px] font-medium text-ink shadow-soft active:scale-[0.985]">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-chip text-ink transition-colors duration-200 group-hover:bg-primary/70">
+                  <Upload className="size-3.5" aria-hidden="true" />
+                </span>
                 上传照片
               </Link>
               <button
                 type="button"
                 onClick={() => setAirdropOpen(true)}
-                className="flex h-12 items-center gap-2.5 rounded-[16px] squircle bg-surface px-3.5 text-[13px] font-medium text-ink shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-float"
+                className="group interactive-card flex h-12 items-center gap-2.5 rounded-[16px] squircle bg-surface px-3 text-[13px] font-medium text-ink shadow-soft active:scale-[0.985]"
               >
-                <ImagePlus className="size-4 text-icon" aria-hidden="true" />
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-chip text-ink transition-colors duration-200 group-hover:bg-primary/70">
+                  <ImagePlus className="size-3.5" aria-hidden="true" />
+                </span>
                 投送照片
               </button>
-              <Link to="/ai" className="flex h-12 items-center gap-2.5 rounded-[16px] squircle bg-surface px-3.5 text-[13px] font-medium text-ink shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-float">
-                <Bot className="size-4 text-icon" aria-hidden="true" />
+              <Link to="/ai" className="group interactive-card col-span-2 flex h-12 items-center gap-2.5 rounded-[16px] squircle bg-surface px-3 text-[13px] font-medium text-ink shadow-soft active:scale-[0.985] sm:col-span-1">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-chip text-ink transition-colors duration-200 group-hover:bg-primary/70">
+                  <Bot className="size-3.5" aria-hidden="true" />
+                </span>
                 小智设置
               </Link>
             </div>
           </div>
 
-          <div className="hidden xl:block">
+          <div className="min-w-0">
             {devicesQ.loading && !devices ? (
-              <div className="skeleton h-[340px] rounded-[28px] squircle" />
+              <div className="skeleton h-[260px] rounded-[28px] squircle xl:h-[340px]" />
             ) : primary ? (
-              <div className="rounded-[28px] squircle bg-surface p-4 shadow-[0_20px_50px_-28px_rgba(23,42,58,0.36)] transition-transform duration-300 hover:-translate-y-0.5">
-                <Link to={`/devices/${primary.id}`} className="block rounded-[20px] bg-[radial-gradient(circle_at_50%_20%,#f5f0e6,#e8e1d5)] px-6 py-6">
+              <div className="group interactive-card rounded-[28px] squircle bg-surface p-3 shadow-soft md:p-4">
+                <Link to={`/devices/${primary.id}`} className="gallery-pedestal block rounded-[20px] squircle px-5 py-5 md:px-6 md:py-6">
                   <DeviceFrame
                     src={primary.current_frame?.preview_url || primary.current_asset?.preview_url || null}
                     fallbackSrc={primary.current_asset?.preview_url || null}
                     rendered={Boolean(primary.current_frame?.preview_url)}
                     alt={primary.current_asset?.title || primary.name}
                     orientation={primary.current_frame?.orientation_deg ?? photoOrientation(primary.current_asset?.width, primary.current_asset?.height)}
-                    className={
+                    className={cx(
+                      'mx-auto transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.018]',
                       (primary.current_frame?.orientation_deg ?? photoOrientation(primary.current_asset?.width, primary.current_asset?.height)) === 90 ||
-                      (primary.current_frame?.orientation_deg ?? photoOrientation(primary.current_asset?.width, primary.current_asset?.height)) === 270
-                        ? 'mx-auto max-w-[240px]'
-                        : 'mx-auto max-w-[360px]'
-                    }
+                        (primary.current_frame?.orientation_deg ?? photoOrientation(primary.current_asset?.width, primary.current_asset?.height)) === 270
+                        ? 'max-w-[200px] xl:max-w-[240px]'
+                        : 'max-w-[320px] xl:max-w-[360px]',
+                    )}
                   />
                 </Link>
-                <div className="flex items-center justify-between gap-2 px-1.5 pt-3 pb-0.5">
-                  <span className="flex min-w-0 items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 pt-3 pb-0.5">
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
                     <span className="truncate text-[15px] font-medium text-ink">{primary.name}</span>
-                    <Badge tone={devicePresence(primary) === 'online' ? 'success' : devicePresence(primary) === 'sleeping' ? 'warn' : 'neutral'} dot>
+                    <Badge
+                      tone={devicePresence(primary) === 'online' ? 'success' : devicePresence(primary) === 'sleeping' ? 'warn' : 'neutral'}
+                      dot
+                      pulse={devicePresence(primary) === 'online'}
+                    >
                       {presenceLabel(devicePresence(primary))}
                     </Badge>
                     {devicePresence(primary) === 'sleeping' ? (
                       <span className="hidden text-[11px] text-quiet sm:inline">{nextWakeLabel(primary.next_sync_at)}</span>
                     ) : null}
                     {primary.battery_percent !== null ? (
-                      <span className="tabular inline-flex items-center gap-1 text-[12px] text-quiet">
+                      <span className="tabular hidden items-center gap-1 text-[12px] text-quiet sm:inline-flex">
                         <BatteryCharging className="size-3.5" aria-hidden="true" />
                         {primary.battery_percent}%
                       </span>
                     ) : null}
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <Button variant="ghost" size="sm" onClick={() => void syncNow(primary)} loading={syncingId === primary.id}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="立即同步"
+                      onClick={() => void syncNow(primary)}
+                      loading={syncingId === primary.id}
+                      className="max-sm:w-9 max-sm:px-0"
+                    >
                       <RefreshCw className="size-3.5" aria-hidden="true" />
-                      同步
+                      <span className="hidden sm:inline">同步</span>
                     </Button>
-                    <Link to={`/devices/${primary.id}`} className="inline-flex h-9 items-center gap-1 rounded-full bg-chip px-3.5 text-[13px] font-medium text-ink hover:bg-chip-strong">
+                    <Link to={`/devices/${primary.id}`} className="inline-flex h-9 items-center gap-1 rounded-full bg-chip px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-chip-strong">
                       管理
                       <ArrowRight className="size-3.5" aria-hidden="true" />
                     </Link>
@@ -247,11 +265,11 @@ export default function HomePage() {
                 </div>
               </div>
             ) : (
-              <div className="flex h-[280px] flex-col items-center justify-center gap-4 rounded-[28px] squircle bg-surface p-6 text-center shadow-soft">
+              <div className="flex h-[240px] flex-col items-center justify-center gap-4 rounded-[28px] squircle bg-surface p-6 text-center shadow-soft xl:h-[280px]">
                 <span className="flex size-14 items-center justify-center rounded-full bg-primary/45">
                   <Frame className="size-6 text-ink" aria-hidden="true" />
                 </span>
-                <Link to="/pair" className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-6 text-[14px] font-medium text-black hover:bg-primary-deep">
+                <Link to="/pair" className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-6 text-[14px] font-medium text-black transition-colors hover:bg-primary-deep">
                   <QrCode className="size-4" aria-hidden="true" />
                   配对相框
                 </Link>
@@ -280,15 +298,24 @@ export default function HomePage() {
             <ErrorState error={mediaQ.error} onRetry={mediaQ.reload} />
           ) : photos && photos.length > 0 ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-              {photos.map((p) => (
+              {photos.map((p, idx) => (
                 <Link
                   key={p.id}
                   to={`/gallery?asset=${encodeURIComponent(p.id)}`}
-                  className="group relative block aspect-[4/3] overflow-hidden rounded-[18px] squircle bg-chip shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-float"
+                  style={{ ['--stagger-i' as string]: idx } as CSSProperties}
+                  className="stagger-item group interactive-card relative block aspect-[4/3] overflow-hidden rounded-[18px] squircle bg-chip shadow-soft"
                 >
-                  <Thumb src={p.thumbnail_url || p.preview_url} alt={p.title || '照片'} rounded="rounded-[18px]" className="h-full w-full" imgClassName="transition-transform duration-500 group-hover:scale-[1.04]" />
+                  <Thumb
+                    src={p.thumbnail_url || p.preview_url}
+                    alt={p.title || '照片'}
+                    rounded="rounded-[18px]"
+                    fadeIn
+                    eager={idx < 4}
+                    className="h-full w-full"
+                    imgClassName="transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.045]"
+                  />
                   {p.title ? (
-                    <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent px-3 pt-7 pb-2">
+                    <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/58 via-black/14 to-transparent px-3 pt-7 pb-2 transition-opacity duration-200">
                       <span className="line-clamp-1 text-[12px] font-medium text-white">{p.title}</span>
                     </span>
                   ) : null}

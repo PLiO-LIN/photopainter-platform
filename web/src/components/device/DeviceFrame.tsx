@@ -12,6 +12,8 @@ interface DeviceFrameProps {
   fallbackSrc?: string | null
   /** True when src is already an upright 800x480 / 480x800 rendered E6 frame. */
   rendered?: boolean
+  /** True while the physical frame is actively refreshing its E-Ink screen. */
+  refreshing?: boolean
   alt?: string
   /** 90 / 270 means the frame is mounted upright in portrait. */
   orientation?: number | string | null
@@ -35,6 +37,7 @@ export function DeviceFrame({
   src,
   fallbackSrc,
   rendered = false,
+  refreshing = false,
   alt = '相框当前画面',
   orientation = 0,
   className,
@@ -42,6 +45,7 @@ export function DeviceFrame({
   fallback,
 }: DeviceFrameProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null)
   const shape = shapeOf(orientation)
   const portrait = shape === 'portrait'
   const mat = frameMatInsets(portrait)
@@ -138,12 +142,17 @@ export function DeviceFrame({
                 key={activeUrl}
                 src={activeUrl}
                 alt={alt}
+                onLoad={() => setLoadedUrl(activeUrl)}
                 onError={() => {
                   if (activeUrl === primaryUrl && backupUrl && failedUrl !== primaryUrl) {
                     setFailedUrl(primaryUrl)
                   }
                 }}
-                className={cx('h-full w-full', isRenderedFrame ? 'object-cover' : 'object-contain')}
+                className={cx(
+                  'h-full w-full',
+                  isRenderedFrame ? 'object-cover' : 'object-contain',
+                  loadedUrl === activeUrl ? 'animate-eink-settle' : 'opacity-0',
+                )}
                 draggable={false}
               />
             ) : (
@@ -151,6 +160,20 @@ export function DeviceFrame({
                 {fallback ?? <FrameIcon className="size-8" strokeWidth={1.3} aria-hidden="true" />}
               </span>
             ))}
+            {/* Subtle ambient museum light across matte electronic paper */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: 'linear-gradient(168deg, rgba(255,254,250,0.12) 0%, rgba(255,255,255,0) 36%, rgba(30,22,14,0.04) 100%)',
+              }}
+            />
+            {refreshing ? (
+              <span
+                aria-hidden="true"
+                className="eink-refresh-band pointer-events-none absolute inset-x-0 top-0 h-[44%]"
+              />
+            ) : null}
           </div>
         </div>
       </div>

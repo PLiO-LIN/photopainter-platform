@@ -153,45 +153,56 @@ function AnimatedAreaChart({
         </div>
       </div>
 
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="mt-3 h-[128px] w-full cursor-crosshair touch-none overflow-visible"
-        role="img"
-        aria-label={`${title} ${activePt.v.toFixed(decimals)}${unit}`}
-        onPointerMove={(e) => onPointer(e.clientX, e.currentTarget)}
-        onPointerDown={(e) => onPointer(e.clientX, e.currentTarget)}
-        onPointerLeave={() => setHoverIdx(null)}
-      >
-        <defs>
-          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity="0.28" />
-            <stop offset="100%" stopColor={color} stopOpacity="0.01" />
-          </linearGradient>
-        </defs>
-
-        {[0.25, 0.5, 0.75].map((r) => (
-          <line
-            key={r}
-            x1={PX}
-            y1={PY + r * (H - PY * 2)}
-            x2={W - PX}
-            y2={PY + r * (H - PY * 2)}
-            stroke="#ece9e5"
-            strokeWidth={1}
-            strokeDasharray="3 4"
-          />
-        ))}
-
-        {areaD ? <path d={areaD} fill={`url(#${gradId})`} className="chart-area-reveal" /> : null}
-        {coords.length > 1 ? (
-          <path d={lineD} fill="none" stroke={color} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" className="chart-line-draw" />
+      <div className="relative mt-3">
+        {hoverIdx !== null ? (
+          <div
+            className="floating-bar pointer-events-none absolute -top-2 z-10 -translate-x-1/2 -translate-y-full rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-ink transition-[left] duration-75 ease-out"
+            style={{ left: `${Math.max(14, Math.min(86, (activeCoord[0] / W) * 100))}%` }}
+          >
+            <span className="tabular">{activePt.v.toFixed(decimals)}{unit}</span>
+            {activePt.t ? <span className="ml-1.5 font-normal text-quiet">{fmtTime(activePt.t)}</span> : null}
+          </div>
         ) : null}
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="h-[128px] w-full cursor-crosshair touch-none overflow-visible"
+          role="img"
+          aria-label={`${title} ${activePt.v.toFixed(decimals)}${unit}`}
+          onPointerMove={(e) => onPointer(e.clientX, e.currentTarget)}
+          onPointerDown={(e) => onPointer(e.clientX, e.currentTarget)}
+          onPointerLeave={() => setHoverIdx(null)}
+        >
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+              <stop offset="100%" stopColor={color} stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
 
-        {/* Active crosshair & glowing dot */}
-        <line x1={activeCoord[0]} y1={PY - 4} x2={activeCoord[0]} y2={H - PY + 6} stroke={color} strokeOpacity="0.3" strokeWidth={1.2} strokeDasharray="2 3" />
-        <circle cx={activeCoord[0]} cy={activeCoord[1]} r={7} fill={color} fillOpacity="0.16" />
-        <circle cx={activeCoord[0]} cy={activeCoord[1]} r={3.6} fill="#ffffff" stroke={color} strokeWidth={2.2} />
-      </svg>
+          {[0.25, 0.5, 0.75].map((r) => (
+            <line
+              key={r}
+              x1={PX}
+              y1={PY + r * (H - PY * 2)}
+              x2={W - PX}
+              y2={PY + r * (H - PY * 2)}
+              stroke="#ece9e5"
+              strokeWidth={1}
+              strokeDasharray="3 4"
+            />
+          ))}
+
+          {areaD ? <path d={areaD} fill={`url(#${gradId})`} className="chart-area-reveal" /> : null}
+          {coords.length > 1 ? (
+            <path d={lineD} fill="none" stroke={color} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" className="chart-line-draw" />
+          ) : null}
+
+          {/* Active crosshair & glowing dot */}
+          <line x1={activeCoord[0]} y1={PY - 4} x2={activeCoord[0]} y2={H - PY + 6} stroke={color} strokeOpacity="0.32" strokeWidth={1.2} strokeDasharray="2 3" />
+          <circle cx={activeCoord[0]} cy={activeCoord[1]} r={hoverIdx !== null ? 8.5 : 7} fill={color} fillOpacity={hoverIdx !== null ? '0.2' : '0.14'} />
+          <circle cx={activeCoord[0]} cy={activeCoord[1]} r={3.8} fill="#ffffff" stroke={color} strokeWidth={2.2} />
+        </svg>
+      </div>
 
       <div className="mt-2 flex items-center justify-between text-[11px] text-quiet">
         <span className="tabular">

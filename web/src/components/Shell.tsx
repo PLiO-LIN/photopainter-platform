@@ -56,8 +56,16 @@ function NavRow({ item, onNavigate }: { item: NavItem; onNavigate?: () => void }
         const active = isActive || extraActive
         return (
           <>
-            <item.icon className={cx('size-[18px] shrink-0 transition-colors', active ? 'text-ink' : 'text-icon group-hover:text-ink')} strokeWidth={1.8} aria-hidden="true" />
-            <span className="truncate">{item.label}</span>
+            <item.icon
+              className={cx(
+                'size-[18px] shrink-0 transition-[color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                active ? 'text-ink' : 'text-icon group-hover:scale-[1.06] group-hover:text-ink',
+              )}
+              strokeWidth={active ? 2 : 1.8}
+              aria-hidden="true"
+            />
+            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            {active ? <span className="size-1.5 shrink-0 rounded-full bg-ink/70" aria-hidden="true" /> : null}
           </>
         )
       }}
@@ -150,7 +158,7 @@ function MobileDock({ onMore }: { onMore: () => void }) {
       <Link
         to="/gallery?upload=1"
         aria-label="上传照片"
-        className="-mt-6 flex size-[52px] shrink-0 items-center justify-center rounded-full bg-primary text-black shadow-[0_10px_24px_-8px_rgba(57,147,214,0.85)] ring-4 ring-canvas transition-transform active:scale-95"
+        className="-mt-6 flex size-[52px] shrink-0 items-center justify-center rounded-full bg-primary text-black shadow-[0_10px_24px_-8px_rgba(57,147,214,0.85)] ring-4 ring-canvas transition-[transform,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-primary-deep active:scale-[0.91]"
       >
         <Plus className="size-6" strokeWidth={2.2} aria-hidden="true" />
       </Link>
@@ -159,9 +167,9 @@ function MobileDock({ onMore }: { onMore: () => void }) {
         type="button"
         onClick={onMore}
         aria-label="更多"
-        className={cx('flex min-h-12 min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-[14px] squircle px-1', moreActive ? 'text-ink' : 'text-quiet')}
+        className={cx('group flex min-h-12 min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-[14px] squircle px-1 transition-transform duration-150 active:scale-[0.93]', moreActive ? 'text-ink' : 'text-quiet')}
       >
-        <span className={cx('flex h-7 w-11 items-center justify-center rounded-[11px] squircle transition-colors', moreActive && 'bg-chip')}>
+        <span className={cx('flex h-7 w-11 items-center justify-center rounded-[11px] squircle transition-[background-color,transform] duration-200', moreActive && 'bg-chip')}>
           <MoreHorizontal className="size-[20px]" aria-hidden="true" />
         </span>
         <span className={cx('text-[10.5px] leading-3.5', moreActive && 'font-medium')}>更多</span>
@@ -175,10 +183,10 @@ function DockLink({ to, label, icon: Icon, active }: { to: string; label: string
     <Link
       to={to}
       aria-current={active ? 'page' : undefined}
-      className={cx('flex min-h-12 min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-[14px] squircle px-1', active ? 'text-ink' : 'text-quiet')}
+      className={cx('group flex min-h-12 min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-[14px] squircle px-1 transition-transform duration-150 active:scale-[0.93]', active ? 'text-ink' : 'text-quiet')}
     >
-      <span className={cx('flex h-7 w-11 items-center justify-center rounded-[11px] squircle transition-colors', active && 'bg-chip')}>
-        <Icon className="size-[19px]" strokeWidth={active ? 2 : 1.8} aria-hidden="true" />
+      <span className={cx('flex h-7 w-11 items-center justify-center rounded-[11px] squircle transition-[background-color,transform] duration-200', active && 'bg-chip')}>
+        <Icon className={cx('size-[19px] transition-transform duration-200', active && 'scale-[1.04]')} strokeWidth={active ? 2 : 1.8} aria-hidden="true" />
       </span>
       <span className={cx('text-[10.5px] leading-3.5', active && 'font-medium')}>{label}</span>
     </Link>
@@ -243,8 +251,8 @@ export function Shell() {
       {/* Tablet drawer (768–1279px) */}
       {drawerOpen ? (
         <div className="fixed inset-0 z-[60] xl:hidden" role="dialog" aria-modal="true" aria-label="导航菜单">
-          <button type="button" aria-label="关闭导航" className="dialog-backdrop absolute inset-0" onClick={() => setDrawerOpen(false)} />
-          <aside className="relative flex h-full w-[264px] max-w-[84vw] flex-col bg-surface px-4 pt-6 pb-4 shadow-lift animate-fade-up">
+          <button type="button" aria-label="关闭导航" className="dialog-backdrop animate-backdrop-in absolute inset-0" onClick={() => setDrawerOpen(false)} />
+          <aside className="relative flex h-full w-[264px] max-w-[84vw] flex-col bg-surface px-4 pt-6 pb-4 shadow-lift animate-drawer-in">
             <RailContent onNavigate={() => setDrawerOpen(false)} onCollapse={() => setDrawerOpen(false)} />
           </aside>
         </div>
